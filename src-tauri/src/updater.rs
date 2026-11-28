@@ -805,10 +805,12 @@ impl Updater {
         let _lock = state_lock(dir);
         let mut st = State::load(dir);
         let exe = tauri::utils::platform::current_exe().ok();
-        let staged_native = st
-            .native
-            .as_ref()
-            .is_some_and(|n| !exe.as_deref().is_some_and(|e| same_file(e, &n.path)));
+        // Without a known executable path, leave the record alone (it may be the running one).
+        let staged_native = exe.as_deref().is_some_and(|e| {
+            st.native
+                .as_ref()
+                .is_some_and(|n| n.path.exists() && !same_file(e, &n.path))
+        });
         let same_frontend =
             st.frontend.as_ref().map(|f| f.id.as_str()) == current.map(|o| o.id.as_str());
         if same_frontend && !staged_native {

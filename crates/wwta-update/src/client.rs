@@ -60,6 +60,9 @@ impl UpdatePlan {
     }
 }
 
+/// Real manifests are tens of KB (four platforms, one file table each).
+const MAX_MANIFEST: usize = 4 << 20;
+
 /// Fetch and verify a channel manifest. Unsigned or tampered manifests are refused.
 pub async fn fetch_manifest(
     client: &reqwest::Client,
@@ -73,8 +76,18 @@ pub async fn fetch_manifest(
         .send()
         .await?
         .error_for_status()?;
-    let envelope: Envelope = serde_json::from_slice(&resp.bytes().await?)
-        .context("the update server sent an unreadable manifest")?;
+    // Read at most MAX_MANIFEST bytes: the signature is only checked after parsing.
+    let mut body = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        if body.len() + chunk.len() > MAX_MANIFEST {
+            bail!("the update manifest is too large");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let envelope: Envelope =
+        serde_json::from_slice(&body).context("the update server sent an unreadable manifest")?;
     let sig = envelope
         .signature
         .as_deref()
