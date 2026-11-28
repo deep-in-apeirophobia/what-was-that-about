@@ -58,7 +58,7 @@ jobs:
           # Fingerprint of everything compiled into the executable. Builds with the same id
           # ship only their UI as an update; a new id ships a new executable (as a delta).
           native_id=$({
-            git ls-files -s -- Cargo.toml Cargo.lock rust-toolchain.toml .cargo crates src-tauri \
+            git ls-files -s -- Cargo.toml Cargo.lock rust-toolchain.toml .cargo crates src-tauri assets \
               .github/actions/setup-native .github/workflows/ci.yml
             printf '%s\n' "$channel" "$version" "$GITHUB_REPOSITORY" "$POSTHOG_KEY" "$POSTHOG_HOST" "$SENTRY_DSN" "$UPDATE_PUBKEY"
           } | sha256sum | cut -c1-16)

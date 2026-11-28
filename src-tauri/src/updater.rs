@@ -243,7 +243,11 @@ fn check_swap(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path, alone: bo
         return;
     };
     if s.build != info.build || !same_file(exe, &s.exe) {
-        st.swap = None;
+        // Reinstalled or rolled back. A copy still running the previous executable mustn't
+        // erase the record of the new one, though.
+        if alone {
+            st.swap = None;
+        }
         return;
     }
     if s.verified {
@@ -260,18 +264,20 @@ fn check_swap(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path, alone: bo
         }
         return;
     }
-    if s.backup.is_file()
-        && std::fs::rename(exe, sibling(exe, "bad")).is_ok()
-        && std::fs::rename(&s.backup, exe).is_ok()
-    {
-        st.mark_bad(s.build);
-        st.swap = None;
-        st.frontend = None;
-        let _ = st.save(dir);
-        let _ = std::process::Command::new(exe)
-            .args(std::env::args_os().skip(1))
-            .spawn();
-        std::process::exit(0);
+    let bad = sibling(exe, "bad");
+    if s.backup.is_file() && std::fs::rename(exe, &bad).is_ok() {
+        if std::fs::rename(&s.backup, exe).is_ok() {
+            st.mark_bad(s.build);
+            st.swap = None;
+            st.frontend = None;
+            let _ = st.save(dir);
+            let _ = std::process::Command::new(exe)
+                .args(std::env::args_os().skip(1))
+                .spawn();
+            std::process::exit(0);
+        }
+        // Never leave the install without an executable.
+        let _ = std::fs::rename(&bad, exe);
     }
 }
 
@@ -437,7 +443,8 @@ type EmbeddedReader = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
 pub struct Updater {
     dir: Option<PathBuf>,
-    _instance: Option<std::fs::File>,
+    /// Released before a restart, so the new process sees itself as the only copy.
+    instance: Mutex<Option<std::fs::File>>,
     info: Option<BuildInfo>,
     embedded: Vec<FileEntry>,
     embedded_id: String,
@@ -461,7 +468,7 @@ impl Updater {
         let embedded_id = table_id(&embedded);
         let u = Self {
             dir,
-            _instance: instance,
+            instance: Mutex::new(instance),
             info,
             embedded,
             embedded_id,
@@ -551,7 +558,10 @@ impl Updater {
             s.state = "checking".into();
             s.error = None;
         });
-        let result = self.check_inner(app, info).await;
+        let mut result = self.check_inner(app, info).await;
+        if matches!(&result, Err(e) if e.to_string() == CHANNEL_CHANGED) {
+            result = self.check_inner(app, info).await;
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -591,10 +601,9 @@ impl Updater {
     async fn check_inner(&self, app: &AppHandle, info: BuildInfo) -> Result<Outcome> {
         let dir = self.dir.clone().context("no data directory")?;
         let state = app.state::<AppState>();
-        let channel = match state.settings().update_channel.as_str() {
-            c @ ("stable" | "nightly") => c.to_string(),
-            _ => info.channel.to_string(),
-        };
+        let channel = selected_channel(app, info);
+        // Switching channels mid-download must not install the channel the user left.
+        let wanted = || selected_channel(app, info) == channel;
         let http = wwta_core::models::http_client()?;
         let url = std::env::var("WWTA_UPDATE_MANIFEST_URL")
             .unwrap_or_else(|_| wwta_update::manifest::channel_url(REPO, &channel));
@@ -693,6 +702,7 @@ impl Updater {
                 &cache,
                 &dir,
                 &channel,
+                &wanted,
                 n,
                 &exe,
                 &mut st,
@@ -732,6 +742,9 @@ impl Updater {
                 &mut progress,
             )
             .await?;
+            if !wanted() {
+                bail!(CHANNEL_CHANGED);
+            }
             // The download took a while; keep changes made meanwhile (verification).
             let _lock = state_lock(&dir);
             st = State::load(&dir);
@@ -772,6 +785,7 @@ impl Updater {
             bail!("no update is ready");
         };
         if a.restart {
+            drop(self.instance.lock().unwrap().take());
             app.restart();
         }
         let staged = self
@@ -788,6 +802,15 @@ impl Updater {
             s.build = build;
         });
         Ok(true)
+    }
+}
+
+const CHANNEL_CHANGED: &str = "the update channel changed during the download";
+
+fn selected_channel(app: &AppHandle, info: BuildInfo) -> String {
+    match app.state::<AppState>().settings().update_channel.as_str() {
+        c @ ("stable" | "nightly") => c.to_string(),
+        _ => info.channel.to_string(),
     }
 }
 
@@ -826,6 +849,7 @@ async fn stage_native_for_platform(
     cache: &Path,
     dir: &Path,
     channel: &str,
+    wanted: &(dyn Fn() -> bool + Sync),
     n: &wwta_update::manifest::Native,
     exe: &Path,
     st: &mut State,
@@ -836,6 +860,9 @@ async fn stage_native_for_platform(
         let dest = dir.join("native").join(n.build.to_string()).join(file_name);
         // Delta base: the executable running now (installed or a previous download).
         client::stage_native(http, cache, n, exe, &dest, progress).await?;
+        if !wanted() {
+            bail!(CHANNEL_CHANGED);
+        }
         let _lock = state_lock(dir);
         *st = State::load(dir);
         st.native = Some(NativeOverlay {
@@ -854,6 +881,10 @@ async fn stage_native_for_platform(
     }
     let staged = sibling(exe, "new");
     client::stage_native(http, cache, n, exe, &staged, progress).await?;
+    if !wanted() {
+        let _ = std::fs::remove_file(&staged);
+        bail!(CHANNEL_CHANGED);
+    }
     // Held through the swap, so no other copy saves state in between.
     let _lock = state_lock(dir);
     *st = State::load(dir);
@@ -875,7 +906,10 @@ async fn stage_native_for_platform(
         .context("moving the old executable aside")
         .and_then(|()| {
             std::fs::rename(&staged, exe).map_err(|e| {
-                let _ = std::fs::rename(&backup, exe);
+                // Never leave the install without an executable.
+                if std::fs::rename(&backup, exe).is_err() {
+                    let _ = std::fs::copy(&backup, exe);
+                }
                 anyhow::Error::from(e).context("installing the new executable")
             })
         });

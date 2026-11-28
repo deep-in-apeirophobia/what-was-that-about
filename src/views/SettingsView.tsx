@@ -352,6 +352,8 @@ function UpdatesSection({ settings, update }: { settings: Settings; update: (p: 
     );
   }
   const busy = status.state === "checking" || status.state === "downloading";
+  // Only while it matters: a newer build in use means the rollback is history.
+  const rolledBack = status.rolledBack.filter((b) => b > (status.build ?? 0)).at(-1);
   const channel = (settings.updateChannel || status.channel || "stable") as UpdateChannel;
   const native = status.nativeBuild != null && status.nativeBuild !== status.build ? ` (app core ${status.nativeBuild})` : "";
   return (
@@ -360,10 +362,9 @@ function UpdatesSection({ settings, update }: { settings: Settings; update: (p: 
         label={`Version ${version} · build ${status.build ?? "?"}${native}`}
         description={
           <span aria-live="polite">
-            {status.rolledBack.length > 0 && (
+            {rolledBack != null && (
               <span className="block text-warn">
-                Build {status.rolledBack[status.rolledBack.length - 1]} didn't start and was rolled back. It won't be offered
-                again; a later build will be.
+                Build {rolledBack} didn't start and was rolled back. It won't be offered again; a later build will be.
               </span>
             )}
             {updateLine(status)}
