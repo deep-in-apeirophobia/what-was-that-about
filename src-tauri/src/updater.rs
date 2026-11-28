@@ -242,20 +242,22 @@ fn check_swap(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path, alone: bo
     let Some(s) = st.swap.clone() else {
         return;
     };
+    // Only the sole running copy cleans up: another may still run the previous executable
+    // (the backup), and must not erase the record of the new one.
+    if !alone {
+        return;
+    }
     if s.build != info.build || !same_file(exe, &s.exe) {
-        // Reinstalled or rolled back. A copy still running the previous executable mustn't
-        // erase the record of the new one, though.
-        if alone {
-            st.swap = None;
+        // Reinstalled over the swapped executable: its backup is stale.
+        if same_file(exe, &s.exe) {
+            let _ = std::fs::remove_file(&s.backup);
         }
+        st.swap = None;
         return;
     }
     if s.verified {
         let _ = std::fs::remove_file(&s.backup);
         st.swap = None;
-        return;
-    }
-    if !alone {
         return;
     }
     if s.boots < MAX_BOOTS {
@@ -624,6 +626,9 @@ impl Updater {
             embedded_frontend_id: self.embedded_id.clone(),
         };
         let Some(plan) = client::plan(&manifest, &local, &st.bad_builds)? else {
+            // A UI downloaded earlier but since withdrawn (the channel moved on to the UI in
+            // use) must not install at the next launch.
+            self.forget_staged_frontend(&dir, info, current.as_deref());
             return Ok(Outcome::UpToDate);
         };
         let exe = tauri::utils::platform::current_exe()?;
@@ -793,6 +798,30 @@ impl Updater {
         Ok(Outcome::Ready(available))
     }
 
+    /// Point the update state back at the UI being served, dropping a staged one.
+    fn forget_staged_frontend(&self, dir: &Path, info: BuildInfo, current: Option<&Overlay>) {
+        *self.staged.lock().unwrap() = None;
+        let _lock = state_lock(dir);
+        let mut st = State::load(dir);
+        if st.frontend.as_ref().map(|f| f.id.as_str()) == current.map(|o| o.id.as_str()) {
+            return;
+        }
+        st.frontend = current.map(|o| FrontendOverlay {
+            id: o.id.clone(),
+            build: o.build,
+            native_id: info.native_id.to_string(),
+            dir: o
+                .dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            // It has been serving this window.
+            verified: true,
+            boots: 0,
+        });
+        let _ = st.save(dir);
+    }
+
     /// Switch to the staged update: reload (UI only, returns true) or restart.
     pub fn apply(&self, app: &AppHandle) -> Result<bool> {
         let status = self.status();
@@ -844,6 +873,12 @@ fn can_replace_executable(exe: &Path) -> Result<()> {
     // permission tied to the code signature); macOS gets the installer until it is.
     if cfg!(target_os = "macos") {
         bail!("macOS app updates are installed from the disk image");
+    }
+    // Only the per-user NSIS install is ours to change; Windows Installer tracks MSI files.
+    if cfg!(windows)
+        && tauri::utils::platform::bundle_type() != Some(tauri::utils::config::BundleType::Nsis)
+    {
+        bail!("not a per-user (NSIS) install");
     }
     let s = exe.to_string_lossy();
     if s.contains("/AppTranslocation/") || s.starts_with("/Volumes/") {
