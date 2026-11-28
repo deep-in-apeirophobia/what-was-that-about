@@ -100,7 +100,8 @@ impl State {
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
         let path = Self::path(dir);
-        let tmp = path.with_extension("json.tmp");
+        // Per process: two running copies may save at once.
+        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
         std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(&tmp, &path)
     }

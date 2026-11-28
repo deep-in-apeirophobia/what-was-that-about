@@ -289,6 +289,8 @@ fn publish_platform(
                     blob: write_asset(assets, &name, &patch, url)?,
                 });
             }
+            // A re-run after a half-finished upload may already list this executable.
+            hist.natives.retain(|r| r.sha256 != sha256);
             hist.natives.insert(
                 0,
                 NativeRecord {

@@ -318,4 +318,6 @@ jobs:
               --title "Update channel: $CHANNEL" \
               --notes "The app's updater reads channel.json here to find the newest $CHANNEL build. Don't delete this release."
           fi
-          gh release upload "channel-$CHANNEL" out/channel.json out/history.json --clobber
+          # history.json first: if channel.json then fails, a re-run still sees the old build.
+          gh release upload "channel-$CHANNEL" out/history.json --clobber
+          gh release upload "channel-$CHANNEL" out/channel.json --clobber

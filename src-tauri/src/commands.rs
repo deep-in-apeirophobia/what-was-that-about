@@ -66,7 +66,8 @@ pub fn save_settings(
     let old = std::mem::replace(&mut *state.settings.write().unwrap(), settings.clone());
     state.analytics.set_enabled(settings.analytics_enabled);
     crate::telemetry::set_crash_reports(settings.crash_reports_enabled);
-    if old.update_channel != settings.update_channel || (settings.auto_update && !old.auto_update) {
+    // With automatic updates off, nothing downloads until the user checks.
+    if settings.auto_update && (old.update_channel != settings.update_channel || !old.auto_update) {
         crate::updater::check_soon(app);
     }
     let (o, n) = (
@@ -114,7 +115,7 @@ pub async fn check_for_updates(
     app: AppHandle,
     updater: State<'_, crate::updater::Updater>,
 ) -> CmdResult<crate::updater::UpdateStatus> {
-    Ok(updater.check(&app).await)
+    Ok(updater.check(&app, true).await)
 }
 
 /// Returns true when the window should reload (UI-only update); restarts otherwise.

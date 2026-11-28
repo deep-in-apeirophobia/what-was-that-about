@@ -105,6 +105,8 @@ pub fn early(identifier: &str) -> Early {
     let (Some(info), Some(dir)) = (build_info(), updates_dir(identifier)) else {
         return Early::default();
     };
+    // Held while deciding (an exec or a rollback releases it); another copy may be saving.
+    let state_guard = state_lock(&dir);
     let mut st = State::load(&dir);
     let exe = tauri::utils::platform::current_exe().ok();
 
@@ -141,12 +143,22 @@ pub fn early(identifier: &str) -> Early {
         }
     }
     let _ = st.save(&dir);
+    drop(state_guard);
     let instance = claim_instance(&dir, &st);
     Early {
         dir: Some(dir),
         overlay,
         instance,
     }
+}
+
+/// Serializes reading and saving `state.json` across running copies of the app. Held briefly
+/// (never across a download).
+fn state_lock(dir: &Path) -> Option<std::fs::File> {
+    let _ = std::fs::create_dir_all(dir);
+    let f = lock_file(dir, "state.lock")?;
+    f.lock().ok()?;
+    Some(f)
 }
 
 fn lock_file(dir: &Path, name: &str) -> Option<std::fs::File> {
@@ -275,6 +287,21 @@ fn collect_garbage(dir: &Path, st: &State) {
         for e in entries.flatten() {
             if Some(e.file_name().to_string_lossy().as_ref()) != keep_frontend {
                 let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    // Partial downloads resume across launches, but not forever.
+    if let Ok(entries) = std::fs::read_dir(dir.join("downloads")) {
+        let week = std::time::Duration::from_secs(7 * 24 * 3600);
+        for e in entries.flatten() {
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > week);
+            if old {
+                let _ = std::fs::remove_file(e.path());
             }
         }
     }
@@ -474,6 +501,7 @@ impl Updater {
     /// The UI has rendered: whatever update is in use works.
     pub fn mark_healthy(&self) {
         let Some(dir) = &self.dir else { return };
+        let _lock = state_lock(dir);
         let mut st = State::load(dir);
         let exe = tauri::utils::platform::current_exe().ok();
         let running = Running {
@@ -490,8 +518,9 @@ impl Updater {
         }
     }
 
-    /// Check, then download and stage whatever the channel's newest build needs.
-    pub async fn check(&self, app: &AppHandle) -> UpdateStatus {
+    /// Check, then download and stage whatever the channel's newest build needs. A `manual`
+    /// check (the user asked) also gives builds that were rolled back another chance.
+    pub async fn check(&self, app: &AppHandle, manual: bool) -> UpdateStatus {
         let Some(info) = self.info else {
             return self.status();
         };
@@ -514,7 +543,7 @@ impl Updater {
             s.state = "checking".into();
             s.error = None;
         });
-        let result = self.check_inner(app, info).await;
+        let result = self.check_inner(app, info, manual).await;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -545,7 +574,7 @@ impl Updater {
         self.status()
     }
 
-    async fn check_inner(&self, app: &AppHandle, info: BuildInfo) -> Result<Outcome> {
+    async fn check_inner(&self, app: &AppHandle, info: BuildInfo, manual: bool) -> Result<Outcome> {
         let dir = self.dir.clone().context("no data directory")?;
         let state = app.state::<AppState>();
         let channel = match state.settings().update_channel.as_str() {
@@ -556,7 +585,15 @@ impl Updater {
         let url = std::env::var("WWTA_UPDATE_MANIFEST_URL")
             .unwrap_or_else(|_| wwta_update::manifest::channel_url(REPO, &channel));
         let manifest = client::fetch_manifest(&http, &url, info.public_key, &channel).await?;
-        let mut st = State::load(&dir);
+        let mut st = {
+            let _lock = state_lock(&dir);
+            let mut st = State::load(&dir);
+            if manual && !st.bad_builds.is_empty() {
+                st.bad_builds.clear();
+                st.save(&dir)?;
+            }
+            st
+        };
         let current = self.active.read().unwrap().clone();
         let local = Local {
             platform: info.platform.into(),
@@ -687,6 +724,7 @@ impl Updater {
             )
             .await?;
             // The download took a while; keep changes made meanwhile (verification).
+            let _lock = state_lock(&dir);
             st = State::load(&dir);
             st.frontend = Some(FrontendOverlay {
                 id: f.id.clone(),
@@ -696,11 +734,11 @@ impl Updater {
                 verified: false,
                 boots: 0,
             });
+            st.save(&dir)?;
             if plan.native.is_none() {
                 staged = Some(Arc::new(Overlay::load(&root.join(&name), &self.embedded)?));
             }
         }
-        st.save(&dir)?;
         *self.staged.lock().unwrap() = staged;
         let _ = std::fs::remove_dir_all(&cache);
         available.download_bytes = total;
@@ -789,6 +827,7 @@ async fn stage_native_for_platform(
         let dest = dir.join("native").join(n.build.to_string()).join(file_name);
         // Delta base: the executable running now (installed or a previous download).
         client::stage_native(http, cache, n, exe, &dest, progress).await?;
+        let _lock = state_lock(dir);
         *st = State::load(dir);
         st.native = Some(NativeOverlay {
             build: n.build,
@@ -806,6 +845,8 @@ async fn stage_native_for_platform(
     }
     let staged = sibling(exe, "new");
     client::stage_native(http, cache, n, exe, &staged, progress).await?;
+    // Held through the swap, so no other copy saves state in between.
+    let _lock = state_lock(dir);
     *st = State::load(dir);
     let before = st.clone();
     let backup = sibling(exe, "old");
@@ -846,7 +887,7 @@ pub fn spawn_checks(app: AppHandle) {
         loop {
             let auto = app.state::<AppState>().settings().auto_update;
             if auto {
-                app.state::<Updater>().check(&app).await;
+                app.state::<Updater>().check(&app, false).await;
             }
             tokio::time::sleep(CHECK_EVERY).await;
         }
@@ -856,6 +897,6 @@ pub fn spawn_checks(app: AppHandle) {
 /// Check now without waiting for the result (e.g. after switching channels).
 pub fn check_soon(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        app.state::<Updater>().check(&app).await;
+        app.state::<Updater>().check(&app, false).await;
     });
 }
