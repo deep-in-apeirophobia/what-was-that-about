@@ -599,6 +599,9 @@ impl Updater {
                     log::info!("update check failed, keeping the downloaded update: {e:#}");
                     s.state = "ready".into();
                     s.available = ready_before;
+                    if !is_offline(&e) {
+                        s.error = Some(format!("{e:#}"));
+                    }
                 }
                 // No connection is normal for this app; not an error to show.
                 Err(e) if is_offline(&e) => {
@@ -798,10 +801,11 @@ impl Updater {
                 verified: false,
                 boots: 0,
             });
-            st.save(&dir)?;
+            // Open it before recording it, so "Reload" and the next launch agree.
             if plan.native.is_none() {
                 staged = Some(Arc::new(Overlay::load(&root.join(&name), &self.embedded)?));
             }
+            st.save(&dir)?;
         }
         *self.staged.lock().unwrap() = staged;
         let _ = std::fs::remove_dir_all(&cache);

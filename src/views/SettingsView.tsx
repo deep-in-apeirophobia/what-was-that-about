@@ -322,11 +322,13 @@ function updateLine(s: UpdateStatus): string {
       return "Checking for updates…";
     case "downloading":
       return `Downloading build ${a?.build ?? ""}: ${formatBytes(s.doneBytes)} of ${formatBytes(s.totalBytes)}`;
-    case "ready":
+    case "ready": {
       if (!a) return "An update is ready.";
-      return a.downloadBytes > 0 ? `Build ${a.build} is ready (${formatBytes(a.downloadBytes)} downloaded).` : `Build ${a.build} is ready.`;
+      const ready = a.downloadBytes > 0 ? `Build ${a.build} is ready (${formatBytes(a.downloadBytes)} downloaded).` : `Build ${a.build} is ready.`;
+      return s.error ? `${ready} The last check failed: ${s.error}` : ready;
+    }
     case "offline":
-      return "Offline. Checking again later.";
+      return "Offline.";
     case "manual":
       return `Build ${a?.build ?? ""} is available, but this installation can't update itself. Download the installer to update.`;
     case "upToDate":
