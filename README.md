@@ -129,6 +129,9 @@ are on by default and can be turned off in **Settings → Privacy** (or on the f
 - Events queue on disk while offline and are sent later; turning statistics off deletes the queue.
 - Builds without `POSTHOG_KEY` / `SENTRY_DSN` (e.g. your own, see `.env.example`) contain no
   telemetry at all.
+- Separately from telemetry, release builds check GitHub for updates shortly after launch and
+  every 6 hours (Settings → Updates → Update automatically, on by default). The check downloads a
+  small signed file and sends nothing about you or your library; offline, it fails silently.
 
 ## Install
 

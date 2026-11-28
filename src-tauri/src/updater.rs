@@ -90,6 +90,8 @@ fn same_file(a: &Path, b: &Path) -> bool {
 pub struct Early {
     dir: Option<PathBuf>,
     overlay: Option<Arc<Overlay>>,
+    /// Shared lock held while this copy of the app runs (see `claim_instance`).
+    instance: Option<std::fs::File>,
 }
 
 /// Runs first thing in `main`: hands over to a downloaded executable (Linux), rolls back
@@ -139,11 +141,33 @@ pub fn early(identifier: &str) -> Early {
         }
     }
     let _ = st.save(&dir);
-    collect_garbage(&dir, &st);
+    let instance = claim_instance(&dir, &st);
     Early {
         dir: Some(dir),
         overlay,
+        instance,
     }
+}
+
+fn lock_file(dir: &Path, name: &str) -> Option<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(name))
+        .ok()
+}
+
+/// Every running copy of the app holds a shared lock on `instances.lock`. Only a copy that
+/// finds no other running cleans up downloads, which another copy could still be serving.
+fn claim_instance(dir: &Path, st: &State) -> Option<std::fs::File> {
+    let f = lock_file(dir, "instances.lock")?;
+    if f.try_lock().is_ok() {
+        collect_garbage(dir, st);
+        let _ = f.unlock();
+    }
+    f.lock_shared().ok()?;
+    Some(f)
 }
 
 /// Start the downloaded executable instead of this one, if it is newer.
@@ -337,6 +361,7 @@ pub fn wrap_assets<R: Runtime>(context: &mut tauri::Context<R>, early: Early) ->
     let reader = embedded.clone();
     Updater::new(
         early.dir,
+        early.instance,
         active,
         Arc::new(move |path: &str| reader.get(&AssetKey::from(path)).map(|b| b.into_owned())),
     )
@@ -381,6 +406,7 @@ type EmbeddedReader = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
 pub struct Updater {
     dir: Option<PathBuf>,
+    _instance: Option<std::fs::File>,
     info: Option<BuildInfo>,
     embedded: Vec<FileEntry>,
     embedded_id: String,
@@ -393,12 +419,18 @@ pub struct Updater {
 }
 
 impl Updater {
-    fn new(dir: Option<PathBuf>, active: ActiveOverlay, read_embedded: EmbeddedReader) -> Self {
+    fn new(
+        dir: Option<PathBuf>,
+        instance: Option<std::fs::File>,
+        active: ActiveOverlay,
+        read_embedded: EmbeddedReader,
+    ) -> Self {
         let info = build_info().filter(|_| dir.is_some());
         let embedded = embedded_files();
         let embedded_id = table_id(&embedded);
         let u = Self {
             dir,
+            _instance: instance,
             info,
             embedded,
             embedded_id,
@@ -466,6 +498,14 @@ impl Updater {
         let Ok(_guard) = self.busy.try_lock() else {
             return self.status();
         };
+        // One running copy updates at a time: two would swap the same executable.
+        let _lock = self
+            .dir
+            .as_deref()
+            .and_then(|d| lock_file(d, "update.lock"));
+        if _lock.as_ref().is_some_and(|f| f.try_lock().is_err()) {
+            return self.status();
+        }
         // A staged executable takes over at the next launch; nothing more until then.
         if self.status().available.is_some_and(|a| a.restart) && self.status().state == "ready" {
             return self.status();
@@ -646,6 +686,8 @@ impl Updater {
                 &mut progress,
             )
             .await?;
+            // The download took a while; keep changes made meanwhile (verification).
+            st = State::load(&dir);
             st.frontend = Some(FrontendOverlay {
                 id: f.id.clone(),
                 build: f.build,
@@ -747,6 +789,7 @@ async fn stage_native_for_platform(
         let dest = dir.join("native").join(n.build.to_string()).join(file_name);
         // Delta base: the executable running now (installed or a previous download).
         client::stage_native(http, cache, n, exe, &dest, progress).await?;
+        *st = State::load(dir);
         st.native = Some(NativeOverlay {
             build: n.build,
             channel: channel.to_string(),
@@ -763,6 +806,8 @@ async fn stage_native_for_platform(
     }
     let staged = sibling(exe, "new");
     client::stage_native(http, cache, n, exe, &staged, progress).await?;
+    *st = State::load(dir);
+    let before = st.clone();
     let backup = sibling(exe, "old");
     let _ = std::fs::remove_file(&backup);
     st.swap = Some(NativeSwap {
@@ -775,14 +820,20 @@ async fn stage_native_for_platform(
     });
     st.frontend = None;
     st.save(dir)?;
-    // Windows lets a running executable be renamed, not overwritten. If this fails, the
-    // recorded swap is discarded at the next launch (its build isn't the one running).
-    std::fs::rename(exe, &backup).context("moving the old executable aside")?;
-    if let Err(e) = std::fs::rename(&staged, exe) {
-        let _ = std::fs::rename(&backup, exe);
-        return Err(e).context("installing the new executable");
+    // Windows lets a running executable be renamed, not overwritten.
+    let swapped = std::fs::rename(exe, &backup)
+        .context("moving the old executable aside")
+        .and_then(|()| {
+            std::fs::rename(&staged, exe).map_err(|e| {
+                let _ = std::fs::rename(&backup, exe);
+                anyhow::Error::from(e).context("installing the new executable")
+            })
+        });
+    if swapped.is_err() {
+        *st = before;
+        let _ = st.save(dir);
     }
-    Ok(())
+    swapped
 }
 
 /// Background checks while automatic updates are on.

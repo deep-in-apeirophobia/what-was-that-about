@@ -84,6 +84,11 @@ pub fn is_sha256(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// An https URL that can be printed one per line and passed to a shell safely.
+fn safe_url(url: &str) -> bool {
+    url.starts_with("https://") && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// Native blobs the publisher needs for deltas: (url, sha256) of recent executables that
 /// differ from `native_id`.
 pub fn needed_blobs(history: &History, native_id: &str) -> Vec<(String, String)> {
@@ -93,12 +98,23 @@ pub fn needed_blobs(history: &History, native_id: &str) -> Vec<(String, String)>
         .values()
         .flat_map(|p| p.natives.iter().take(NATIVE_DELTAS))
         .filter(|r| r.native_id != native_id && is_sha256(&r.full.sha256))
-        .filter(|r| r.full.url.starts_with("https://") && seen.insert(r.full.sha256.clone()))
+        .filter(|r| safe_url(&r.full.url) && seen.insert(r.full.sha256.clone()))
         .map(|r| (r.full.url.clone(), r.full.sha256.clone()))
         .collect()
 }
 
 pub fn publish(o: &Options) -> Result<(Envelope, History)> {
+    // A re-run of an older CI run must not point the channel back at its build.
+    if let Some(prev) = o.prev.as_ref().filter(|p| p.channel == o.channel) {
+        if prev.build >= o.build {
+            bail!(
+                "the {} channel is already at build {}; not publishing build {}",
+                o.channel,
+                prev.build,
+                o.build
+            );
+        }
+    }
     let assets = o.out.join("assets");
     std::fs::create_dir_all(&assets)?;
     let base = o
@@ -367,6 +383,14 @@ mod tests {
                     rec("../../target/release/wwta-release", "https://x/a"),
                     rec(&good, "https://x/b"),
                 ],
+            },
+        );
+        // A URL that would inject a second line into the CI download loop.
+        h.platforms.insert(
+            "windows-x64".into(),
+            PlatformHistory {
+                frontends: vec![],
+                natives: vec![rec(&"b".repeat(64), "https://x/c ../../x\nhttps://x/d")],
             },
         );
         assert_eq!(needed_blobs(&h, "new"), [("https://x/b".to_string(), good)]);

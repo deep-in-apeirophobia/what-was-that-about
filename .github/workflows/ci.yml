@@ -270,7 +270,10 @@ jobs:
           fi
           # Executables of recent releases, to build deltas from.
           target/release/wwta-release needed-blobs --prev prev --native-id "$NATIVE_ID" |
-            while read -r url sha; do curl -fsSL --retry 3 -o "prev/blobs/$sha" "$url" || echo "skipping $url"; done
+            while read -r url sha; do
+              [[ $sha =~ ^[0-9a-f]{64}$ && $url == https://* ]] || { echo "::error::bad history entry"; exit 1; }
+              curl -fsSL --retry 3 -o "prev/blobs/$sha" "$url" || echo "skipping $url"
+            done
 
       - name: Build update packs, deltas and the signed manifest
         env:
@@ -295,10 +298,16 @@ jobs:
           shopt -s nullglob
           flags=()
           [ "$CHANNEL" = nightly ] && flags+=(--prerelease)
-          gh release create "$TAG" --target "$GITHUB_SHA" "${flags[@]}" \
-            --title "What Was That About $VERSION ($CHANNEL build $BUILD)" --generate-notes \
-            --notes "Installed apps update themselves. New installs: download the installer for your system. Speech models are not bundled: install them from the app's **Models** page. macOS builds are not notarized; right-click → Open on first launch." \
-            artifacts/what-was-that-about-*/* out/assets/*
+          files=(artifacts/what-was-that-about-*/* out/assets/*)
+          # A re-run after a failed channel update finds the release already there.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" "${flags[@]}" \
+              --title "What Was That About $VERSION ($CHANNEL build $BUILD)" --generate-notes \
+              --notes "Installed apps update themselves. New installs: download the installer for your system. Speech models are not bundled: install them from the app's **Models** page. macOS builds are not notarized; right-click → Open on first launch." \
+              "${files[@]}"
+          fi
 
       # Last, so apps never see a manifest whose files aren't uploaded yet.
       - name: Point the ${{ needs.meta.outputs.channel }} channel at this build
