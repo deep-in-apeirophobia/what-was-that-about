@@ -57,11 +57,18 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> CmdResult<Settings> {
+pub fn save_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: Settings,
+) -> CmdResult<Settings> {
     store_settings(&state.paths.settings, &settings).map_err(anyhow_err)?;
     let old = std::mem::replace(&mut *state.settings.write().unwrap(), settings.clone());
     state.analytics.set_enabled(settings.analytics_enabled);
     crate::telemetry::set_crash_reports(settings.crash_reports_enabled);
+    if old.update_channel != settings.update_channel || (settings.auto_update && !old.auto_update) {
+        crate::updater::check_soon(app);
+    }
     let (o, n) = (
         serde_json::to_value(&old).unwrap_or_default(),
         serde_json::to_value(&settings).unwrap_or_default(),
@@ -93,6 +100,36 @@ pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> CmdResul
         );
     }
     Ok(settings)
+}
+
+#[tauri::command]
+pub fn get_update_status(
+    updater: State<'_, crate::updater::Updater>,
+) -> crate::updater::UpdateStatus {
+    updater.status()
+}
+
+#[tauri::command]
+pub async fn check_for_updates(
+    app: AppHandle,
+    updater: State<'_, crate::updater::Updater>,
+) -> CmdResult<crate::updater::UpdateStatus> {
+    Ok(updater.check(&app).await)
+}
+
+/// Returns true when the window should reload (UI-only update); restarts otherwise.
+#[tauri::command]
+pub fn apply_update(
+    app: AppHandle,
+    updater: State<'_, crate::updater::Updater>,
+) -> CmdResult<bool> {
+    updater.apply(&app).map_err(anyhow_err)
+}
+
+/// Called once the UI has rendered, so a freshly installed update counts as working.
+#[tauri::command]
+pub fn mark_update_healthy(updater: State<'_, crate::updater::Updater>) {
+    updater.mark_healthy();
 }
 
 /// Product events the UI may record (allow-listed; properties are reduced to scalars).

@@ -1,14 +1,17 @@
 name: CI
 
+# Pushes to main publish a stable release, pushes to dev a nightly one (see the publish job);
+# the app updates itself from them.
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Releases queue up instead of cancelling each other.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -16,9 +19,49 @@ env:
   POSTHOG_KEY: ${{ vars.POSTHOG_KEY }}
   POSTHOG_HOST: ${{ vars.POSTHOG_HOST }}
   SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-  WWTA_CHANNEL: nightly
 
 jobs:
+  meta:
+    name: Release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.meta.outputs.channel }}
+      build: ${{ steps.meta.outputs.build }}
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      native_id: ${{ steps.meta.outputs.native_id }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: meta
+        shell: bash
+        env:
+          UPDATE_PUBKEY: ${{ vars.WWTA_UPDATE_PUBKEY }}
+        run: |
+          set -euo pipefail
+          case "${{ github.event_name }}:${{ github.ref }}" in
+            push:refs/heads/main | workflow_dispatch:refs/heads/main) channel=stable ;;
+            push:refs/heads/dev | workflow_dispatch:refs/heads/dev) channel=nightly ;;
+            *) channel=ci ;;
+          esac
+          version=$(node -p "require('./package.json').version")
+          # Update order: run numbers of this workflow only grow (keep the file name).
+          build=${{ github.run_number }}
+          if [ "$channel" = stable ]; then tag="v$version-build.$build"; else tag="v$version-$channel.$build"; fi
+          # Fingerprint of everything compiled into the executable. Builds with the same id
+          # ship only their UI as an update; a new id ships a new executable (as a delta).
+          native_id=$({
+            git ls-files -s -- Cargo.toml Cargo.lock rust-toolchain.toml .cargo crates src-tauri \
+              .github/actions/setup-native .github/workflows/ci.yml
+            printf '%s\n' "$channel" "$version" "$GITHUB_REPOSITORY" "$POSTHOG_KEY" "$POSTHOG_HOST" "$SENTRY_DSN" "$UPDATE_PUBKEY"
+          } | sha256sum | cut -c1-16)
+          publish=false
+          [ "$channel" != ci ] && publish=true
+          {
+            echo "channel=$channel"; echo "build=$build"; echo "version=$version"; echo "tag=$tag"
+            echo "native_id=$native_id"; echo "publish=$publish"
+          } | tee -a "$GITHUB_OUTPUT"
+
   frontend:
     name: Frontend (typecheck, tests, build)
     runs-on: ubuntu-latest
@@ -50,12 +93,14 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked -p wwta-core --all-targets -- -D warnings
       - run: cargo test --locked -p wwta-core
+      - run: cargo clippy --locked -p wwta-update --all-features --all-targets -- -D warnings
+      - run: cargo test --locked -p wwta-update --all-features
 
   # Only gated on the core job: the native CLI build and smoke test give per-platform signal
   # even while the frontend is failing (the frontend is only needed by `tauri build`).
   build:
     name: Build ${{ matrix.name }}
-    needs: [core]
+    needs: [core, meta]
     strategy:
       fail-fast: false
       matrix:
@@ -77,6 +122,12 @@ jobs:
       # Line tables for Sentry symbolication (split into .pdb / .dSYM on Windows / macOS).
       CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
       CARGO_PROFILE_RELEASE_STRIP: none
+      # Compiled in; only stable and nightly builds update themselves (src-tauri/src/updater.rs).
+      WWTA_CHANNEL: ${{ needs.meta.outputs.channel }}
+      WWTA_BUILD: ${{ needs.meta.outputs.build }}
+      WWTA_NATIVE_ID: ${{ needs.meta.outputs.native_id }}
+      WWTA_UPDATE_REPO: ${{ github.repository }}
+      WWTA_UPDATE_PUBKEY: ${{ vars.WWTA_UPDATE_PUBKEY }}
     steps:
       - uses: actions/checkout@v7
 
@@ -128,8 +179,9 @@ jobs:
           set -euo pipefail
           mkdir -p out
           b=target/release/bundle
+          # No spaces: GitHub renames release assets that have them.
           for f in "$b"/nsis/*.exe "$b"/msi/*.msi "$b"/appimage/*.AppImage "$b"/deb/*.deb "$b"/rpm/*.rpm "$b"/dmg/*.dmg; do
-            [ -f "$f" ] && cp "$f" out/
+            [ -f "$f" ] && cp "$f" "out/$(basename "$f" | tr ' ' '-')"
           done
           if [ -f target/release/wwta.exe ]; then cp target/release/wwta.exe out/wwta-cli-${{ matrix.name }}.exe;
           else cp target/release/wwta out/wwta-cli-${{ matrix.name }}; fi
@@ -140,3 +192,107 @@ jobs:
           name: what-was-that-about-${{ matrix.name }}
           path: out/*
           if-no-files-found: error
+
+      # What the publish job turns into update packs: the UI and the executable as installed.
+      - name: Collect update inputs
+        if: needs.meta.outputs.publish == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p update-input
+          cp -r dist update-input/dist
+          case "${{ runner.os }}" in
+            Windows) cp target/release/what-was-that-about.exe update-input/native; pattern='*-setup.exe' ;;
+            Linux) cp target/release/what-was-that-about update-input/native; pattern='*.AppImage' ;;
+            macOS) cp "target/release/bundle/macos/What Was That About.app/Contents/MacOS/what-was-that-about" update-input/native; pattern='*.dmg' ;;
+          esac
+          # Offered to installs that can't update in place.
+          basename "$(find out -maxdepth 1 -name "$pattern" | head -1)" > update-input/installer.txt
+          cat update-input/installer.txt
+
+      - uses: actions/upload-artifact@v7
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          name: update-input-${{ matrix.name }}
+          path: update-input
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Publish ${{ needs.meta.outputs.channel }} build ${{ needs.meta.outputs.build }}
+    needs: [meta, frontend, build]
+    if: needs.meta.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CHANNEL: ${{ needs.meta.outputs.channel }}
+      BUILD: ${{ needs.meta.outputs.build }}
+      VERSION: ${{ needs.meta.outputs.version }}
+      TAG: ${{ needs.meta.outputs.tag }}
+      NATIVE_ID: ${{ needs.meta.outputs.native_id }}
+      UPDATE_PUBKEY: ${{ vars.WWTA_UPDATE_PUBKEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0" # same as rust-toolchain.toml
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-tool
+      - name: Build the release tool
+        run: cargo build --release --locked -p wwta-update --features publish --bin wwta-release
+
+      - uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+
+      - name: Fetch the channel's previous release
+        run: |
+          set -euo pipefail
+          mkdir -p prev/blobs
+          gh release download "channel-$CHANNEL" -p channel.json -p history.json -D prev \
+            || echo "No previous $CHANNEL release; publishing full packs only."
+          # Executables of recent releases, to build deltas from.
+          target/release/wwta-release needed-blobs --prev prev --native-id "$NATIVE_ID" |
+            while read -r url sha; do curl -fsSL --retry 3 -o "prev/blobs/$sha" "$url" || echo "skipping $url"; done
+
+      - name: Build update packs, deltas and the signed manifest
+        env:
+          WWTA_UPDATE_SIGNING_KEY: ${{ secrets.WWTA_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          platforms=()
+          for d in artifacts/update-input-*; do
+            name=${d#artifacts/update-input-}
+            platforms+=(--platform "$name,$d/dist,$d/native,$(cat "$d/installer.txt")")
+          done
+          target/release/wwta-release publish --channel "$CHANNEL" --build "$BUILD" --version "$VERSION" \
+            --tag "$TAG" --repo "$GITHUB_REPOSITORY" --native-id "$NATIVE_ID" \
+            --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --prev prev --out out "${platforms[@]}"
+          if [ -n "$UPDATE_PUBKEY" ]; then
+            target/release/wwta-release verify out/channel.json --public-key "$UPDATE_PUBKEY"
+          fi
+          ls -la out/assets
+
+      - name: Create the release
+        run: |
+          set -euo pipefail
+          flags=()
+          [ "$CHANNEL" = nightly ] && flags+=(--prerelease)
+          gh release create "$TAG" --target "$GITHUB_SHA" "${flags[@]}" \
+            --title "What Was That About $VERSION ($CHANNEL build $BUILD)" --generate-notes \
+            --notes "Installed apps update themselves. New installs: download the installer for your system. Speech models are not bundled: install them from the app's **Models** page. macOS builds are not notarized; right-click → Open on first launch." \
+            artifacts/what-was-that-about-*/* out/assets/*
+
+      # Last, so apps never see a manifest whose files aren't uploaded yet.
+      - name: Point the ${{ needs.meta.outputs.channel }} channel at this build
+        run: |
+          set -euo pipefail
+          if ! gh release view "channel-$CHANNEL" >/dev/null 2>&1; then
+            gh release create "channel-$CHANNEL" --prerelease --target "$GITHUB_SHA" \
+              --title "Update channel: $CHANNEL" \
+              --notes "The app's updater reads channel.json here to find the newest $CHANNEL build. Don't delete this release."
+          fi
+          gh release upload "channel-$CHANNEL" out/channel.json out/history.json --clobber

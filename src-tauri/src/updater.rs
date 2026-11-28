@@ -1,0 +1,748 @@
+//! Self-update from GitHub releases (see crates/wwta-update for the release format).
+//!
+//! The UI and the executable update separately. A UI-only release is a few hundred KB,
+//! written to `<local data>/updates/frontend/` and served instead of the compiled-in assets
+//! (`OverlayAssets`), and can be applied by reloading the window. A native release is a
+//! binary delta against the installed executable:
+//!
+//! * Windows / macOS: the executable is replaced in place (the old one is kept until the new
+//!   one has started once), so it needs a user-writable install (the default NSIS install).
+//! * Linux: the new executable goes to `updates/native/` and the installed one (AppImage,
+//!   deb, rpm) hands over to it at launch, before anything else runs.
+//!
+//! Only CI builds of the `stable` and `nightly` channels update themselves.
+
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context, Result};
+use serde::Serialize;
+use tauri::utils::assets::{AssetKey, AssetsIter, CspHash};
+use tauri::{AppHandle, Assets, Emitter, Manager, Runtime};
+use wwta_update::client::{self, Local};
+use wwta_update::files::{table_id, FileEntry};
+use wwta_update::overlay::{Lookup, Overlay};
+use wwta_update::state::{FrontendOverlay, NativeOverlay, State, MAX_BOOTS};
+
+use crate::state::AppState;
+
+pub const STATUS_EVENT: &str = "update://status";
+
+const BUILD: Option<&str> = option_env!("WWTA_BUILD");
+const NATIVE_ID: Option<&str> = option_env!("WWTA_NATIVE_ID");
+const REPO: &str = match option_env!("WWTA_UPDATE_REPO") {
+    Some(r) => r,
+    None => "deep-in-apeirophobia/what-was-that-about",
+};
+const PUBLIC_KEY: Option<&str> = option_env!("WWTA_UPDATE_PUBKEY");
+/// Table of the frontend compiled into this executable (written by build.rs).
+const EMBEDDED_FILES: &str = include_str!(concat!(env!("OUT_DIR"), "/frontend-files.json"));
+
+const FIRST_CHECK: Duration = Duration::from_secs(20);
+const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+
+#[derive(Debug, Clone, Copy)]
+struct BuildInfo {
+    channel: &'static str,
+    build: u64,
+    native_id: &'static str,
+    platform: &'static str,
+}
+
+fn build_info() -> Option<BuildInfo> {
+    let channel = crate::telemetry::CHANNEL;
+    if channel != "stable" && channel != "nightly" {
+        return None;
+    }
+    Some(BuildInfo {
+        channel,
+        build: BUILD?.trim().parse().ok()?,
+        native_id: NATIVE_ID.filter(|s| !s.trim().is_empty())?,
+        platform: wwta_update::manifest::current_platform()?,
+    })
+}
+
+fn public_key() -> Option<&'static str> {
+    PUBLIC_KEY.filter(|k| !k.trim().is_empty())
+}
+
+fn embedded_files() -> Vec<FileEntry> {
+    serde_json::from_str(EMBEDDED_FILES).unwrap_or_default()
+}
+
+/// Large downloads belong in the local (non-roaming) profile on Windows.
+fn updates_dir(identifier: &str) -> Option<PathBuf> {
+    dirs::data_local_dir().map(|d| d.join(identifier).join("updates"))
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+// ------------------------------------------------------------------ launch
+
+/// What `early` decided, handed to the app.
+#[derive(Default)]
+pub struct Early {
+    dir: Option<PathBuf>,
+    overlay: Option<Arc<Overlay>>,
+}
+
+/// Runs first thing in `main`: hands over to a downloaded executable (Linux), rolls back
+/// updates that keep failing to start, and opens the downloaded UI. May replace the process.
+pub fn early(identifier: &str) -> Early {
+    let (Some(info), Some(dir)) = (build_info(), updates_dir(identifier)) else {
+        return Early::default();
+    };
+    let mut st = State::load(&dir);
+    let exe = tauri::utils::platform::current_exe().ok();
+
+    #[cfg(target_os = "linux")]
+    if let Some(exe) = &exe {
+        linux_handover(&dir, &mut st, info, exe);
+    }
+    #[cfg(not(target_os = "linux"))]
+    if let Some(exe) = &exe {
+        check_swap(&dir, &mut st, info, exe);
+    }
+
+    let embedded = embedded_files();
+    let mut overlay = None;
+    if let Some(f) = st.frontend.clone() {
+        if f.native_id != info.native_id || f.build <= info.build {
+            st.frontend = None;
+        } else if !f.verified && f.boots >= MAX_BOOTS {
+            st.mark_bad(f.build);
+            st.frontend = None;
+        } else {
+            match Overlay::load(&dir.join("frontend").join(&f.dir), &embedded) {
+                Ok(o) => {
+                    if let Some(f) = st.frontend.as_mut().filter(|f| !f.verified) {
+                        f.boots += 1;
+                    }
+                    overlay = Some(Arc::new(o));
+                }
+                Err(e) => {
+                    eprintln!("ignoring the downloaded UI: {e:#}");
+                    st.frontend = None;
+                }
+            }
+        }
+    }
+    let _ = st.save(&dir);
+    collect_garbage(&dir, &st);
+    Early {
+        dir: Some(dir),
+        overlay,
+    }
+}
+
+/// Start the downloaded executable instead of this one, if it is newer.
+#[cfg(target_os = "linux")]
+fn linux_handover(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path) {
+    use std::os::unix::process::CommandExt;
+
+    // An overlay handing over started with a library path pointing into the AppImage;
+    // don't pass it on to programs this process starts.
+    if let Some(orig) = std::env::var_os("WWTA_ORIG_LD_LIBRARY_PATH") {
+        if orig.is_empty() {
+            std::env::remove_var("LD_LIBRARY_PATH");
+        } else {
+            std::env::set_var("LD_LIBRARY_PATH", orig);
+        }
+        std::env::remove_var("WWTA_ORIG_LD_LIBRARY_PATH");
+    }
+    let Some(n) = st.native.clone() else {
+        return;
+    };
+    if same_file(exe, &n.path) {
+        return;
+    }
+    let failed = !n.verified && n.boots >= MAX_BOOTS;
+    if n.build <= info.build || failed || !n.path.is_file() {
+        // A newer version was installed over it, or it doesn't start.
+        if failed {
+            st.mark_bad(n.build);
+        }
+        st.native = None;
+        let _ = st.save(dir);
+        return;
+    }
+    if let Some(n) = st.native.as_mut().filter(|n| !n.verified) {
+        n.boots += 1;
+    }
+    let _ = st.save(dir);
+    let mut cmd = std::process::Command::new(&n.path);
+    cmd.args(std::env::args_os().skip(1));
+    // Inside an AppImage the executable finds its bundled libraries relative to itself.
+    if let Some(appdir) = std::env::var_os("APPDIR") {
+        let orig = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+        let mut paths = vec![PathBuf::from(appdir).join("usr/lib")];
+        paths.extend(std::env::split_paths(&orig));
+        if let Ok(joined) = std::env::join_paths(paths) {
+            cmd.env("LD_LIBRARY_PATH", joined);
+            cmd.env("WWTA_ORIG_LD_LIBRARY_PATH", orig);
+        }
+    }
+    let e = cmd.exec();
+    eprintln!("couldn't start the updated executable: {e}");
+}
+
+/// After an in-place replacement: drop the backup once the new executable has worked, or put
+/// it back if the new one keeps failing.
+#[cfg(not(target_os = "linux"))]
+fn check_swap(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path) {
+    let _ = std::fs::remove_file(sibling(exe, "bad"));
+    let Some(s) = st.swap.clone() else {
+        return;
+    };
+    if s.build != info.build || !same_file(exe, &s.exe) {
+        st.swap = None;
+        return;
+    }
+    if s.verified {
+        let _ = std::fs::remove_file(&s.backup);
+        st.swap = None;
+        return;
+    }
+    if s.boots < MAX_BOOTS {
+        if let Some(s) = st.swap.as_mut() {
+            s.boots += 1;
+        }
+        return;
+    }
+    if s.backup.is_file()
+        && std::fs::rename(exe, sibling(exe, "bad")).is_ok()
+        && std::fs::rename(&s.backup, exe).is_ok()
+    {
+        st.mark_bad(s.build);
+        st.swap = None;
+        st.frontend = None;
+        let _ = st.save(dir);
+        let _ = std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .spawn();
+        std::process::exit(0);
+    }
+}
+
+/// `what-was-that-about.exe` -> `what-was-that-about.exe.<ext>`
+fn sibling(exe: &Path, ext: &str) -> PathBuf {
+    let mut name = exe.file_name().unwrap_or_default().to_os_string();
+    name.push(".");
+    name.push(ext);
+    exe.with_file_name(name)
+}
+
+fn collect_garbage(dir: &Path, st: &State) {
+    let keep_frontend = st.frontend.as_ref().map(|f| f.dir.as_str());
+    if let Ok(entries) = std::fs::read_dir(dir.join("frontend")) {
+        for e in entries.flatten() {
+            if Some(e.file_name().to_string_lossy().as_ref()) != keep_frontend {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    let keep_native = st.native.as_ref().and_then(|n| n.path.parent());
+    if let Ok(entries) = std::fs::read_dir(dir.join("native")) {
+        for e in entries.flatten() {
+            if keep_native.is_none_or(|k| !same_file(k, &e.path())) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ assets
+
+pub type ActiveOverlay = Arc<RwLock<Option<Arc<Overlay>>>>;
+
+/// Serves the downloaded UI where it differs from the compiled-in one.
+pub struct OverlayAssets<R: Runtime> {
+    pub embedded: Arc<dyn Assets<R>>,
+    pub active: ActiveOverlay,
+}
+
+impl<R: Runtime> Assets<R> for OverlayAssets<R> {
+    fn setup(&self, app: &tauri::App<R>) {
+        self.embedded.setup(app)
+    }
+
+    fn get(&self, key: &AssetKey) -> Option<Cow<'_, [u8]>> {
+        let overlay = self.active.read().unwrap().clone();
+        let Some(overlay) = overlay else {
+            return self.embedded.get(key);
+        };
+        match overlay.get(key.as_ref().trim_start_matches('/'))? {
+            Lookup::Disk(bytes) => Some(Cow::Owned(bytes)),
+            Lookup::Embedded => self.embedded.get(key),
+        }
+    }
+
+    fn iter(&self) -> Box<AssetsIter<'_>> {
+        self.embedded.iter()
+    }
+
+    fn csp_hashes(&self, html_path: &AssetKey) -> Box<dyn Iterator<Item = CspHash<'_>> + '_> {
+        // Hashes are computed at compile time for the compiled-in HTML only. Updated HTML has
+        // no inline scripts or styles (the publisher refuses them), so it needs none.
+        let from_disk = self.active.read().unwrap().as_ref().is_some_and(|o| {
+            matches!(
+                o.get(html_path.as_ref().trim_start_matches('/')),
+                Some(Lookup::Disk(_))
+            )
+        });
+        if from_disk {
+            Box::new(std::iter::empty())
+        } else {
+            self.embedded.csp_hashes(html_path)
+        }
+    }
+}
+
+/// Stand-in while swapping the context's assets.
+pub struct NoAssets;
+
+impl<R: Runtime> Assets<R> for NoAssets {
+    fn get(&self, _: &AssetKey) -> Option<Cow<'_, [u8]>> {
+        None
+    }
+    fn iter(&self) -> Box<AssetsIter<'_>> {
+        Box::new(std::iter::empty())
+    }
+    fn csp_hashes(&self, _: &AssetKey) -> Box<dyn Iterator<Item = CspHash<'_>> + '_> {
+        Box::new(std::iter::empty())
+    }
+}
+
+/// Wrap the context's compiled-in assets so a downloaded UI can be layered over them.
+pub fn wrap_assets<R: Runtime>(context: &mut tauri::Context<R>, early: Early) -> Updater {
+    let embedded: Arc<dyn Assets<R>> = Arc::from(context.set_assets(Box::new(NoAssets)));
+    let active: ActiveOverlay = Arc::new(RwLock::new(early.overlay));
+    context.set_assets(Box::new(OverlayAssets {
+        embedded: embedded.clone(),
+        active: active.clone(),
+    }));
+    let reader = embedded.clone();
+    Updater::new(
+        early.dir,
+        active,
+        Arc::new(move |path: &str| reader.get(&AssetKey::from(path)).map(|b| b.into_owned())),
+    )
+}
+
+// ------------------------------------------------------------------ status and checks
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Available {
+    pub build: u64,
+    pub version: String,
+    pub notes_url: String,
+    pub download_bytes: u64,
+    /// Applying needs a restart (new executable) rather than a reload.
+    pub restart: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStatus {
+    /// False for builds that don't update themselves (local and PR builds).
+    pub supported: bool,
+    /// Channel this build came from.
+    pub channel: Option<String>,
+    /// Newest build in use (the UI may be newer than the executable).
+    pub build: Option<u64>,
+    pub native_build: Option<u64>,
+    /// "idle" | "checking" | "downloading" | "ready" | "upToDate" | "manual" | "error"
+    pub state: String,
+    pub available: Option<Available>,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    /// "manual": where to download the installer.
+    pub manual_url: Option<String>,
+    pub error: Option<String>,
+    /// Unix milliseconds.
+    pub last_checked: Option<u64>,
+}
+
+type EmbeddedReader = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
+
+pub struct Updater {
+    dir: Option<PathBuf>,
+    info: Option<BuildInfo>,
+    embedded: Vec<FileEntry>,
+    embedded_id: String,
+    read_embedded: EmbeddedReader,
+    active: ActiveOverlay,
+    /// Staged UI-only update, applied by `apply` without a restart.
+    staged: Mutex<Option<Arc<Overlay>>>,
+    status: Mutex<UpdateStatus>,
+    busy: tokio::sync::Mutex<()>,
+}
+
+impl Updater {
+    fn new(dir: Option<PathBuf>, active: ActiveOverlay, read_embedded: EmbeddedReader) -> Self {
+        let info = build_info().filter(|_| dir.is_some());
+        let embedded = embedded_files();
+        let embedded_id = table_id(&embedded);
+        let u = Self {
+            dir,
+            info,
+            embedded,
+            embedded_id,
+            read_embedded,
+            active,
+            staged: Mutex::default(),
+            status: Mutex::default(),
+            busy: tokio::sync::Mutex::new(()),
+        };
+        let build = u.effective_build();
+        *u.status.lock().unwrap() = UpdateStatus {
+            supported: info.is_some(),
+            channel: info.map(|i| i.channel.to_string()),
+            build,
+            native_build: info.map(|i| i.build),
+            state: "idle".into(),
+            ..Default::default()
+        };
+        u
+    }
+
+    fn effective_build(&self) -> Option<u64> {
+        let native = self.info?.build;
+        let overlay = self.active.read().unwrap().as_ref().map_or(0, |o| o.build);
+        Some(native.max(overlay))
+    }
+
+    pub fn status(&self) -> UpdateStatus {
+        self.status.lock().unwrap().clone()
+    }
+
+    fn set(&self, app: &AppHandle, f: impl FnOnce(&mut UpdateStatus)) {
+        let s = {
+            let mut s = self.status.lock().unwrap();
+            f(&mut s);
+            s.clone()
+        };
+        let _ = app.emit(STATUS_EVENT, s);
+    }
+
+    /// The UI has rendered: whatever update is in use works.
+    pub fn mark_healthy(&self) {
+        let Some(dir) = &self.dir else { return };
+        let mut st = State::load(dir);
+        if st.mark_verified() {
+            let _ = st.save(dir);
+        }
+    }
+
+    /// Check, then download and stage whatever the channel's newest build needs.
+    pub async fn check(&self, app: &AppHandle) -> UpdateStatus {
+        let Some(info) = self.info else {
+            return self.status();
+        };
+        let Ok(_guard) = self.busy.try_lock() else {
+            return self.status();
+        };
+        // A staged executable takes over at the next launch; nothing more until then.
+        if self.status().available.is_some_and(|a| a.restart) && self.status().state == "ready" {
+            return self.status();
+        }
+        self.set(app, |s| {
+            s.state = "checking".into();
+            s.error = None;
+        });
+        let result = self.check_inner(app, info).await;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .ok();
+        self.set(app, |s| {
+            s.last_checked = now;
+            match result {
+                Ok(Outcome::UpToDate) => {
+                    s.state = "upToDate".into();
+                    s.available = None;
+                }
+                Ok(Outcome::Ready(a)) => {
+                    s.state = "ready".into();
+                    s.available = Some(a);
+                }
+                Ok(Outcome::Manual(a, url)) => {
+                    s.state = "manual".into();
+                    s.available = Some(a);
+                    s.manual_url = Some(url);
+                }
+                Err(e) => {
+                    log::warn!("update check failed: {e:#}");
+                    s.state = "error".into();
+                    s.error = Some(format!("{e:#}"));
+                }
+            }
+        });
+        self.status()
+    }
+
+    async fn check_inner(&self, app: &AppHandle, info: BuildInfo) -> Result<Outcome> {
+        let dir = self.dir.clone().context("no data directory")?;
+        let state = app.state::<AppState>();
+        let channel = match state.settings().update_channel.as_str() {
+            c @ ("stable" | "nightly") => c.to_string(),
+            _ => info.channel.to_string(),
+        };
+        let http = wwta_core::models::http_client()?;
+        let url = std::env::var("WWTA_UPDATE_MANIFEST_URL")
+            .unwrap_or_else(|_| wwta_update::manifest::channel_url(REPO, &channel));
+        let manifest = client::fetch_manifest(&http, &url, public_key()).await?;
+        let mut st = State::load(&dir);
+        let current = self.active.read().unwrap().clone();
+        let local = Local {
+            platform: info.platform.into(),
+            channel: info.channel.into(),
+            build: self.effective_build().unwrap_or(info.build),
+            native_id: info.native_id.into(),
+            frontend_id: current
+                .as_ref()
+                .map_or(self.embedded_id.clone(), |o| o.id.clone()),
+            embedded_frontend_id: self.embedded_id.clone(),
+        };
+        let Some(plan) = client::plan(&manifest, &local, &st.bad_builds)? else {
+            return Ok(Outcome::UpToDate);
+        };
+        let exe = tauri::utils::platform::current_exe()?;
+        let exe_sha = if plan.native.is_some() {
+            let exe = exe.clone();
+            tokio::task::spawn_blocking(move || wwta_update::files::sha256_file(&exe))
+                .await?
+                .ok()
+        } else {
+            None
+        };
+        let mut available = Available {
+            build: plan.build,
+            version: plan.version.clone(),
+            notes_url: plan.notes_url.clone(),
+            download_bytes: plan.download_size(&local, exe_sha.as_deref()),
+            restart: plan.native.is_some(),
+        };
+        if plan.native.is_some() {
+            if let Err(e) = can_replace_executable(&exe) {
+                log::info!("can't update the executable in place: {e:#}");
+                let url = plan.installer_url.clone().unwrap_or(plan.notes_url.clone());
+                return Ok(Outcome::Manual(available, url));
+            }
+        }
+
+        let total = available.download_bytes;
+        self.set(app, |s| {
+            s.state = "downloading".into();
+            s.done_bytes = 0;
+            s.total_bytes = total;
+            s.available = Some(available.clone());
+            s.manual_url = None;
+        });
+        let cache = dir.join("downloads");
+        // Bytes of earlier blobs plus the current one (each blob reports from zero).
+        let (mut base, mut last) = (0u64, 0u64);
+        let mut last_emit = Instant::now();
+        let mut progress = |done: u64| {
+            if done < last {
+                base += last;
+            }
+            last = done;
+            if last_emit.elapsed() >= Duration::from_millis(250) {
+                last_emit = Instant::now();
+                self.set(app, |s| s.done_bytes = (base + done).min(s.total_bytes));
+            }
+        };
+
+        if let Some(n) = &plan.native {
+            stage_native_for_platform(&http, &cache, &dir, n, &exe, &mut st, &mut progress).await?;
+        }
+        let mut staged = None;
+        if let Some(f) = &plan.frontend {
+            // A new executable serves the overlay: keep every file on disk.
+            let serving: &[FileEntry] = if plan.native.is_some() {
+                &[]
+            } else {
+                &self.embedded
+            };
+            let read_embedded = self.read_embedded.clone();
+            let embedded = self.embedded.clone();
+            let current = current.clone();
+            let local_file = move |sha: &str| -> Option<Vec<u8>> {
+                if let Some(b) = current.as_ref().and_then(|o| o.read_by_hash(sha)) {
+                    return Some(b);
+                }
+                embedded
+                    .iter()
+                    .find(|e| e.sha256 == sha)
+                    .and_then(|e| read_embedded(&e.path))
+            };
+            let root = dir.join("frontend");
+            let name = client::stage_frontend(
+                &http,
+                &cache,
+                &root,
+                f,
+                &local.frontend_id,
+                serving,
+                &local_file,
+                &mut progress,
+            )
+            .await?;
+            st.frontend = Some(FrontendOverlay {
+                id: f.id.clone(),
+                build: f.build,
+                native_id: plan.native_id.clone(),
+                dir: name.clone(),
+                verified: false,
+                boots: 0,
+            });
+            if plan.native.is_none() {
+                staged = Some(Arc::new(Overlay::load(&root.join(&name), &self.embedded)?));
+            }
+        } else if plan.native.is_some() {
+            // The new executable has the newest UI built in.
+            st.frontend = None;
+        }
+        st.save(&dir)?;
+        *self.staged.lock().unwrap() = staged;
+        let _ = std::fs::remove_dir_all(&cache);
+        available.download_bytes = total;
+        state.analytics.capture(
+            "update downloaded",
+            serde_json::json!({
+                "from_build": local.build,
+                "to_build": plan.build,
+                "native": plan.native.is_some(),
+                "frontend": plan.frontend.is_some(),
+                "bytes": total,
+                "channel": channel,
+            }),
+        );
+        Ok(Outcome::Ready(available))
+    }
+
+    /// Switch to the staged update: reload (UI only, returns true) or restart.
+    pub fn apply(&self, app: &AppHandle) -> Result<bool> {
+        let status = self.status();
+        let Some(a) = status.available.filter(|_| status.state == "ready") else {
+            bail!("no update is ready");
+        };
+        if a.restart {
+            app.restart();
+        }
+        let staged = self
+            .staged
+            .lock()
+            .unwrap()
+            .take()
+            .context("no update is ready")?;
+        *self.active.write().unwrap() = Some(staged);
+        let build = self.effective_build();
+        self.set(app, |s| {
+            s.state = "upToDate".into();
+            s.available = None;
+            s.build = build;
+        });
+        Ok(true)
+    }
+}
+
+enum Outcome {
+    UpToDate,
+    Ready(Available),
+    Manual(Available, String),
+}
+
+/// Whether this install can update its executable itself.
+fn can_replace_executable(exe: &Path) -> Result<()> {
+    if cfg!(target_os = "linux") {
+        return Ok(());
+    }
+    let s = exe.to_string_lossy();
+    if s.contains("/AppTranslocation/") || s.starts_with("/Volumes/") {
+        bail!("running from a disk image or a quarantined location");
+    }
+    let dir = exe.parent().context("executable has no directory")?;
+    let probe = dir.join(".wwta-update-probe");
+    std::fs::write(&probe, b"").context("install directory is read-only")?;
+    let _ = std::fs::remove_file(probe);
+    Ok(())
+}
+
+async fn stage_native_for_platform(
+    http: &reqwest::Client,
+    cache: &Path,
+    dir: &Path,
+    n: &wwta_update::manifest::Native,
+    exe: &Path,
+    st: &mut State,
+    progress: &mut client::Progress<'_>,
+) -> Result<()> {
+    let file_name = exe.file_name().context("executable has no name")?;
+    if cfg!(target_os = "linux") {
+        let dest = dir.join("native").join(n.build.to_string()).join(file_name);
+        // Delta base: the executable running now (installed or a previous download).
+        client::stage_native(http, cache, n, exe, &dest, progress).await?;
+        st.native = Some(NativeOverlay {
+            build: n.build,
+            native_id: n.native_id.clone(),
+            sha256: n.sha256.clone(),
+            path: dest,
+            verified: false,
+            boots: 0,
+        });
+        return Ok(());
+    }
+    let staged = sibling(exe, "new");
+    client::stage_native(http, cache, n, exe, &staged, progress).await?;
+    let backup = sibling(exe, "old");
+    let _ = std::fs::remove_file(&backup);
+    // Windows lets a running executable be renamed, not overwritten.
+    std::fs::rename(exe, &backup).context("moving the old executable aside")?;
+    if let Err(e) = std::fs::rename(&staged, exe) {
+        let _ = std::fs::rename(&backup, exe);
+        return Err(e).context("installing the new executable");
+    }
+    st.swap = Some(wwta_update::state::NativeSwap {
+        build: n.build,
+        native_id: n.native_id.clone(),
+        exe: exe.to_path_buf(),
+        backup,
+        verified: false,
+        boots: 0,
+    });
+    Ok(())
+}
+
+/// Background checks while automatic updates are on.
+pub fn spawn_checks(app: AppHandle) {
+    if build_info().is_none() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(FIRST_CHECK).await;
+        loop {
+            let auto = app.state::<AppState>().settings().auto_update;
+            if auto {
+                app.state::<Updater>().check(&app).await;
+            }
+            tokio::time::sleep(CHECK_EVERY).await;
+        }
+    });
+}
+
+/// Check now without waiting for the result (e.g. after switching channels).
+pub fn check_soon(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        app.state::<Updater>().check(&app).await;
+    });
+}
