@@ -360,6 +360,12 @@ function UpdatesSection({ settings, update }: { settings: Settings; update: (p: 
         label={`Version ${version} · build ${status.build ?? "?"}${native}`}
         description={
           <span aria-live="polite">
+            {status.rolledBack.length > 0 && (
+              <span className="block text-warn">
+                Build {status.rolledBack[status.rolledBack.length - 1]} didn't start and was rolled back. It won't be offered
+                again; a later build will be.
+              </span>
+            )}
             {updateLine(status)}
             {status.available && status.state !== "downloading" && (
               <>

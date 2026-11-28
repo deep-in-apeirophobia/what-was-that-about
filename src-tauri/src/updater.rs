@@ -107,16 +107,21 @@ pub fn early(identifier: &str) -> Early {
     };
     // Held while deciding (an exec or a rollback releases it); another copy may be saving.
     let state_guard = state_lock(&dir);
+    // Launches count towards rolling back an unverified update only when no other copy is
+    // running: several clicks during a slow first start aren't failures. Every running copy
+    // holds `instances.lock` shared; a lone copy also cleans up downloads below.
+    let instance = lock_file(&dir, "instances.lock");
+    let alone = instance.as_ref().is_some_and(|f| f.try_lock().is_ok());
     let mut st = State::load(&dir);
     let exe = tauri::utils::platform::current_exe().ok();
 
     #[cfg(target_os = "linux")]
     if let Some(exe) = &exe {
-        linux_handover(&dir, &mut st, info, exe);
+        linux_handover(&dir, &mut st, info, exe, alone);
     }
     #[cfg(not(target_os = "linux"))]
     if let Some(exe) = &exe {
-        check_swap(&dir, &mut st, info, exe);
+        check_swap(&dir, &mut st, info, exe, alone);
     }
 
     let embedded = embedded_files();
@@ -124,13 +129,13 @@ pub fn early(identifier: &str) -> Early {
     if let Some(f) = st.frontend.clone() {
         if f.native_id != info.native_id || f.build <= info.build {
             st.frontend = None;
-        } else if !f.verified && f.boots >= MAX_BOOTS {
+        } else if alone && !f.verified && f.boots >= MAX_BOOTS {
             st.mark_bad(f.build);
             st.frontend = None;
         } else {
             match Overlay::load(&dir.join("frontend").join(&f.dir), &embedded) {
                 Ok(o) => {
-                    if let Some(f) = st.frontend.as_mut().filter(|f| !f.verified) {
+                    if let Some(f) = st.frontend.as_mut().filter(|f| alone && !f.verified) {
                         f.boots += 1;
                     }
                     overlay = Some(Arc::new(o));
@@ -144,7 +149,13 @@ pub fn early(identifier: &str) -> Early {
     }
     let _ = st.save(&dir);
     drop(state_guard);
-    let instance = claim_instance(&dir, &st);
+    if alone {
+        collect_garbage(&dir, &st);
+    }
+    let instance = instance.filter(|f| {
+        let _ = f.unlock();
+        f.lock_shared().is_ok()
+    });
     Early {
         dir: Some(dir),
         overlay,
@@ -170,21 +181,9 @@ fn lock_file(dir: &Path, name: &str) -> Option<std::fs::File> {
         .ok()
 }
 
-/// Every running copy of the app holds a shared lock on `instances.lock`. Only a copy that
-/// finds no other running cleans up downloads, which another copy could still be serving.
-fn claim_instance(dir: &Path, st: &State) -> Option<std::fs::File> {
-    let f = lock_file(dir, "instances.lock")?;
-    if f.try_lock().is_ok() {
-        collect_garbage(dir, st);
-        let _ = f.unlock();
-    }
-    f.lock_shared().ok()?;
-    Some(f)
-}
-
 /// Start the downloaded executable instead of this one, if it is newer.
 #[cfg(target_os = "linux")]
-fn linux_handover(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path) {
+fn linux_handover(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path, alone: bool) {
     use std::os::unix::process::CommandExt;
 
     // An overlay handing over started with a library path pointing into the AppImage;
@@ -203,7 +202,7 @@ fn linux_handover(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path) {
     if same_file(exe, &n.path) {
         return;
     }
-    let failed = !n.verified && n.boots >= MAX_BOOTS;
+    let failed = alone && !n.verified && n.boots >= MAX_BOOTS;
     // An older build of the same channel: a newer version was installed over it. (An older
     // build of another channel is the user switching channels.)
     let superseded = (n.channel.is_empty() || n.channel == info.channel) && n.build <= info.build;
@@ -215,7 +214,7 @@ fn linux_handover(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path) {
         let _ = st.save(dir);
         return;
     }
-    if let Some(n) = st.native.as_mut().filter(|n| !n.verified) {
+    if let Some(n) = st.native.as_mut().filter(|n| alone && !n.verified) {
         n.boots += 1;
     }
     let _ = st.save(dir);
@@ -238,7 +237,7 @@ fn linux_handover(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path) {
 /// After an in-place replacement: drop the backup once the new executable has worked, or put
 /// it back if the new one keeps failing.
 #[cfg(not(target_os = "linux"))]
-fn check_swap(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path) {
+fn check_swap(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path, alone: bool) {
     let _ = std::fs::remove_file(sibling(exe, "bad"));
     let Some(s) = st.swap.clone() else {
         return;
@@ -250,6 +249,9 @@ fn check_swap(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path) {
     if s.verified {
         let _ = std::fs::remove_file(&s.backup);
         st.swap = None;
+        return;
+    }
+    if !alone {
         return;
     }
     if s.boots < MAX_BOOTS {
@@ -427,6 +429,8 @@ pub struct UpdateStatus {
     pub error: Option<String>,
     /// Unix milliseconds.
     pub last_checked: Option<u64>,
+    /// Builds that failed to start and were rolled back (never offered again).
+    pub rolled_back: Vec<u64>,
 }
 
 type EmbeddedReader = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
@@ -474,6 +478,11 @@ impl Updater {
             build,
             native_build: info.map(|i| i.build),
             state: "idle".into(),
+            rolled_back: u
+                .dir
+                .as_deref()
+                .map(|d| State::load(d).bad_builds)
+                .unwrap_or_default(),
             ..Default::default()
         };
         u
@@ -518,9 +527,8 @@ impl Updater {
         }
     }
 
-    /// Check, then download and stage whatever the channel's newest build needs. A `manual`
-    /// check (the user asked) also gives builds that were rolled back another chance.
-    pub async fn check(&self, app: &AppHandle, manual: bool) -> UpdateStatus {
+    /// Check, then download and stage whatever the channel's newest build needs.
+    pub async fn check(&self, app: &AppHandle) -> UpdateStatus {
         let Some(info) = self.info else {
             return self.status();
         };
@@ -543,13 +551,19 @@ impl Updater {
             s.state = "checking".into();
             s.error = None;
         });
-        let result = self.check_inner(app, info, manual).await;
+        let result = self.check_inner(app, info).await;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .ok();
+        let rolled_back = self
+            .dir
+            .as_deref()
+            .map(|d| State::load(d).bad_builds)
+            .unwrap_or_default();
         self.set(app, |s| {
             s.last_checked = now;
+            s.rolled_back = rolled_back;
             match result {
                 Ok(Outcome::UpToDate) => {
                     s.state = "upToDate".into();
@@ -574,7 +588,7 @@ impl Updater {
         self.status()
     }
 
-    async fn check_inner(&self, app: &AppHandle, info: BuildInfo, manual: bool) -> Result<Outcome> {
+    async fn check_inner(&self, app: &AppHandle, info: BuildInfo) -> Result<Outcome> {
         let dir = self.dir.clone().context("no data directory")?;
         let state = app.state::<AppState>();
         let channel = match state.settings().update_channel.as_str() {
@@ -587,12 +601,7 @@ impl Updater {
         let manifest = client::fetch_manifest(&http, &url, info.public_key, &channel).await?;
         let mut st = {
             let _lock = state_lock(&dir);
-            let mut st = State::load(&dir);
-            if manual && !st.bad_builds.is_empty() {
-                st.bad_builds.clear();
-                st.save(&dir)?;
-            }
-            st
+            State::load(&dir)
         };
         let current = self.active.read().unwrap().clone();
         let local = Local {
@@ -887,7 +896,7 @@ pub fn spawn_checks(app: AppHandle) {
         loop {
             let auto = app.state::<AppState>().settings().auto_update;
             if auto {
-                app.state::<Updater>().check(&app, false).await;
+                app.state::<Updater>().check(&app).await;
             }
             tokio::time::sleep(CHECK_EVERY).await;
         }
@@ -897,6 +906,6 @@ pub fn spawn_checks(app: AppHandle) {
 /// Check now without waiting for the result (e.g. after switching channels).
 pub fn check_soon(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        app.state::<Updater>().check(&app, false).await;
+        app.state::<Updater>().check(&app).await;
     });
 }

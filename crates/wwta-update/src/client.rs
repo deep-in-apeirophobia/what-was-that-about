@@ -303,10 +303,13 @@ pub async fn stage_frontend(
         return Ok(name);
     }
     if let Some(d) = f.deltas.iter().find(|d| d.from == current_id) {
-        let pack = download(client, &d.blob, cache, progress).await?;
-        match assemble(&pack, f, &dir, embedded, local) {
+        let attempt = match download(client, &d.blob, cache, progress).await {
+            Ok(pack) => assemble(&pack, f, &dir, embedded, local),
+            Err(e) => Err(e),
+        };
+        match attempt {
             Ok(()) => return Ok(name),
-            Err(e) => log::warn!("frontend delta incomplete ({e:#}); downloading it whole"),
+            Err(e) => log::warn!("frontend delta failed ({e:#}); downloading it whole"),
         }
     }
     let pack = download(client, &f.full, cache, progress).await?;

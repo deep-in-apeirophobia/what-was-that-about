@@ -115,7 +115,7 @@ pub async fn check_for_updates(
     app: AppHandle,
     updater: State<'_, crate::updater::Updater>,
 ) -> CmdResult<crate::updater::UpdateStatus> {
-    Ok(updater.check(&app, true).await)
+    Ok(updater.check(&app).await)
 }
 
 /// Returns true when the window should reload (UI-only update); restarts otherwise.
@@ -128,9 +128,11 @@ pub fn apply_update(
 }
 
 /// Called once the UI has rendered, so a freshly installed update counts as working.
+/// Async so waiting on the update state lock never blocks the main thread.
 #[tauri::command]
-pub fn mark_update_healthy(updater: State<'_, crate::updater::Updater>) {
+pub async fn mark_update_healthy(updater: State<'_, crate::updater::Updater>) -> CmdResult<()> {
     updater.mark_healthy();
+    Ok(())
 }
 
 /// Product events the UI may record (allow-listed; properties are reduced to scalars).

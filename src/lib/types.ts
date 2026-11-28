@@ -377,6 +377,8 @@ export interface UpdateStatus {
   error: string | null;
   /** Unix milliseconds */
   lastChecked: number | null;
+  /** Builds that failed to start and were rolled back (never offered again). */
+  rolledBack: number[];
 }
 
 export interface GpuDevice {

@@ -290,7 +290,8 @@ fn publish_platform(
                 });
             }
             // A re-run after a half-finished upload may already list this executable.
-            hist.natives.retain(|r| r.sha256 != sha256);
+            hist.natives
+                .retain(|r| r.sha256 != sha256 && r.build != o.build);
             hist.natives.insert(
                 0,
                 NativeRecord {

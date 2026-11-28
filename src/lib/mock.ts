@@ -183,6 +183,7 @@ let updateStatus: UpdateStatus = {
   manualUrl: null,
   error: null,
   lastChecked: null,
+  rolledBack: [],
 };
 
 function setUpdate(patch: Partial<UpdateStatus>): void {

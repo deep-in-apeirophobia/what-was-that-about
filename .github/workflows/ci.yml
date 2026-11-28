@@ -259,13 +259,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p prev/blobs
-          # Only a missing channel means a first release; any other failure would drop deltas.
-          if view=$(gh release view "channel-$CHANNEL" 2>&1); then
-            gh release download "channel-$CHANNEL" -p channel.json -p history.json -D prev
-          elif grep -qi "not found" <<<"$view"; then
+          # Only a missing channel (or one whose first upload failed) means a first release;
+          # any other failure would drop deltas.
+          if assets=$(gh release view "channel-$CHANNEL" --json assets -q '.assets[].name' 2>&1); then
+            for f in channel.json history.json; do
+              if grep -qx "$f" <<<"$assets"; then gh release download "channel-$CHANNEL" -p "$f" -D prev; fi
+            done
+          elif grep -qi "not found" <<<"$assets"; then
             echo "No previous $CHANNEL release; publishing full packs only."
           else
-            echo "$view"
+            echo "$assets"
             exit 1
           fi
           # Executables of recent releases, to build deltas from.
