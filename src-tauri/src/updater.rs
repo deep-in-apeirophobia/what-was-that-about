@@ -798,12 +798,27 @@ impl Updater {
         Ok(Outcome::Ready(available))
     }
 
-    /// Point the update state back at the UI being served, dropping a staged one.
+    /// The channel moved back to what is running: point the update state at the UI being
+    /// served and drop a staged executable (Linux) that would otherwise take over.
     fn forget_staged_frontend(&self, dir: &Path, info: BuildInfo, current: Option<&Overlay>) {
         *self.staged.lock().unwrap() = None;
         let _lock = state_lock(dir);
         let mut st = State::load(dir);
-        if st.frontend.as_ref().map(|f| f.id.as_str()) == current.map(|o| o.id.as_str()) {
+        let exe = tauri::utils::platform::current_exe().ok();
+        let staged_native = st
+            .native
+            .as_ref()
+            .is_some_and(|n| !exe.as_deref().is_some_and(|e| same_file(e, &n.path)));
+        let same_frontend =
+            st.frontend.as_ref().map(|f| f.id.as_str()) == current.map(|o| o.id.as_str());
+        if same_frontend && !staged_native {
+            return;
+        }
+        if staged_native {
+            st.native = None;
+        }
+        if same_frontend {
+            let _ = st.save(dir);
             return;
         }
         st.frontend = current.map(|o| FrontendOverlay {
@@ -815,8 +830,8 @@ impl Updater {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
-            // It has been serving this window.
-            verified: true,
+            // The next launch verifies it as usual.
+            verified: false,
             boots: 0,
         });
         let _ = st.save(dir);

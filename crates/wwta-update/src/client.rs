@@ -188,6 +188,12 @@ pub async fn download(
             let mut stream = resp.bytes_stream();
             while let Some(chunk) = stream.next().await {
                 let chunk = chunk?;
+                // The signed size bounds what reaches the disk.
+                if done + chunk.len() as u64 > blob.size {
+                    drop(out);
+                    let _ = tokio::fs::remove_file(&part).await;
+                    bail!("the server sent more data than expected");
+                }
                 out.write_all(&chunk).await?;
                 done += chunk.len() as u64;
                 progress(done.min(blob.size));
