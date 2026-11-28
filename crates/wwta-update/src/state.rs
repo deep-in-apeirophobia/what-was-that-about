@@ -102,7 +102,11 @@ impl State {
         let path = Self::path(dir);
         // Per process: two running copies may save at once.
         let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        let mut f = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, &serde_json::to_vec_pretty(self)?)?;
+        // The swap record must survive a power cut that the swapped executable does.
+        f.sync_all()?;
+        drop(f);
         std::fs::rename(&tmp, &path)
     }
 

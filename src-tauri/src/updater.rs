@@ -427,7 +427,7 @@ pub struct UpdateStatus {
     /// Newest build in use (the UI may be newer than the executable).
     pub build: Option<u64>,
     pub native_build: Option<u64>,
-    /// "idle" | "checking" | "downloading" | "ready" | "upToDate" | "manual" | "error"
+    /// "idle" | "checking" | "downloading" | "ready" | "upToDate" | "manual" | "offline" | "error"
     pub state: String,
     pub available: Option<Available>,
     pub done_bytes: u64,
@@ -590,6 +590,11 @@ impl Updater {
                     s.available = Some(a);
                     s.manual_url = Some(url);
                 }
+                // No connection is normal for this app; not an error to show.
+                Err(e) if is_offline(&e) => {
+                    log::info!("update check skipped, offline: {e:#}");
+                    s.state = "offline".into();
+                }
                 Err(e) => {
                     log::warn!("update check failed: {e:#}");
                     s.state = "error".into();
@@ -647,8 +652,15 @@ impl Updater {
             return Ok(Outcome::UpToDate);
         }
         if native_pending {
+            // Name the executable actually waiting, not the channel's newest build.
+            let staged = st
+                .swap
+                .as_ref()
+                .map(|s| s.build)
+                .or(st.native.as_ref().map(|n| n.build))
+                .unwrap_or(plan.build);
             return Ok(Outcome::Ready(Available {
-                build: plan.build,
+                build: staged,
                 version: plan.version.clone(),
                 notes_url: plan.notes_url.clone(),
                 download_bytes: 0,
@@ -864,6 +876,12 @@ impl Updater {
         });
         Ok(true)
     }
+}
+
+fn is_offline(e: &anyhow::Error) -> bool {
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<reqwest::Error>())
+        .any(|r| r.is_connect() || r.is_timeout())
 }
 
 const CHANNEL_CHANGED: &str = "the update channel changed during the download";

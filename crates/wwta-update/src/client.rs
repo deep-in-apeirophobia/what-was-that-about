@@ -161,10 +161,18 @@ pub async fn download(
 ) -> Result<PathBuf> {
     tokio::fs::create_dir_all(cache).await?;
     let dest = cache.join(&blob.sha256);
-    if tokio::fs::metadata(&dest)
+    let cached = tokio::fs::metadata(&dest)
         .await
         .is_ok_and(|m| m.len() == blob.size)
-    {
+        && {
+            let dest = dest.clone();
+            let sha = tokio::task::spawn_blocking(move || sha256_file(&dest)).await?;
+            sha.is_ok_and(|s| s == blob.sha256)
+        };
+    if !cached {
+        let _ = tokio::fs::remove_file(&dest).await;
+    }
+    if cached {
         progress(blob.size);
         return Ok(dest);
     }
@@ -289,7 +297,12 @@ async fn write_executable(dest: &Path, bytes: &[u8]) -> Result<()> {
         tokio::fs::create_dir_all(parent).await?;
     }
     let tmp = dest.with_extension("partial");
-    tokio::fs::write(&tmp, bytes).await?;
+    let mut f = tokio::fs::File::create(&tmp).await?;
+    f.write_all(bytes).await?;
+    // On disk before anything points at it: after a power cut the executable must not come
+    // back empty (the rollback code lives in it).
+    f.sync_all().await?;
+    drop(f);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

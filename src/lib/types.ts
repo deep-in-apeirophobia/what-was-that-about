@@ -361,7 +361,7 @@ export interface UpdateStatus {
   /** Newest build in use (the UI can be newer than the executable). */
   build: number | null;
   nativeBuild: number | null;
-  state: "idle" | "checking" | "downloading" | "ready" | "upToDate" | "manual" | "error";
+  state: "idle" | "checking" | "downloading" | "ready" | "upToDate" | "manual" | "offline" | "error";
   available: {
     build: number;
     version: string;

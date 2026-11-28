@@ -323,7 +323,10 @@ function updateLine(s: UpdateStatus): string {
     case "downloading":
       return `Downloading build ${a?.build ?? ""}: ${formatBytes(s.doneBytes)} of ${formatBytes(s.totalBytes)}`;
     case "ready":
-      return a ? `Build ${a.build} is ready (${formatBytes(a.downloadBytes)} downloaded).` : "An update is ready.";
+      if (!a) return "An update is ready.";
+      return a.downloadBytes > 0 ? `Build ${a.build} is ready (${formatBytes(a.downloadBytes)} downloaded).` : `Build ${a.build} is ready.`;
+    case "offline":
+      return "Offline. Updates are checked again when you're connected.";
     case "manual":
       return `Build ${a?.build ?? ""} is available, but this installation can't update itself. Download the installer to update.`;
     case "upToDate":
