@@ -3,7 +3,7 @@
 //! wwta-release keygen
 //! wwta-release needed-blobs --prev <dir> --native-id <id>
 //! wwta-release publish --channel <c> --build <n> --version <v> --tag <t> --repo <owner/name>
-//!     --native-id <id> --prev <dir> --out <dir> [--level 19] [--asset-base <url>]
+//!     --native-id <id> --prev <dir> --out <dir> [--level 19] [--asset-base <url>] [--unsigned]
 //!     --platform <name>,<dist dir>,<executable>[,<installer asset name>] ...
 //! wwta-release verify <channel.json> --public-key <base64>
 //!
@@ -21,6 +21,10 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
     args.iter()
         .position(|a| a == flag)
         .and_then(|i| args.get(i + 1).cloned())
+}
+
+fn has(args: &[String], flag: &str) -> bool {
+    args.iter().any(|a| a == flag)
 }
 
 fn required(args: &[String], flag: &str) -> Result<String> {
@@ -82,11 +86,12 @@ fn main() -> Result<()> {
             if platforms.is_empty() {
                 bail!("no --platform given");
             }
+            // Apps refuse unsigned manifests; `--unsigned` is for local experiments only.
             let signing_key = std::env::var("WWTA_UPDATE_SIGNING_KEY")
                 .ok()
                 .filter(|k| !k.trim().is_empty());
-            if signing_key.is_none() {
-                eprintln!("warning: WWTA_UPDATE_SIGNING_KEY is not set; the manifest is unsigned");
+            if signing_key.is_none() && !has(&args, "--unsigned") {
+                bail!("WWTA_UPDATE_SIGNING_KEY is not set (pass --unsigned for a local test)");
             }
             let opts = Options {
                 channel: required(&args, "--channel")?,

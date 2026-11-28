@@ -248,12 +248,29 @@ jobs:
         with:
           path: artifacts
 
+      - name: Check the update signing keys
+        env:
+          WWTA_UPDATE_SIGNING_KEY: ${{ secrets.WWTA_UPDATE_SIGNING_KEY }}
+        run: |
+          # Apps only accept signed manifests (README → Releases).
+          if [ -z "$WWTA_UPDATE_SIGNING_KEY" ] || [ -z "$UPDATE_PUBKEY" ]; then
+            echo "::error::Set the WWTA_UPDATE_SIGNING_KEY secret and the WWTA_UPDATE_PUBKEY variable (wwta-release keygen)"
+            exit 1
+          fi
+
       - name: Fetch the channel's previous release
         run: |
           set -euo pipefail
           mkdir -p prev/blobs
-          gh release download "channel-$CHANNEL" -p channel.json -p history.json -D prev \
-            || echo "No previous $CHANNEL release; publishing full packs only."
+          # Only a missing channel means a first release; any other failure would drop deltas.
+          if view=$(gh release view "channel-$CHANNEL" 2>&1); then
+            gh release download "channel-$CHANNEL" -p channel.json -p history.json -D prev
+          elif grep -qi "not found" <<<"$view"; then
+            echo "No previous $CHANNEL release; publishing full packs only."
+          else
+            echo "$view"
+            exit 1
+          fi
           # Executables of recent releases, to build deltas from.
           target/release/wwta-release needed-blobs --prev prev --native-id "$NATIVE_ID" |
             while read -r url sha; do curl -fsSL --retry 3 -o "prev/blobs/$sha" "$url" || echo "skipping $url"; done
@@ -271,14 +288,14 @@ jobs:
           target/release/wwta-release publish --channel "$CHANNEL" --build "$BUILD" --version "$VERSION" \
             --tag "$TAG" --repo "$GITHUB_REPOSITORY" --native-id "$NATIVE_ID" \
             --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --prev prev --out out "${platforms[@]}"
-          if [ -n "$UPDATE_PUBKEY" ]; then
-            target/release/wwta-release verify out/channel.json --public-key "$UPDATE_PUBKEY"
-          fi
+          target/release/wwta-release verify out/channel.json --public-key "$UPDATE_PUBKEY"
           ls -la out/assets
 
       - name: Create the release
         run: |
           set -euo pipefail
+          # out/assets is empty when the build reuses the previous UI and executable.
+          shopt -s nullglob
           flags=()
           [ "$CHANNEL" = nightly ] && flags+=(--prerelease)
           gh release create "$TAG" --target "$GITHUB_SHA" "${flags[@]}" \

@@ -24,7 +24,7 @@ use tauri::{AppHandle, Assets, Emitter, Manager, Runtime};
 use wwta_update::client::{self, Local};
 use wwta_update::files::{table_id, FileEntry};
 use wwta_update::overlay::{Lookup, Overlay};
-use wwta_update::state::{FrontendOverlay, NativeOverlay, State, MAX_BOOTS};
+use wwta_update::state::{FrontendOverlay, NativeOverlay, NativeSwap, Running, State, MAX_BOOTS};
 
 use crate::state::AppState;
 
@@ -46,6 +46,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
 #[derive(Debug, Clone, Copy)]
 struct BuildInfo {
     channel: &'static str,
+    /// Manifests must be signed with this key; builds without one never update.
+    public_key: &'static str,
     build: u64,
     native_id: &'static str,
     platform: &'static str,
@@ -58,14 +60,11 @@ fn build_info() -> Option<BuildInfo> {
     }
     Some(BuildInfo {
         channel,
+        public_key: PUBLIC_KEY.filter(|k| !k.trim().is_empty())?,
         build: BUILD?.trim().parse().ok()?,
         native_id: NATIVE_ID.filter(|s| !s.trim().is_empty())?,
         platform: wwta_update::manifest::current_platform()?,
     })
-}
-
-fn public_key() -> Option<&'static str> {
-    PUBLIC_KEY.filter(|k| !k.trim().is_empty())
 }
 
 fn embedded_files() -> Vec<FileEntry> {
@@ -164,8 +163,10 @@ fn linux_handover(dir: &Path, st: &mut State, info: BuildInfo, exe: &Path) {
         return;
     }
     let failed = !n.verified && n.boots >= MAX_BOOTS;
-    if n.build <= info.build || failed || !n.path.is_file() {
-        // A newer version was installed over it, or it doesn't start.
+    // An older build of the same channel: a newer version was installed over it. (An older
+    // build of another channel is the user switching channels.)
+    let superseded = (n.channel.is_empty() || n.channel == info.channel) && n.build <= info.build;
+    if superseded || failed || !n.path.is_file() {
         if failed {
             st.mark_bad(n.build);
         }
@@ -437,7 +438,17 @@ impl Updater {
     pub fn mark_healthy(&self) {
         let Some(dir) = &self.dir else { return };
         let mut st = State::load(dir);
-        if st.mark_verified() {
+        let exe = tauri::utils::platform::current_exe().ok();
+        let running = Running {
+            frontend_id: self.active.read().unwrap().as_ref().map(|o| o.id.clone()),
+            native_build: self.info.map_or(0, |i| i.build),
+            native_overlay: st
+                .native
+                .as_ref()
+                .zip(exe.as_deref())
+                .is_some_and(|(n, exe)| same_file(exe, &n.path)),
+        };
+        if st.mark_verified(&running) {
             let _ = st.save(dir);
         }
     }
@@ -499,7 +510,7 @@ impl Updater {
         let http = wwta_core::models::http_client()?;
         let url = std::env::var("WWTA_UPDATE_MANIFEST_URL")
             .unwrap_or_else(|_| wwta_update::manifest::channel_url(REPO, &channel));
-        let manifest = client::fetch_manifest(&http, &url, public_key()).await?;
+        let manifest = client::fetch_manifest(&http, &url, info.public_key, &channel).await?;
         let mut st = State::load(&dir);
         let current = self.active.read().unwrap().clone();
         let local = Local {
@@ -516,6 +527,22 @@ impl Updater {
             return Ok(Outcome::UpToDate);
         };
         let exe = tauri::utils::platform::current_exe()?;
+        // An executable downloaded earlier in this session takes over at the next launch;
+        // staging another one now would replace it (and its backup) blind.
+        let native_pending = st.swap.as_ref().is_some_and(|s| s.build != info.build)
+            || st
+                .native
+                .as_ref()
+                .is_some_and(|n| !same_file(&exe, &n.path));
+        if native_pending {
+            return Ok(Outcome::Ready(Available {
+                build: plan.build,
+                version: plan.version.clone(),
+                notes_url: plan.notes_url.clone(),
+                download_bytes: 0,
+                restart: true,
+            }));
+        }
         let exe_sha = if plan.native.is_some() {
             let exe = exe.clone();
             tokio::task::spawn_blocking(move || wwta_update::files::sha256_file(&exe))
@@ -563,7 +590,17 @@ impl Updater {
         };
 
         if let Some(n) = &plan.native {
-            stage_native_for_platform(&http, &cache, &dir, n, &exe, &mut st, &mut progress).await?;
+            stage_native_for_platform(
+                &http,
+                &cache,
+                &dir,
+                &channel,
+                n,
+                &exe,
+                &mut st,
+                &mut progress,
+            )
+            .await?;
         }
         let mut staged = None;
         if let Some(f) = &plan.frontend {
@@ -608,9 +645,6 @@ impl Updater {
             if plan.native.is_none() {
                 staged = Some(Arc::new(Overlay::load(&root.join(&name), &self.embedded)?));
             }
-        } else if plan.native.is_some() {
-            // The new executable has the newest UI built in.
-            st.frontend = None;
         }
         st.save(&dir)?;
         *self.staged.lock().unwrap() = staged;
@@ -667,6 +701,11 @@ fn can_replace_executable(exe: &Path) -> Result<()> {
     if cfg!(target_os = "linux") {
         return Ok(());
     }
+    // Replacing the executable inside a signed .app is untested (bundle seal, microphone
+    // permission tied to the code signature); macOS gets the installer until it is.
+    if cfg!(target_os = "macos") {
+        bail!("macOS app updates are installed from the disk image");
+    }
     let s = exe.to_string_lossy();
     if s.contains("/AppTranslocation/") || s.starts_with("/Volumes/") {
         bail!("running from a disk image or a quarantined location");
@@ -678,10 +717,14 @@ fn can_replace_executable(exe: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Put the new executable where the next launch runs it, recording that in the state first
+/// so a failure afterwards can still be rolled back.
+#[allow(clippy::too_many_arguments)]
 async fn stage_native_for_platform(
     http: &reqwest::Client,
     cache: &Path,
     dir: &Path,
+    channel: &str,
     n: &wwta_update::manifest::Native,
     exe: &Path,
     st: &mut State,
@@ -694,32 +737,39 @@ async fn stage_native_for_platform(
         client::stage_native(http, cache, n, exe, &dest, progress).await?;
         st.native = Some(NativeOverlay {
             build: n.build,
+            channel: channel.to_string(),
             native_id: n.native_id.clone(),
             sha256: n.sha256.clone(),
             path: dest,
             verified: false,
             boots: 0,
         });
+        // Without its own UI overlay the new executable serves its compiled-in UI.
+        st.frontend = None;
+        st.save(dir)?;
         return Ok(());
     }
     let staged = sibling(exe, "new");
     client::stage_native(http, cache, n, exe, &staged, progress).await?;
     let backup = sibling(exe, "old");
     let _ = std::fs::remove_file(&backup);
-    // Windows lets a running executable be renamed, not overwritten.
+    st.swap = Some(NativeSwap {
+        build: n.build,
+        native_id: n.native_id.clone(),
+        exe: exe.to_path_buf(),
+        backup: backup.clone(),
+        verified: false,
+        boots: 0,
+    });
+    st.frontend = None;
+    st.save(dir)?;
+    // Windows lets a running executable be renamed, not overwritten. If this fails, the
+    // recorded swap is discarded at the next launch (its build isn't the one running).
     std::fs::rename(exe, &backup).context("moving the old executable aside")?;
     if let Err(e) = std::fs::rename(&staged, exe) {
         let _ = std::fs::rename(&backup, exe);
         return Err(e).context("installing the new executable");
     }
-    st.swap = Some(wwta_update::state::NativeSwap {
-        build: n.build,
-        native_id: n.native_id.clone(),
-        exe: exe.to_path_buf(),
-        backup,
-        verified: false,
-        boots: 0,
-    });
     Ok(())
 }
 

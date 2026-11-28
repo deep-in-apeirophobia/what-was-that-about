@@ -60,10 +60,12 @@ impl UpdatePlan {
     }
 }
 
+/// Fetch and verify a channel manifest. Unsigned or tampered manifests are refused.
 pub async fn fetch_manifest(
     client: &reqwest::Client,
     url: &str,
-    public_key: Option<&str>,
+    public_key: &str,
+    channel: &str,
 ) -> Result<Manifest> {
     let resp = client
         .get(url)
@@ -73,21 +75,26 @@ pub async fn fetch_manifest(
         .error_for_status()?;
     let envelope: Envelope = serde_json::from_slice(&resp.bytes().await?)
         .context("the update server sent an unreadable manifest")?;
-    if let Some(pk) = public_key {
-        let sig = envelope
-            .signature
-            .as_deref()
-            .context("the update manifest is not signed")?;
-        crate::sign::verify(pk, envelope.manifest.as_bytes(), sig)?;
-    }
+    let sig = envelope
+        .signature
+        .as_deref()
+        .context("the update manifest is not signed")?;
+    crate::sign::verify(public_key, envelope.manifest.as_bytes(), sig)?;
     let m: Manifest = serde_json::from_str(&envelope.manifest)?;
     if m.schema > SCHEMA {
         bail!("this version can't read the new update format; install the update manually");
     }
+    if m.channel != channel {
+        bail!(
+            "asked for the {channel} channel but got a {} manifest",
+            m.channel
+        );
+    }
     Ok(m)
 }
 
-/// `None`: up to date.
+/// `None`: up to date. `bad_builds` are component builds that failed to start (an executable
+/// or frontend keeps the build number that produced it across later releases).
 pub fn plan(m: &Manifest, local: &Local, bad_builds: &[u64]) -> Result<Option<UpdatePlan>> {
     let Some(p) = m.platforms.get(&local.platform) else {
         bail!(
@@ -100,9 +107,6 @@ pub fn plan(m: &Manifest, local: &Local, bad_builds: &[u64]) -> Result<Option<Up
     if m.channel == local.channel && m.build <= local.build {
         return Ok(None);
     }
-    if bad_builds.contains(&m.build) {
-        return Ok(None);
-    }
     let native = (p.native.native_id != local.native_id).then(|| p.native.clone());
     let frontend_after = match &native {
         Some(n) => n.frontend_id.as_str(),
@@ -110,6 +114,15 @@ pub fn plan(m: &Manifest, local: &Local, bad_builds: &[u64]) -> Result<Option<Up
     };
     let frontend = (p.frontend.id != frontend_after).then(|| p.frontend.clone());
     if native.is_none() && frontend.is_none() {
+        return Ok(None);
+    }
+    let bad = native
+        .as_ref()
+        .is_some_and(|n| bad_builds.contains(&n.build))
+        || frontend
+            .as_ref()
+            .is_some_and(|f| bad_builds.contains(&f.build));
+    if bad {
         return Ok(None);
     }
     Ok(Some(UpdatePlan {
@@ -431,10 +444,23 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        // The manifest (build 12) reuses the executable of build 10, which failed to start.
         assert!(
-            plan(&manifest("n2", "f2", "f2"), &local(10, "n1", "f1"), &[12])
+            plan(&manifest("n2", "f2", "f2"), &local(9, "n1", "f1"), &[10])
                 .unwrap()
                 .is_none()
+        );
+        // A bad frontend (build 12) isn't installed either.
+        assert!(
+            plan(&manifest("n1", "f2", "f1"), &local(10, "n1", "f1"), &[12])
+                .unwrap()
+                .is_none()
+        );
+        // The manifest's build number alone doesn't block anything.
+        assert!(
+            plan(&manifest("n2", "f2", "f2"), &local(9, "n1", "f1"), &[12])
+                .unwrap()
+                .is_some()
         );
         // Switching channel installs even an older build.
         let mut l = local(13, "n1", "f1");

@@ -159,14 +159,24 @@ Updates are split so they stay small:
   then downloaded as a binary delta (a few MB) from the version you have. A full download
   (~25 MB compressed) is the fallback.
 
-Manifests are signed and every download is checked against its SHA-256. An update that fails to
-start three times is rolled back and skipped. Windows replaces the executable in place, which
-needs the default per-user `.exe` install (an `.msi` install to Program Files gets a download
-link instead). On Linux the downloaded executable lives in `~/.local/share/com.whatwasthatabout.desktop/updates`
-and the installed one (AppImage, deb, rpm) hands over to it at launch. The first app-core update
-of an AppImage install is a full download, because the AppImage's copy of the executable is
-patched for its bundled libraries; later ones are deltas. Local and pull-request builds don't
-update themselves.
+Deltas apply to executables the updater installed itself and to the executable of the release
+that last changed the app core. An install made from the installer of a UI-only release, an
+AppImage (its copy of the executable is patched for the bundled libraries) or an `.rpm` gets one
+full download at its first app-core update; later updates are deltas.
+
+Manifests must be signed (builds without the public key never update) and every download is
+checked against its SHA-256. An update that fails to reach a working window three times is
+rolled back and skipped. Platform notes:
+- **Windows** replaces the executable in place, which needs the default per-user `.exe` install
+  (an `.msi` install to Program Files gets a download link instead). The previous executable is
+  kept until the new one has opened a window. A new executable that crashes before any of the
+  app's code runs (a missing system DLL, say) can't roll itself back; reinstall in that case.
+- **Linux:** the downloaded executable lives in `~/.local/share/com.whatwasthatabout.desktop/updates`
+  and the installed one (AppImage, deb, rpm) hands over to it at launch.
+- **macOS:** interface updates install themselves; app-core updates link to the new disk image
+  for now.
+
+Local and pull-request builds don't update themselves.
 
 ## Troubleshooting
 
@@ -236,8 +246,9 @@ cargo run -p wwta-update --features publish --bin wwta-release -- keygen
 ```
 
 Store the private key as the repository secret `WWTA_UPDATE_SIGNING_KEY` and the public key as
-the repository variable `WWTA_UPDATE_PUBKEY`. Builds compiled with a public key refuse unsigned
-manifests. Build numbers are the workflow's run numbers, so keep `ci.yml`'s name.
+the repository variable `WWTA_UPDATE_PUBKEY`. The publish job fails without them, and builds
+compiled without the public key don't update themselves. Build numbers are the workflow's run
+numbers, so keep `ci.yml`'s name.
 
 ## Architecture
 

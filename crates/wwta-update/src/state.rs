@@ -42,6 +42,9 @@ pub struct FrontendOverlay {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NativeOverlay {
     pub build: u64,
+    /// Channel it came from; an older build of another channel is a deliberate switch.
+    #[serde(default)]
+    pub channel: String,
     pub native_id: String,
     pub sha256: String,
     pub path: PathBuf,
@@ -61,6 +64,17 @@ pub struct NativeSwap {
     pub verified: bool,
     #[serde(default)]
     pub boots: u32,
+}
+
+/// What the calling process runs, for `State::mark_verified`.
+#[derive(Debug, Clone, Default)]
+pub struct Running {
+    /// Id of the frontend overlay being served (None: the compiled-in UI).
+    pub frontend_id: Option<String>,
+    /// Build compiled into the running executable.
+    pub native_build: u64,
+    /// The running executable is `State::native`'s.
+    pub native_overlay: bool,
 }
 
 /// `manifest.json` inside a frontend overlay directory.
@@ -97,20 +111,33 @@ impl State {
         }
     }
 
-    /// The UI came up: everything in use works.
-    pub fn mark_verified(&mut self) -> bool {
+    /// The UI came up: the components this process is actually running work. Staged ones
+    /// (e.g. an executable swapped in while the old one still runs) stay unverified.
+    pub fn mark_verified(&mut self, running: &Running) -> bool {
         let mut changed = false;
-        if let Some(f) = self.frontend.as_mut().filter(|f| !f.verified) {
+        if let Some(f) = self
+            .frontend
+            .as_mut()
+            .filter(|f| !f.verified && running.frontend_id.as_deref() == Some(f.id.as_str()))
+        {
             f.verified = true;
             f.boots = 0;
             changed = true;
         }
-        if let Some(n) = self.native.as_mut().filter(|n| !n.verified) {
+        if let Some(n) = self
+            .native
+            .as_mut()
+            .filter(|n| !n.verified && running.native_overlay)
+        {
             n.verified = true;
             n.boots = 0;
             changed = true;
         }
-        if let Some(s) = self.swap.as_mut().filter(|s| !s.verified) {
+        if let Some(s) = self
+            .swap
+            .as_mut()
+            .filter(|s| !s.verified && s.build == running.native_build)
+        {
             s.verified = true;
             s.boots = 0;
             changed = true;
@@ -136,14 +163,36 @@ mod tests {
                 verified: false,
                 boots: 2,
             }),
+            swap: Some(NativeSwap {
+                build: 6,
+                native_id: "m".into(),
+                exe: "x".into(),
+                backup: "x.old".into(),
+                verified: false,
+                boots: 0,
+            }),
             ..Default::default()
         };
         s.save(dir.path()).unwrap();
         let mut s = State::load(dir.path());
         assert_eq!(s.frontend.as_ref().unwrap().boots, 2);
-        assert!(s.mark_verified());
-        assert!(!s.mark_verified());
+        // The old executable with the compiled-in UI verifies neither the overlay nor the
+        // executable swapped in for the next launch.
+        let old = Running {
+            frontend_id: None,
+            native_build: 4,
+            native_overlay: false,
+        };
+        assert!(!s.mark_verified(&old));
+        let new = Running {
+            frontend_id: Some("a".into()),
+            native_build: 6,
+            native_overlay: false,
+        };
+        assert!(s.mark_verified(&new));
+        assert!(!s.mark_verified(&new));
         assert_eq!(s.frontend.as_ref().unwrap().boots, 0);
+        assert!(s.swap.as_ref().unwrap().verified);
         s.mark_bad(5);
         s.mark_bad(5);
         assert_eq!(s.bad_builds, [5]);
