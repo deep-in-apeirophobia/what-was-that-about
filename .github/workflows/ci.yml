@@ -37,6 +37,7 @@ jobs:
         shell: bash
         env:
           UPDATE_PUBKEY: ${{ vars.WWTA_UPDATE_PUBKEY }}
+          HAS_SIGNING_KEY: ${{ secrets.WWTA_UPDATE_SIGNING_KEY != '' }}
         run: |
           set -euo pipefail
           case "${{ github.event_name }}:${{ github.ref }}" in
@@ -44,6 +45,12 @@ jobs:
             push:refs/heads/dev | workflow_dispatch:refs/heads/dev) channel=nightly ;;
             *) channel=ci ;;
           esac
+          # Release builds compile the public key in, so check before building: apps built
+          # without it never update (README → Releases).
+          if [ "$channel" != ci ] && { [ -z "$UPDATE_PUBKEY" ] || [ "$HAS_SIGNING_KEY" != true ]; }; then
+            echo "::error::Set the WWTA_UPDATE_SIGNING_KEY secret and the WWTA_UPDATE_PUBKEY variable (wwta-release keygen)"
+            exit 1
+          fi
           version=$(node -p "require('./package.json').version")
           # Update order: run numbers of this workflow only grow (keep the file name).
           build=${{ github.run_number }}
@@ -247,16 +254,6 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           path: artifacts
-
-      - name: Check the update signing keys
-        env:
-          WWTA_UPDATE_SIGNING_KEY: ${{ secrets.WWTA_UPDATE_SIGNING_KEY }}
-        run: |
-          # Apps only accept signed manifests (README → Releases).
-          if [ -z "$WWTA_UPDATE_SIGNING_KEY" ] || [ -z "$UPDATE_PUBKEY" ]; then
-            echo "::error::Set the WWTA_UPDATE_SIGNING_KEY secret and the WWTA_UPDATE_PUBKEY variable (wwta-release keygen)"
-            exit 1
-          fi
 
       - name: Fetch the channel's previous release
         run: |

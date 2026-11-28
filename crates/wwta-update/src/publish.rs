@@ -76,6 +76,14 @@ pub struct Options {
     pub asset_base: Option<String>,
 }
 
+/// A SHA-256 in lowercase hex. History is unsigned, so its hashes become file names only after
+/// this check.
+pub fn is_sha256(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// Native blobs the publisher needs for deltas: (url, sha256) of recent executables that
 /// differ from `native_id`.
 pub fn needed_blobs(history: &History, native_id: &str) -> Vec<(String, String)> {
@@ -84,7 +92,8 @@ pub fn needed_blobs(history: &History, native_id: &str) -> Vec<(String, String)>
         .platforms
         .values()
         .flat_map(|p| p.natives.iter().take(NATIVE_DELTAS))
-        .filter(|r| r.native_id != native_id && seen.insert(r.full.sha256.clone()))
+        .filter(|r| r.native_id != native_id && is_sha256(&r.full.sha256))
+        .filter(|r| r.full.url.starts_with("https://") && seen.insert(r.full.sha256.clone()))
         .map(|r| (r.full.url.clone(), r.full.sha256.clone()))
         .collect()
 }
@@ -240,21 +249,20 @@ fn publish_platform(
                 .take(NATIVE_DELTAS)
                 .filter(|r| r.native_id != o.native_id && r.sha256 != sha256)
             {
-                let path = o.prev_blobs.join(&base.full.sha256);
-                let Ok(blob) = std::fs::read(&path) else {
+                // A missing or damaged base only costs this delta (clients take the full file).
+                let old = (is_sha256(&base.full.sha256))
+                    .then(|| std::fs::read(o.prev_blobs.join(&base.full.sha256)).ok())
+                    .flatten()
+                    .filter(|blob| sha256_hex(blob) == base.full.sha256)
+                    .and_then(|blob| codec::decompress(&blob).ok())
+                    .filter(|old| sha256_hex(old) == base.sha256);
+                let Some(old) = old else {
                     eprintln!(
-                        "warning: {} build {}: base executable not downloaded, no delta",
+                        "warning: {} build {}: base executable missing or damaged, no delta",
                         p.name, base.build
                     );
                     continue;
                 };
-                if sha256_hex(&blob) != base.full.sha256 {
-                    bail!("{} doesn't match its checksum", path.display());
-                }
-                let old = codec::decompress(&blob)?;
-                if sha256_hex(&old) != base.sha256 {
-                    bail!("{} decompresses to the wrong executable", path.display());
-                }
                 let patch = codec::make_patch(&old, &raw, o.level)?;
                 if patch.len() as u64 >= full.size {
                     continue;
@@ -336,6 +344,34 @@ fn check_html(root: &Path, files: &[FileEntry]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn needed_blobs_rejects_unsafe_hashes() {
+        let rec = |sha: &str, url: &str| NativeRecord {
+            build: 1,
+            native_id: "old".into(),
+            sha256: sha.into(),
+            full: Blob {
+                url: url.into(),
+                sha256: sha.into(),
+                size: 1,
+            },
+        };
+        let good = "a".repeat(64);
+        let mut h = History::default();
+        h.platforms.insert(
+            "linux-x64".into(),
+            PlatformHistory {
+                frontends: vec![],
+                natives: vec![
+                    rec("../../target/release/wwta-release", "https://x/a"),
+                    rec(&good, "https://x/b"),
+                ],
+            },
+        );
+        assert_eq!(needed_blobs(&h, "new"), [("https://x/b".to_string(), good)]);
+        assert!(!is_sha256(&"A".repeat(64)));
+    }
 
     #[test]
     fn stamps_bundle_type() {

@@ -162,14 +162,14 @@ pub async fn download(
             .await
             .map(|m| m.len())
             .unwrap_or(0);
-        if have > blob.size {
-            let _ = tokio::fs::remove_file(&part).await;
-            continue;
-        }
         if have == blob.size {
             break;
         }
         let result: Result<()> = async {
+            if have > blob.size {
+                let _ = tokio::fs::remove_file(&part).await;
+                bail!("the server sent more data than expected");
+            }
             let mut req = client.get(&blob.url);
             if have > 0 {
                 req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
@@ -193,6 +193,9 @@ pub async fn download(
                 progress(done.min(blob.size));
             }
             out.flush().await?;
+            if done != blob.size {
+                bail!("the download ended early ({done} of {} bytes)", blob.size);
+            }
             Ok(())
         }
         .await;

@@ -31,10 +31,20 @@ fn required(args: &[String], flag: &str) -> Result<String> {
     arg_value(args, flag).with_context(|| format!("missing {flag}"))
 }
 
-fn read_prev(dir: &Path) -> Result<(Option<Manifest>, History)> {
+/// The channel's current manifest and history. The manifest's entries are re-signed when a
+/// component is reused, so it must carry a valid signature (`public_key` None: `--unsigned`).
+fn read_prev(dir: &Path, public_key: Option<&str>) -> Result<(Option<Manifest>, History)> {
     let manifest = match std::fs::read(dir.join("channel.json")) {
         Ok(b) => {
             let env: Envelope = serde_json::from_slice(&b)?;
+            if let Some(pk) = public_key {
+                let sig = env
+                    .signature
+                    .as_deref()
+                    .context("the previous channel.json is not signed")?;
+                wwta_update::sign::verify(pk, env.manifest.as_bytes(), sig)
+                    .context("the previous channel.json")?;
+            }
             Some(serde_json::from_str(&env.manifest)?)
         }
         Err(_) => None,
@@ -55,14 +65,25 @@ fn main() -> Result<()> {
             println!("WWTA_UPDATE_PUBKEY (variable)    = {public}");
         }
         Some("needed-blobs") => {
-            let (_, history) = read_prev(&PathBuf::from(required(&args, "--prev")?))?;
+            let (_, history) = read_prev(&PathBuf::from(required(&args, "--prev")?), None)?;
             for (url, sha) in publish::needed_blobs(&history, &required(&args, "--native-id")?) {
                 println!("{url} {sha}");
             }
         }
         Some("publish") => {
             let prev_dir = PathBuf::from(required(&args, "--prev")?);
-            let (prev, history) = read_prev(&prev_dir)?;
+            // Apps refuse unsigned manifests; `--unsigned` is for local experiments only.
+            let signing_key = std::env::var("WWTA_UPDATE_SIGNING_KEY")
+                .ok()
+                .filter(|k| !k.trim().is_empty());
+            if signing_key.is_none() && !has(&args, "--unsigned") {
+                bail!("WWTA_UPDATE_SIGNING_KEY is not set (pass --unsigned for a local test)");
+            }
+            let public_key = signing_key
+                .as_deref()
+                .map(wwta_update::sign::public_key)
+                .transpose()?;
+            let (prev, history) = read_prev(&prev_dir, public_key.as_deref())?;
             let mut platforms = Vec::new();
             for (i, a) in args.iter().enumerate() {
                 if a != "--platform" {
@@ -85,13 +106,6 @@ fn main() -> Result<()> {
             }
             if platforms.is_empty() {
                 bail!("no --platform given");
-            }
-            // Apps refuse unsigned manifests; `--unsigned` is for local experiments only.
-            let signing_key = std::env::var("WWTA_UPDATE_SIGNING_KEY")
-                .ok()
-                .filter(|k| !k.trim().is_empty());
-            if signing_key.is_none() && !has(&args, "--unsigned") {
-                bail!("WWTA_UPDATE_SIGNING_KEY is not set (pass --unsigned for a local test)");
             }
             let opts = Options {
                 channel: required(&args, "--channel")?,

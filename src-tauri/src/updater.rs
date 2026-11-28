@@ -95,6 +95,11 @@ pub struct Early {
 /// Runs first thing in `main`: hands over to a downloaded executable (Linux), rolls back
 /// updates that keep failing to start, and opens the downloaded UI. May replace the process.
 pub fn early(identifier: &str) -> Early {
+    // Sentry's crash reporter re-runs this executable and everything before `sentry::init`;
+    // it must not count launches or roll anything back.
+    if std::env::var_os("_SENTRY_CRASH_REPORTER_SERVER").is_some() {
+        return Early::default();
+    }
     let (Some(info), Some(dir)) = (build_info(), updates_dir(identifier)) else {
         return Early::default();
     };
@@ -534,6 +539,13 @@ impl Updater {
                 .native
                 .as_ref()
                 .is_some_and(|n| !same_file(&exe, &n.path));
+        // The running executable is itself an unverified update: keep its fallback (the
+        // backup on Windows) until its window has come up.
+        let running_unverified = st.swap.as_ref().is_some_and(|s| !s.verified)
+            || st.native.as_ref().is_some_and(|n| !n.verified);
+        if plan.native.is_some() && running_unverified && !native_pending {
+            return Ok(Outcome::UpToDate);
+        }
         if native_pending {
             return Ok(Outcome::Ready(Available {
                 build: plan.build,

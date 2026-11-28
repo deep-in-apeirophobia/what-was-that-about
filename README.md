@@ -246,8 +246,8 @@ cargo run -p wwta-update --features publish --bin wwta-release -- keygen
 ```
 
 Store the private key as the repository secret `WWTA_UPDATE_SIGNING_KEY` and the public key as
-the repository variable `WWTA_UPDATE_PUBKEY`. The publish job fails without them, and builds
-compiled without the public key don't update themselves. Build numbers are the workflow's run
+the repository variable `WWTA_UPDATE_PUBKEY` before pushing to `main` or `dev`: release runs
+fail early without them (builds compiled without the public key would never update). Build numbers are the workflow's run
 numbers, so keep `ci.yml`'s name.
 
 ## Architecture
