@@ -556,6 +556,11 @@ impl Updater {
         if self.status().available.is_some_and(|a| a.restart) && self.status().state == "ready" {
             return self.status();
         }
+        // A failed check mustn't hide an update that is already downloaded.
+        let prior = self.status();
+        let ready_before = (prior.state == "ready")
+            .then_some(prior.available)
+            .flatten();
         self.set(app, |s| {
             s.state = "checking".into();
             s.error = None;
@@ -589,6 +594,11 @@ impl Updater {
                     s.state = "manual".into();
                     s.available = Some(a);
                     s.manual_url = Some(url);
+                }
+                Err(e) if ready_before.is_some() => {
+                    log::info!("update check failed, keeping the downloaded update: {e:#}");
+                    s.state = "ready".into();
+                    s.available = ready_before;
                 }
                 // No connection is normal for this app; not an error to show.
                 Err(e) if is_offline(&e) => {
@@ -881,7 +891,7 @@ impl Updater {
 fn is_offline(e: &anyhow::Error) -> bool {
     e.chain()
         .filter_map(|c| c.downcast_ref::<reqwest::Error>())
-        .any(|r| r.is_connect() || r.is_timeout())
+        .any(|r| r.is_connect())
 }
 
 const CHANNEL_CHANGED: &str = "the update channel changed during the download";
