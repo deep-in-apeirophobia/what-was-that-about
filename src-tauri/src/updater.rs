@@ -668,7 +668,15 @@ impl Updater {
         if plan.native.is_some() {
             if let Err(e) = can_replace_executable(&exe) {
                 log::info!("can't update the executable in place: {e:#}");
-                let url = plan.installer_url.clone().unwrap_or(plan.notes_url.clone());
+                // The published installer is the per-user NSIS one (the DMG on macOS); an MSI
+                // install gets the release page, which lists every installer.
+                let msi = cfg!(windows)
+                    && tauri::utils::platform::bundle_type()
+                        != Some(tauri::utils::config::BundleType::Nsis);
+                let url = match &plan.installer_url {
+                    Some(u) if !msi => u.clone(),
+                    _ => plan.notes_url.clone(),
+                };
                 return Ok(Outcome::Manual(available, url));
             }
         }
@@ -696,21 +704,11 @@ impl Updater {
             }
         };
 
-        if let Some(n) = &plan.native {
-            stage_native_for_platform(
-                &http,
-                &cache,
-                &dir,
-                &channel,
-                &wanted,
-                n,
-                &exe,
-                &mut st,
-                &mut progress,
-            )
-            .await?;
-        }
-        let mut staged = None;
+        // Download everything first, then commit the executable and then the UI together, so
+        // a channel switch mid-download (checked by `wanted`) leaves nothing half installed.
+        // A staged UI directory isn't used until state.json names it.
+        let root = dir.join("frontend");
+        let mut frontend_dir = None;
         if let Some(f) = &plan.frontend {
             // A new executable serves the overlay: keep every file on disk.
             let serving: &[FileEntry] = if plan.native.is_some() {
@@ -730,7 +728,6 @@ impl Updater {
                     .find(|e| e.sha256 == sha)
                     .and_then(|e| read_embedded(&e.path))
             };
-            let root = dir.join("frontend");
             let name = client::stage_frontend(
                 &http,
                 &cache,
@@ -742,10 +739,28 @@ impl Updater {
                 &mut progress,
             )
             .await?;
+            frontend_dir = Some((f, name));
+        }
+        if let Some(n) = &plan.native {
+            stage_native_for_platform(
+                &http,
+                &cache,
+                &dir,
+                &channel,
+                &wanted,
+                n,
+                &exe,
+                &mut st,
+                &mut progress,
+            )
+            .await?;
+        }
+        let mut staged = None;
+        if let Some((f, name)) = frontend_dir {
             if !wanted() {
                 bail!(CHANNEL_CHANGED);
             }
-            // The download took a while; keep changes made meanwhile (verification).
+            // Keep changes made meanwhile (verification, the executable just recorded).
             let _lock = state_lock(&dir);
             st = State::load(&dir);
             st.frontend = Some(FrontendOverlay {
