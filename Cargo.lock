@@ -6734,6 +6734,7 @@ dependencies = [
  "gtk",
  "log",
  "regex",
+ "reqwest",
  "sentry",
  "serde",
  "serde_json",
@@ -6747,6 +6748,7 @@ dependencies = [
  "uuid",
  "webkit2gtk",
  "wwta-core",
+ "wwta-update",
 ]
 
 [[package]]
@@ -7224,6 +7226,25 @@ dependencies = [
  "uuid",
  "whisper-rs",
  "zip",
+]
+
+[[package]]
+name = "wwta-update"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "futures-util",
+ "log",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+ "zstd",
 ]
 
 [[package]]

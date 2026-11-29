@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import clsx from "clsx";
 import {
+  ArrowDownToLine,
   AudioLines,
   Boxes,
   CircleHelp,
@@ -21,9 +22,33 @@ import { hasReadyModel, useModels } from "../store/models";
 import { isTauri } from "../lib/api";
 import { MOD, pickAudioFiles } from "../lib/platform";
 import { attempt } from "../store/toasts";
+import { useUpdates } from "../store/updates";
 import { IconButton } from "./ui/Button";
 import { Kbd } from "./ui/misc";
 import { StatusDot, overallProgress } from "./RecordingStatus";
+
+/** Shown once an update has downloaded; installs it on click. */
+function UpdateReady({ collapsed }: { collapsed: boolean }) {
+  const status = useUpdates((s) => s.status);
+  const install = useUpdates((s) => s.install);
+  if (status?.state !== "ready" || !status.available) return null;
+  const label = status.available.restart ? "Restart to update" : "Reload to update";
+  return (
+    <button
+      type="button"
+      onClick={() => void install()}
+      title={`Build ${status.available.build} is ready. ${label}.`}
+      aria-label={label}
+      className={clsx(
+        "flex h-7 items-center gap-1.5 rounded-md bg-accent-soft text-[12px] font-medium text-accent transition-colors hover:bg-accent hover:text-accent-fg",
+        collapsed ? "w-7 justify-center" : "mr-auto px-2",
+      )}
+    >
+      <ArrowDownToLine className="size-3.5 shrink-0" />
+      {!collapsed && label}
+    </button>
+  );
+}
 
 export async function importViaDialog(): Promise<void> {
   const paths = await attempt("Couldn't open the file picker", () => pickAudioFiles());
@@ -200,7 +225,8 @@ export function Sidebar() {
 
       {!collapsed ? <RecentList /> : <div className="flex-1" />}
 
-      <div className={clsx("mt-2 flex", collapsed ? "justify-center" : "justify-end")}>
+      <div className={clsx("mt-2 flex items-center gap-1", collapsed ? "flex-col justify-center" : "justify-end")}>
+        <UpdateReady collapsed={collapsed} />
         <IconButton label="Keyboard shortcuts (?)" onClick={() => setShortcutsOpen(true)} size="sm">
           <CircleHelp className="size-4" />
         </IconButton>

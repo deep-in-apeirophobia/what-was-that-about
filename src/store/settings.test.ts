@@ -24,6 +24,8 @@ const base: Settings = {
   autoAnalyze: true,
   analyticsEnabled: true,
   crashReportsEnabled: true,
+  autoUpdate: true,
+  updateChannel: "",
 };
 
 describe("useSettings.patch", () => {

@@ -27,6 +27,7 @@ import type {
   SystemInfo,
   TagSummary,
   TranscriptionProgress,
+  UpdateStatus,
   Waveform,
   Analysis,
   Note,
@@ -72,6 +73,8 @@ export const EVENTS = {
   recordingUpdated: "library://recording-updated",
   /** Payload: string (recording id) */
   recordingDeleted: "library://recording-deleted",
+  /** Payload: UpdateStatus */
+  updateStatus: "update://status",
 } as const;
 
 export const onModelProgress = (cb: (p: ModelProgress) => void) => listen(EVENTS.modelProgress, cb);
@@ -81,6 +84,7 @@ export const onLlmStream = (cb: (p: LlmStreamEvent) => void) => listen(EVENTS.ll
 export const onFixProgress = (cb: (p: FixProgress) => void) => listen(EVENTS.transcriptFix, cb);
 export const onRecordingUpdated = (cb: (r: Recording) => void) => listen(EVENTS.recordingUpdated, cb);
 export const onRecordingDeleted = (cb: (id: string) => void) => listen(EVENTS.recordingDeleted, cb);
+export const onUpdateStatus = (cb: (s: UpdateStatus) => void) => listen(EVENTS.updateStatus, cb);
 
 export const api = {
   // ---- system & settings
@@ -90,6 +94,16 @@ export const api = {
   trackUi: (event: "onboarding completed" | "onboarding skipped" | "doc template used" | "search opened", props?: Record<string, string | number | boolean>) =>
     invoke<void>("track_ui", { event, props: props ?? null }).catch(() => undefined),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
+
+  // ---- updates
+  getUpdateStatus: () => invoke<UpdateStatus>("get_update_status"),
+  /** Check the channel and download whatever the newest build needs. */
+  checkForUpdates: () => invoke<UpdateStatus>("check_for_updates"),
+  /** Install the downloaded update: restarts the app, or resolves true when the window
+   *  should reload (UI-only update). */
+  applyUpdate: () => invoke<boolean>("apply_update"),
+  /** The UI rendered, so a freshly installed update works (otherwise it is rolled back). */
+  markUpdateHealthy: () => invoke<void>("mark_update_healthy").catch(() => undefined),
 
   // ---- speech models
   listModels: () => invoke<ModelInfo[]>("list_models"),
