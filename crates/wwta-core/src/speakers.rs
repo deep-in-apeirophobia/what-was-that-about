@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use crate::types::{Segment, SpeakerTurn, Word};
+use crate::types::{Analysis, Chapter, Segment, SpeakerTurn, Word};
 
 /// Diarizer output: `(start, end, cluster)` in seconds.
 pub type RawTurn = (f64, f64, i32);
@@ -303,6 +303,48 @@ pub fn reassign_span(turns: &[SpeakerTurn], start: f64, end: f64, speaker: u32) 
     });
     out.sort_by(|a, b| a.start.total_cmp(&b.start));
     out
+}
+
+// ------------------------------------------------------------------ speaker scope
+
+/// Whether a reader limited to `scope` (speaker ids; empty = everyone) may see `seg`.
+/// Segments without a speaker are outside every scope.
+pub fn in_scope(scope: &[u32], seg: &Segment) -> bool {
+    scope.is_empty() || seg.speaker.is_some_and(|s| scope.contains(&s))
+}
+
+/// Whether a scoped reader may see a note on `[start, end]`: it must cover at least one
+/// segment the reader may see.
+pub fn note_in_scope(scope: &[u32], segs: &[Segment], start: f64, end: f64) -> bool {
+    scope.is_empty()
+        || segs
+            .iter()
+            .any(|s| in_scope(scope, s) && s.end > start + 0.05 && s.start < end - 0.05)
+}
+
+/// What of an AI analysis a scoped reader may see: chapter titles and ranges. The
+/// summary, key points, chapter summaries, topics and action items draw on everyone's
+/// words.
+pub fn scoped_analysis(a: &Analysis) -> Analysis {
+    Analysis {
+        title: a.title.clone(),
+        chapters: a
+            .chapters
+            .iter()
+            .map(|c| Chapter {
+                title: c.title.clone(),
+                start_segment: c.start_segment,
+                end_segment: c.end_segment,
+                start: c.start,
+                end: c.end,
+                ..Default::default()
+            })
+            .collect(),
+        model: a.model.clone(),
+        language: a.language.clone(),
+        created_at: a.created_at.clone(),
+        ..Default::default()
+    }
 }
 
 // ------------------------------------------------------------------ long recordings

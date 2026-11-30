@@ -102,6 +102,7 @@ pub fn load_engine(
                 &[]
             },
         )?)),
+        ModelKind::SherpaDiarization => bail!("{} is not a speech recognition model", spec.name),
     }
 }
 

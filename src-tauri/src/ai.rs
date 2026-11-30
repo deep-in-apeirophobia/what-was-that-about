@@ -515,6 +515,7 @@ fn speech_model_installed(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
     wwta_core::models::catalog()
         .iter()
+        .filter(|m| m.is_speech())
         .any(|m| wwta_core::models::model_file(&state.paths.models, m.id).is_some())
 }
 

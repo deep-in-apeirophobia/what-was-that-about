@@ -563,8 +563,14 @@ impl Db {
 
     /// Store the result of speaker detection (normalized turns, speakers numbered from 1).
     /// Voices that match the previous run keep their id and name. Segments that clearly
-    /// span a speaker change are split, unless their ids are already referenced.
-    pub fn set_detected_speakers(&mut self, id: &str, turns: &[SpeakerTurn]) -> Result<()> {
+    /// span a speaker change are split when the transcript is fresh or nothing refers to
+    /// its segment ids yet.
+    pub fn set_detected_speakers(
+        &mut self,
+        id: &str,
+        turns: &[SpeakerTurn],
+        fresh_transcript: bool,
+    ) -> Result<()> {
         let old = self.speaker_turns(id)?;
         let map = speakers::match_previous(turns, &old);
         let turns: Vec<SpeakerTurn> = turns
@@ -574,7 +580,7 @@ impl Db {
                 ..*t
             })
             .collect();
-        let split = !self.segment_ids_in_use(id)?;
+        let split = fresh_transcript || !self.segment_ids_in_use(id)?;
         let tx = self.conn.transaction()?;
         let ids: Vec<u32> = {
             let mut v: Vec<u32> = map.values().copied().collect();

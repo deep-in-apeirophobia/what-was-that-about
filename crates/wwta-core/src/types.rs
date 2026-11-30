@@ -419,11 +419,9 @@ pub struct TranscriptionProgress {
 #[serde(rename_all = "camelCase")]
 pub enum SpeakerStage {
     Queued,
+    Decoding,
     Loading,
-    /// Finding who speaks when (no fine-grained progress).
-    Segmenting,
-    /// Computing voice fingerprints; `progress` moves.
-    Embedding,
+    Detecting,
     Saving,
     Done,
     Error,
@@ -436,7 +434,7 @@ pub enum SpeakerStage {
 pub struct SpeakerProgress {
     pub recording_id: String,
     pub stage: SpeakerStage,
-    /// 0..1 overall
+    /// 0..1 while detecting
     pub progress: f32,
     pub message: Option<String>,
 }
@@ -566,7 +564,6 @@ pub struct GpuDevice {
 pub struct Engines {
     pub whisper: bool,
     pub shenava: bool,
-    pub diarization: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

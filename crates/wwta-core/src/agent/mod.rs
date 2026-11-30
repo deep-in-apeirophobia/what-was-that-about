@@ -13,8 +13,11 @@ use anyhow::{anyhow, bail, Result};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::llm::{language_instruction, ChatRequest, Client, Content, Msg, Part, ToolCall, Usage};
+use crate::llm::{
+    language_instruction, ChatRequest, Client, Content, Msg, Part, ToolCall, Usage, SPEAKERS_NOTE,
+};
 use crate::text::fmt_time;
+use crate::types::Speaker;
 
 /// Compact the context once it is estimated to be larger than this many tokens.
 pub const CONTEXT_BUDGET: usize = 256_000;
@@ -492,9 +495,40 @@ pub struct RecordingFacts<'a> {
     pub segment_count: u32,
     pub has_analysis: bool,
     pub notes: usize,
+    /// Detected speakers; empty when detection hasn't run.
+    pub speakers: &'a [Speaker],
+    /// Speakers the request is limited to (empty = everyone).
+    pub scope: &'a [u32],
 }
 
 impl RecordingFacts<'_> {
+    /// What the prompt says about speakers: who they are and any limit to some of them.
+    fn speakers_text(&self) -> String {
+        if self.speakers.is_empty() {
+            return String::new();
+        }
+        let names: Vec<String> = self.speakers.iter().map(|s| s.label()).collect();
+        let mut out = format!(
+            "\n- Speakers: {}. {SPEAKERS_NOTE}",
+            names.join(", ")
+        );
+        if !self.scope.is_empty() {
+            let only: Vec<String> = self
+                .speakers
+                .iter()
+                .filter(|s| self.scope.contains(&s.id))
+                .map(|s| s.label())
+                .collect();
+            out.push_str(&format!(
+                "\n- The user limited this to what {} said. Your tools only show their segments; \
+                 the others are hidden. Answer only from what they said, and say so when the question \
+                 needs the other speakers.",
+                only.join(", ")
+            ));
+        }
+        out
+    }
+
     fn describe(&self) -> String {
         let length = self
             .duration_sec
@@ -525,7 +559,7 @@ pub fn recording_chat_system(rec: &RecordingFacts, ai_language: &str) -> String 
          - Look things up before you answer. get_overview gives the big picture; search finds where \
          something is said; read_transcript_section reads around it; read_transcript reads everything \
          (fine for recordings up to about an hour); get_notes shows the user's own notes.\n\
-         - {analysis}{notes}\n\
+         - {analysis}{notes}{speakers}\n\
          - The user may attach images or voice messages; use them together with the transcript.\n\
          - Don't guess. If the recording doesn't say, tell the user.\n\n\
          How to answer:\n\
@@ -535,6 +569,7 @@ pub fn recording_chat_system(rec: &RecordingFacts, ai_language: &str) -> String 
          - Be concise. Use markdown: short paragraphs or bullet points.",
         desc = rec.describe(),
         lang = language_instruction(ai_language),
+        speakers = rec.speakers_text(),
     )
 }
 
@@ -575,8 +610,9 @@ pub fn doc_system(rec: &RecordingFacts, ai_language: &str) -> String {
          2. Gather the content with the tools: get_overview first, then read the transcript (whole, \
          or section by section when it's long) and the user's notes when they matter. Note the \
          segment id of everything you use.\n\
-         3. Write the document. Your final answer is the complete HTML file and nothing else.\n\n\
+         3. Write the document. Your final answer is the complete HTML file and nothing else.{speakers}\n\n\
          Guides you can load:\n{guides}\n{base}",
+        speakers = rec.speakers_text(),
         desc = rec.describe(),
         lang = language_instruction(ai_language),
         base = skills::base(),
@@ -1073,6 +1109,8 @@ mod tests {
             segment_count: 10,
             has_analysis: false,
             notes: 0,
+            speakers: &[],
+            scope: &[],
         };
         let sys = doc_system(&facts, "fa");
         assert!(sys.contains("“t” (1:01, segments 0–9)"));

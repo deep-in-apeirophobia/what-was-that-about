@@ -7,10 +7,11 @@ use serde_json::{json, Value};
 
 use super::{clip, skills};
 use crate::db::Db;
-use crate::llm::ToolCall;
+use crate::llm::{speaker_names, speaker_prefix, SpeakerNames, ToolCall};
 use crate::search;
+use crate::speakers::{in_scope, note_in_scope, scoped_analysis};
 use crate::text::fmt_time;
-use crate::types::{SearchHit, Segment};
+use crate::types::{HitKind, SearchHit, Segment};
 
 /// Transcript text per tool result; longer transcripts are paged.
 const TRANSCRIPT_CHARS: usize = 120_000;
@@ -29,6 +30,9 @@ pub enum Scope {
 
 pub struct ToolBox {
     scope: Scope,
+    /// Speakers a recording-scoped conversation is limited to (empty = everyone). Enforced
+    /// here: other speakers' segments never reach the model.
+    speakers: Vec<u32>,
     /// Offer `load_skill` (doc generation).
     skills: bool,
     /// Recording UUIDs by alias: R1 is `recordings[0]`. Assigned on first sight.
@@ -44,9 +48,26 @@ impl ToolBox {
     pub fn new(scope: Scope, skills: bool) -> Self {
         Self {
             scope,
+            speakers: vec![],
             skills,
             recordings: vec![],
             docs: vec![],
+        }
+    }
+
+    /// Limit a recording's tools to what these speakers said (empty = everyone).
+    pub fn with_speakers(mut self, speakers: Vec<u32>) -> Self {
+        if matches!(self.scope, Scope::Recording(_)) {
+            self.speakers = speakers;
+        }
+        self
+    }
+
+    /// The speaker limit for a recording's segments.
+    fn speakers_of(&self, rid: &str) -> &[u32] {
+        match &self.scope {
+            Scope::Recording(id) if id == rid => &self.speakers,
+            _ => &[],
         }
     }
 
@@ -146,9 +167,14 @@ impl ToolBox {
             &format!("Get the AI summary, key points, chapters with their segment ranges, topics and action items of {rec} recording, and the docs generated for it."),
             &with_rec(&[]),
         ));
+        let only = if self.speakers.is_empty() {
+            ""
+        } else {
+            " Only the lines of the speakers this conversation is limited to are shown."
+        };
         defs.push(def(
             "read_transcript",
-            &format!("Read the whole transcript of {rec} recording. Each line is [segment] (time) text. Very long transcripts are cut; continue with read_transcript_section."),
+            &format!("Read the whole transcript of {rec} recording. Each line is [segment] (time) text, with the speaker's name before the text when speakers were detected. Very long transcripts are cut; continue with read_transcript_section.{only}"),
             &with_rec(&[]),
         ));
         defs.push(def(
@@ -379,6 +405,8 @@ impl ToolBox {
         let rid = rid.as_deref();
         let err = |e: anyhow::Error| e.to_string();
         let mut lists = vec![semantic, search::lexical(db, &q, rid, 12).map_err(err)?];
+        // a speaker limit is applied before ranking, so it doesn't eat into the results
+        let fetch_more = !self.speakers.is_empty();
         // also match single words, ranked below lines that contain the whole query
         let words: Vec<&str> = q
             .split_whitespace()
@@ -386,13 +414,24 @@ impl ToolBox {
             .collect();
         if words.len() > 1 {
             for w in words.iter().take(8) {
-                let mut hits = search::lexical(db, w, rid, 5).map_err(err)?;
+                let mut hits =
+                    search::lexical(db, w, rid, if fetch_more { 12 } else { 5 }).map_err(err)?;
                 hits.iter_mut().for_each(|h| h.score *= 0.8);
                 lists.push(hits);
             }
         }
         lists.push(search::tag_hits(db, &q, rid).map_err(err)?);
         lists.push(search::note_hits(db, &q, rid).map_err(err)?);
+        if let Some(rid) = rid.filter(|r| !self.speakers_of(r).is_empty()) {
+            let segs = db.segments(rid).map_err(err)?;
+            let scope = self.speakers_of(rid);
+            for list in &mut lists {
+                *list = std::mem::take(list)
+                    .into_iter()
+                    .filter_map(|h| scope_hit(scope, &segs, h))
+                    .collect();
+            }
+        }
         let hits = search::merge_hits(lists, SEARCH_LIMIT);
         if hits.is_empty() {
             return Ok(format!(
@@ -401,6 +440,8 @@ impl ToolBox {
             ));
         }
         let mut out = format!("{} results for “{q}”, best first:\n", hits.len());
+        let mut who: std::collections::HashMap<String, (Vec<Segment>, SpeakerNames)> =
+            std::collections::HashMap::new();
         for h in &hits {
             let cite = self.cite(&h.recording_id, h.segment_id, h.segment_id);
             let title = if self.library() {
@@ -416,7 +457,21 @@ impl ToolBox {
                     fmt_time(h.end)
                 ));
             } else {
-                out.push_str(&format!("\n{cite} ({}){title} {text}", fmt_time(h.start)));
+                let name = if h.kind == HitKind::Semantic {
+                    String::new()
+                } else {
+                    if !who.contains_key(&h.recording_id) {
+                        let segs = db.segments(&h.recording_id).unwrap_or_default();
+                        let names = speaker_names(&db.speakers(&h.recording_id).unwrap_or_default());
+                        who.insert(h.recording_id.clone(), (segs, names));
+                    }
+                    let (segs, names) = &who[&h.recording_id];
+                    segs.iter()
+                        .find(|s| s.id == h.segment_id)
+                        .map(|s| speaker_prefix(s, names))
+                        .unwrap_or_default()
+                };
+                out.push_str(&format!("\n{cite} ({}){title} {name}{text}", fmt_time(h.start)));
             }
         }
         Ok(out)
@@ -426,9 +481,17 @@ impl ToolBox {
         let id = self.recording(db, args)?;
         let err = |e: anyhow::Error| e.to_string();
         let rec = db.recording(&id).map_err(err)?;
-        let analysis = db.analysis(&id).map_err(err)?;
-        let notes = db.notes(&id).map_err(err)?;
-        let docs = db.docs(&id).map_err(err)?;
+        let scope = self.speakers_of(&id).to_vec();
+        let mut analysis = db.analysis(&id).map_err(err)?;
+        let mut notes = db.notes(&id).map_err(err)?;
+        let mut docs = db.docs(&id).map_err(err)?;
+        let speakers = db.speakers(&id).map_err(err)?;
+        if !scope.is_empty() {
+            let segs = db.segments(&id).map_err(err)?;
+            analysis = analysis.as_ref().map(scoped_analysis);
+            notes.retain(|n| note_in_scope(&scope, &segs, n.start, n.end));
+            docs.retain(|d| doc_in_scope(&scope, &d.speakers));
+        }
         let mut out = if self.library() {
             format!("{} “{}”\n", self.alias(&id), rec.title)
         } else {
@@ -444,7 +507,38 @@ impl ToolBox {
                 rec.segment_count - 1
             ));
         }
+        if !speakers.is_empty() {
+            out.push_str("\nSpeakers (found by automatic speaker detection, which can be wrong):\n");
+            for s in &speakers {
+                out.push_str(&format!("- {}: {} of speech\n", s.label(), fmt_time(s.talk_sec)));
+            }
+            if !scope.is_empty() {
+                let names: Vec<String> = speakers
+                    .iter()
+                    .filter(|s| scope.contains(&s.id))
+                    .map(|s| s.label())
+                    .collect();
+                out.push_str(&format!(
+                    "This conversation is limited to what {} said: the other speakers' segments, the AI summary and topics are hidden.\n",
+                    names.join(", ")
+                ));
+            }
+        }
         match &analysis {
+            Some(a) if !scope.is_empty() => {
+                if !a.chapters.is_empty() {
+                    out.push_str("\nChapters (titles only):\n");
+                    for c in &a.chapters {
+                        let cite = self.cite(&id, c.start_segment, c.end_segment);
+                        out.push_str(&format!(
+                            "- {cite} ({}–{}) {}\n",
+                            fmt_time(c.start),
+                            fmt_time(c.end),
+                            c.title
+                        ));
+                    }
+                }
+            }
             Some(a) => {
                 out.push_str(&format!("\nSummary:\n{}\n", a.summary.trim()));
                 if !a.key_points.is_empty() {
@@ -526,13 +620,25 @@ impl ToolBox {
         } else {
             String::new()
         };
+        let names = speaker_names(&db.speakers(id).map_err(|e| e.to_string())?);
+        let scope = self.speakers_of(id).to_vec();
         let picked: Vec<&Segment> = segs.iter().filter(|s| s.id >= from && s.id <= to).collect();
         let mut out = format!("Segments {from}–{to} of 0–{last}:\n");
+        let mut hidden = 0;
         for s in picked {
+            if !in_scope(&scope, s) {
+                hidden += 1;
+                continue;
+            }
+            if hidden > 0 {
+                out.push_str(&format!("[{hidden} segments by other speakers left out]\n"));
+                hidden = 0;
+            }
             let line = format!(
-                "[{prefix}{}] ({}) {}\n",
+                "[{prefix}{}] ({}) {}{}\n",
                 s.id,
                 fmt_time(s.start),
+                speaker_prefix(s, &names),
                 s.text.trim()
             );
             if out.len() + line.len() > TRANSCRIPT_CHARS {
@@ -544,16 +650,21 @@ impl ToolBox {
             }
             out.push_str(&line);
         }
+        if hidden > 0 {
+            out.push_str(&format!("[{hidden} segments by other speakers left out]\n"));
+        }
         Ok(out)
     }
 
     fn notes(&mut self, db: &Db, args: &Value) -> ToolResult {
         let id = self.recording(db, args)?;
-        let notes = db.notes(&id).map_err(|e| e.to_string())?;
+        let mut notes = db.notes(&id).map_err(|e| e.to_string())?;
+        let segs = db.segments(&id).map_err(|e| e.to_string())?;
+        let scope = self.speakers_of(&id);
+        notes.retain(|n| note_in_scope(scope, &segs, n.start, n.end));
         if notes.is_empty() {
             return Ok("The user has no notes on this recording.".into());
         }
-        let segs = db.segments(&id).map_err(|e| e.to_string())?;
         let mut out = format!("{} notes by the user, in order:\n", notes.len());
         for n in &notes {
             // segments the note's time range overlaps
@@ -589,12 +700,54 @@ impl ToolBox {
                 return Err(format!("doc “{raw}” belongs to another recording."));
             }
         }
+        if !doc_in_scope(self.speakers_of(&doc.recording_id), &doc.speakers) {
+            return Err(format!(
+                "doc “{raw}” draws on other speakers too, so it isn't available in this conversation."
+            ));
+        }
         Ok(format!(
             "“{}” (asked for: {})\n\n{}",
             doc.title,
             doc.prompt,
             clip(&doc.html, DOC_CHARS)
         ))
+    }
+}
+
+/// Whether a doc limited to `doc` speakers (empty = everyone) only shows what a reader
+/// limited to `scope` may see.
+fn doc_in_scope(scope: &[u32], doc: &[u32]) -> bool {
+    scope.is_empty() || (!doc.is_empty() && doc.iter().all(|s| scope.contains(s)))
+}
+
+/// A search hit as a speaker-limited reader may see it: lines of other speakers are
+/// dropped (a semantic hit spanning several segments keeps the reader's ones), notes only
+/// when they cover a visible segment.
+fn scope_hit(scope: &[u32], segs: &[Segment], mut h: SearchHit) -> Option<SearchHit> {
+    match h.kind {
+        HitKind::Note => note_in_scope(scope, segs, h.start, h.end).then_some(h),
+        HitKind::Semantic => {
+            let span: Vec<&Segment> = segs
+                .iter()
+                .filter(|s| s.start >= h.start - 1e-6 && s.end <= h.end + 1e-6)
+                .filter(|s| in_scope(scope, s))
+                .collect();
+            let first = span.first()?;
+            h.segment_id = first.id;
+            h.start = first.start;
+            h.end = span.last()?.end;
+            h.text = span
+                .iter()
+                .map(|s| s.text.trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            Some(h)
+        }
+        HitKind::Lexical | HitKind::Tag => segs
+            .iter()
+            .find(|s| s.id == h.segment_id)
+            .filter(|s| in_scope(scope, s))
+            .map(|_| h),
     }
 }
 
@@ -896,5 +1049,83 @@ mod tests {
             ToolBox::search_query(&call("search", json!({ "query": "x" }))).as_deref(),
             Some("x")
         );
+    }
+
+    #[test]
+    fn speaker_scope_is_enforced_by_the_tools() {
+        use crate::types::SpeakerTurn;
+        let mut db = library();
+        // segment 0 (0–9 s) is speaker 1; segments 1 and 2 (10–29 s) are speaker 2
+        let turns = [
+            SpeakerTurn { start: 0.0, end: 9.5, speaker: 1 },
+            SpeakerTurn { start: 9.5, end: 30.0, speaker: 2 },
+        ];
+        db.set_detected_speakers("uuid-a", &turns, false).unwrap();
+        db.rename_speaker("uuid-a", 2, "Sara").unwrap();
+        db.save_doc(&Doc {
+            id: "doc-2".into(),
+            recording_id: "uuid-a".into(),
+            title: "Sara only".into(),
+            prompt: "p".into(),
+            html: "<html>sara</html>".into(),
+            model: "m".into(),
+            created_at: now_iso(),
+            updated_at: now_iso(),
+            speakers: vec![2],
+        })
+        .unwrap();
+
+        // everyone: names appear in the lines
+        let mut all = ToolBox::new(Scope::Recording("uuid-a".into()), false);
+        let full = all.run(&db, &call("read_transcript", json!({})), vec![]);
+        assert!(full.contains("[0] (0:00) Speaker 1: سلام"), "{full}");
+        assert!(full.contains("[1] (0:10) Sara: بودجه"), "{full}");
+
+        // only speaker 1: Sara's lines, notes, summary and docs are out of reach
+        let mut one = ToolBox::new(Scope::Recording("uuid-a".into()), false).with_speakers(vec![1]);
+        let t = one.run(&db, &call("read_transcript", json!({})), vec![]);
+        assert!(t.contains("[0] (0:00) Speaker 1: سلام"), "{t}");
+        assert!(!t.contains("بودجه") && !t.contains("هزینه"), "{t}");
+        assert!(t.contains("[2 segments by other speakers left out]"), "{t}");
+        let found = one.run(&db, &call("search", json!({ "query": "بودجه" })), vec![]);
+        assert!(found.starts_with("No matches"), "{found}");
+        let semantic = SearchHit {
+            recording_id: "uuid-a".into(),
+            recording_title: String::new(),
+            segment_id: 0,
+            start: 0.0,
+            end: 19.0,
+            text: "سلام به جلسه خوش آمدید بودجه سال آینده کم است".into(),
+            score: 0.9,
+            kind: HitKind::Semantic,
+            highlights: vec![],
+            note_id: None,
+        };
+        let found = one.run(&db, &call("search", json!({ "query": "جلسه" })), vec![semantic]);
+        assert!(found.contains("سلام") && !found.contains("بودجه"), "{found}");
+        let notes = one.run(&db, &call("get_notes", json!({})), vec![]);
+        assert!(notes.contains("no notes"), "{notes}");
+        let overview = one.run(&db, &call("get_overview", json!({})), vec![]);
+        assert!(!overview.contains("درباره بودجه"), "{overview}");
+        assert!(overview.contains("limited to what Speaker 1 said"), "{overview}");
+        assert!(overview.contains("- [0-2] (0:00–0:29) بودجه"), "{overview}");
+        assert!(!overview.contains("Quiz") && !overview.contains("Sara only"), "{overview}");
+        let doc = one.run(&db, &call("read_doc", json!({ "doc": "doc-2" })), vec![]);
+        assert!(doc.contains("other speakers"), "{doc}");
+
+        // only Sara: her lines, her note and her doc
+        let mut sara = ToolBox::new(Scope::Recording("uuid-a".into()), false).with_speakers(vec![2]);
+        let found = sara.run(&db, &call("search", json!({ "query": "بودجه" })), vec![]);
+        assert!(found.contains("[1] (0:10) Sara: بودجه"), "{found}");
+        let notes = sara.run(&db, &call("get_notes", json!({})), vec![]);
+        assert!(notes.contains("مهم"), "{notes}");
+        let overview = sara.run(&db, &call("get_overview", json!({})), vec![]);
+        assert!(overview.contains("“Sara only”") && !overview.contains("Quiz"), "{overview}");
+        let doc = sara.run(&db, &call("read_doc", json!({ "doc": "D1" })), vec![]);
+        assert!(doc.contains("<html>sara</html>"), "{doc}");
+
+        // a library chat has no speaker limit
+        let lib = ToolBox::new(Scope::Library, false).with_speakers(vec![1]);
+        assert!(lib.speakers.is_empty());
     }
 }
