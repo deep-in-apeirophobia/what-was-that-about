@@ -98,7 +98,14 @@ pub fn handle(app: &AppHandle, req: Request<Vec<u8>>) -> Response<Cow<'static, [
     let notes = db.notes(&doc.recording_id).unwrap_or_default();
     let speakers = db.speakers(&doc.recording_id).unwrap_or_default();
     drop(db);
-    let data = bridge_data(&doc, rec.as_ref(), &segs, analysis.as_ref(), &notes, &speakers);
+    let data = bridge_data(
+        &doc,
+        rec.as_ref(),
+        &segs,
+        analysis.as_ref(),
+        &notes,
+        &speakers,
+    );
     state.analytics.capture(
         "doc viewed",
         serde_json::json!({ "doc_chars": doc.html.len() }),
@@ -165,10 +172,22 @@ mod tests {
             original_text: None,
             speaker,
         };
-        let segs = [seg(0, Some(1), "mine"), seg(1, Some(2), "theirs"), seg(2, None, "unknown")];
+        let segs = [
+            seg(0, Some(1), "mine"),
+            seg(1, Some(2), "theirs"),
+            seg(2, None, "unknown"),
+        ];
         let speakers = [
-            Speaker { id: 1, name: "Sara".into(), talk_sec: 9.0 },
-            Speaker { id: 2, name: String::new(), talk_sec: 9.0 },
+            Speaker {
+                id: 1,
+                name: "Sara".into(),
+                talk_sec: 9.0,
+            },
+            Speaker {
+                id: 2,
+                name: String::new(),
+                talk_sec: 9.0,
+            },
         ];
         let note = |start: f64, body: &str| Note {
             id: body.into(),
@@ -213,7 +232,10 @@ mod tests {
         let mine = bridge_data(&doc, None, &segs, Some(&analysis), &notes, &speakers);
         let text = mine.to_string();
         assert_eq!(mine["segments"].as_array().unwrap().len(), 1);
-        assert!(!text.contains("theirs") && !text.contains("everything") && !text.contains("unknown"), "{text}");
+        assert!(
+            !text.contains("theirs") && !text.contains("everything") && !text.contains("unknown"),
+            "{text}"
+        );
         assert_eq!(mine["analysis"]["chapters"][0]["title"], "Intro");
         assert_eq!(mine["speakers"], json!([{ "id": 1, "name": "Sara" }]));
         assert_eq!(mine["notes"][0]["body"], "on mine");

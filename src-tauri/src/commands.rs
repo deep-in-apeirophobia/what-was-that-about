@@ -797,7 +797,9 @@ pub fn cancel_transcription(app: AppHandle, state: State<'_, AppState>, id: Stri
 pub fn detect_speakers(app: AppHandle, id: String, num_speakers: Option<u32>) -> CmdResult<()> {
     let state = app.state::<AppState>();
     if models::speaker_model_files(&state.paths.models).is_none() {
-        return Err("Speaker detection isn't installed yet. Install it from the Models page.".into());
+        return Err(
+            "Speaker detection isn't installed yet. Install it from the Models page.".into(),
+        );
     }
     let key = worker::speakers_key(&id);
     if state.worker.is_active(&key) {
@@ -1340,9 +1342,16 @@ pub async fn generate_doc(
     speakers: Option<Vec<u32>>,
     request_id: String,
 ) -> CmdResult<Doc> {
-    crate::ai::generate_doc(&app, id, prompt, skill, speakers.unwrap_or_default(), request_id)
-        .await
-        .map_err(anyhow_err)
+    crate::ai::generate_doc(
+        &app,
+        id,
+        prompt,
+        skill,
+        speakers.unwrap_or_default(),
+        request_id,
+    )
+    .await
+    .map_err(anyhow_err)
 }
 
 #[tauri::command]

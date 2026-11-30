@@ -805,7 +805,9 @@ mod tests {
         assert!(c
             .iter()
             .any(|m| m.id == "shenava-koochik" && m.engine == EngineKind::Shenava));
-        assert!(c.iter().any(|m| m.id == SPEAKERS_MODEL_ID && !m.is_speech()));
+        assert!(c
+            .iter()
+            .any(|m| m.id == SPEAKERS_MODEL_ID && !m.is_speech()));
         for m in c {
             assert!(m
                 .files
@@ -865,13 +867,36 @@ mod tests {
             paths.push(p);
         }
         let cancel = AtomicBool::new(false);
-        let err = import_files(root.path(), &spec, &paths[..1], ggml::OutType::Q8_0, &cancel, &mut |_| {})
-            .unwrap_err();
+        let err = import_files(
+            root.path(),
+            &spec,
+            &paths[..1],
+            ggml::OutType::Q8_0,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap_err();
         assert!(err.to_string().contains(EMBEDDING_FILE), "{err}");
         std::fs::write(&paths[1], b"embedding modeX").unwrap();
-        assert!(import_files(root.path(), &spec, &paths, ggml::OutType::Q8_0, &cancel, &mut |_| {}).is_err());
+        assert!(import_files(
+            root.path(),
+            &spec,
+            &paths,
+            ggml::OutType::Q8_0,
+            &cancel,
+            &mut |_| {}
+        )
+        .is_err());
         std::fs::write(&paths[1], &bodies[1]).unwrap();
-        import_files(root.path(), &spec, &paths, ggml::OutType::Q8_0, &cancel, &mut |_| {}).unwrap();
+        import_files(
+            root.path(),
+            &spec,
+            &paths,
+            ggml::OutType::Q8_0,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap();
         let (seg, emb) = speaker_model_files(root.path()).unwrap();
         assert_eq!(std::fs::read(seg).unwrap(), bodies[0]);
         assert_eq!(std::fs::read(emb).unwrap(), bodies[1]);

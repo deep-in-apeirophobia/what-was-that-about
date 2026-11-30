@@ -120,7 +120,11 @@ pub fn speaker_at(turns: &[SpeakerTurn], start: f64, end: f64) -> Option<u32> {
             }
         }
     }
-    if let Some((s, _)) = by.iter().copied().reduce(|a, b| if b.1 > a.1 { b } else { a }) {
+    if let Some((s, _)) = by
+        .iter()
+        .copied()
+        .reduce(|a, b| if b.1 > a.1 { b } else { a })
+    {
         return Some(s);
     }
     turns
@@ -274,7 +278,9 @@ pub fn join_turns(mut turns: Vec<SpeakerTurn>) -> Vec<SpeakerTurn> {
     let mut out: Vec<SpeakerTurn> = Vec::with_capacity(turns.len());
     for t in turns {
         match out.last_mut() {
-            Some(p) if p.speaker == t.speaker && t.start <= p.end + 1e-6 => p.end = p.end.max(t.end),
+            Some(p) if p.speaker == t.speaker && t.start <= p.end + 1e-6 => {
+                p.end = p.end.max(t.end)
+            }
             _ => out.push(t),
         }
     }
@@ -282,7 +288,12 @@ pub fn join_turns(mut turns: Vec<SpeakerTurn>) -> Vec<SpeakerTurn> {
 }
 
 /// Give `[start, end]` to `speaker`: other turns are cut back around it.
-pub fn reassign_span(turns: &[SpeakerTurn], start: f64, end: f64, speaker: u32) -> Vec<SpeakerTurn> {
+pub fn reassign_span(
+    turns: &[SpeakerTurn],
+    start: f64,
+    end: f64,
+    speaker: u32,
+) -> Vec<SpeakerTurn> {
     let mut out = Vec::with_capacity(turns.len() + 2);
     for t in turns {
         if t.end <= start || t.start >= end {
@@ -460,9 +471,11 @@ fn cosine_distance(a: &[f32], b: &[f32]) -> f64 {
     1.0 - crate::search::cosine(a, b) as f64
 }
 
-/// A group of voices with less speech than this is a fragment, not a speaker of its own:
-/// it doesn't count towards a known speaker count and finally joins the nearest speaker.
+/// A group of voices with less speech than this (or than [`MIN_SPEAKER_SHARE`] of all
+/// speech) is a fragment, not a speaker of its own: it doesn't count towards a known
+/// speaker count and finally joins the nearest speaker.
 const MIN_SPEAKER_SECS: f64 = 8.0;
+const MIN_SPEAKER_SHARE: f64 = 0.04;
 
 /// Group the voices of all windows into speakers: average-linkage clustering on cosine
 /// distance, joining while the closest groups are nearer than `threshold`, or until
@@ -470,7 +483,11 @@ const MIN_SPEAKER_SECS: f64 = 8.0;
 /// side of splitting one voice in two, so voices of the same window may join too. Small
 /// fragments then join the nearest speaker. Voices without an embedding are dropped (their
 /// stretches take the nearest speaker when segments are assigned).
-pub fn link_windows(voices: &[WindowVoice], num_speakers: Option<u32>, threshold: f32) -> Vec<RawTurn> {
+pub fn link_windows(
+    voices: &[WindowVoice],
+    num_speakers: Option<u32>,
+    threshold: f32,
+) -> Vec<RawTurn> {
     let usable: Vec<&WindowVoice> = voices.iter().filter(|v| v.embedding.is_some()).collect();
     let talk: Vec<f64> = usable
         .iter()
@@ -481,20 +498,30 @@ pub fn link_windows(voices: &[WindowVoice], num_speakers: Option<u32>, threshold
         .map(|a| {
             usable
                 .iter()
-                .map(|b| cosine_distance(a.embedding.as_ref().unwrap(), b.embedding.as_ref().unwrap()))
+                .map(|b| {
+                    cosine_distance(a.embedding.as_ref().unwrap(), b.embedding.as_ref().unwrap())
+                })
                 .collect()
         })
         .collect();
     let linkage = |a: &[usize], b: &[usize]| -> f64 {
-        let sum: f64 = a.iter().flat_map(|&i| b.iter().map(move |&j| (i, j))).map(|(i, j)| dist[i][j]).sum();
+        let sum: f64 = a
+            .iter()
+            .flat_map(|&i| b.iter().map(move |&j| (i, j)))
+            .map(|(i, j)| dist[i][j])
+            .sum();
         sum / (a.len() * b.len()) as f64
     };
     let secs = |c: &[usize]| -> f64 { c.iter().map(|&i| talk[i]).sum() };
+    let min_secs = MIN_SPEAKER_SECS.max(talk.iter().sum::<f64>() * MIN_SPEAKER_SHARE);
     // clusters as lists of indexes into `usable`
     let mut clusters: Vec<Vec<usize>> = (0..usable.len()).map(|i| vec![i]).collect();
     let target = num_speakers.map(|n| n.max(1) as usize);
     loop {
-        let speakers = clusters.iter().filter(|c| secs(c) >= MIN_SPEAKER_SECS).count();
+        let speakers = clusters
+            .iter()
+            .filter(|c| secs(c) >= min_secs)
+            .count();
         if target.is_some_and(|t| speakers <= t) || clusters.len() < 2 {
             break;
         }
@@ -515,8 +542,9 @@ pub fn link_windows(voices: &[WindowVoice], num_speakers: Option<u32>, threshold
         clusters[i].extend(merged);
     }
     // fragments join the nearest speaker
-    let (big, small): (Vec<Vec<usize>>, Vec<Vec<usize>>) =
-        clusters.into_iter().partition(|c| secs(c) >= MIN_SPEAKER_SECS);
+    let (big, small): (Vec<Vec<usize>>, Vec<Vec<usize>>) = clusters
+        .into_iter()
+        .partition(|c| secs(c) >= min_secs);
     let mut clusters = big;
     if clusters.is_empty() {
         clusters = small;
@@ -661,11 +689,7 @@ mod tests {
     fn reruns_keep_old_ids_where_voices_match() {
         let old = vec![turn(0.0, 10.0, 1), turn(10.0, 20.0, 2), turn(20.0, 30.0, 3)];
         // the new run found the same voices in another order, merged two and found a new one
-        let new = vec![
-            turn(0.0, 10.0, 2),
-            turn(10.0, 30.0, 1),
-            turn(30.0, 40.0, 3),
-        ];
+        let new = vec![turn(0.0, 10.0, 2), turn(10.0, 30.0, 1), turn(30.0, 40.0, 3)];
         let m = match_previous(&new, &old);
         assert_eq!(m[&2], 1);
         assert_eq!(m[&1], 2); // shares 10 s with old 2 and 10 s with old 3; 2 sorts first
@@ -679,11 +703,7 @@ mod tests {
         let out = reassign_span(&turns, 8.0, 12.0, 3);
         assert_eq!(
             out,
-            vec![
-                turn(0.0, 8.0, 1),
-                turn(8.0, 12.0, 3),
-                turn(12.0, 20.0, 2)
-            ]
+            vec![turn(0.0, 8.0, 1), turn(8.0, 12.0, 3), turn(12.0, 20.0, 2)]
         );
         assert_eq!(speaker_at(&out, 8.0, 12.0), Some(3));
         assert_eq!(talk_time(&out)[&3], 4.0);
@@ -755,9 +775,9 @@ mod tests {
         assert_eq!(ids[0], ids[3]);
         assert_eq!(ids[1], ids[2]);
         assert_ne!(ids[0], ids[1]);
-        // a strict threshold keeps every voice apart…
+        // a strict threshold keeps all but identical voices apart…
         let strict = link_windows(&voices, None, 0.001);
-        assert_eq!(local_ids(&strict).len(), 4);
+        assert_eq!(local_ids(&strict).len(), 3);
         // …but a known count joins down to it
         let one = link_windows(&voices, Some(1), 0.001);
         assert_eq!(local_ids(&one).len(), 1);

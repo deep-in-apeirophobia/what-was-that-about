@@ -462,7 +462,8 @@ impl ToolBox {
                 } else {
                     if !who.contains_key(&h.recording_id) {
                         let segs = db.segments(&h.recording_id).unwrap_or_default();
-                        let names = speaker_names(&db.speakers(&h.recording_id).unwrap_or_default());
+                        let names =
+                            speaker_names(&db.speakers(&h.recording_id).unwrap_or_default());
                         who.insert(h.recording_id.clone(), (segs, names));
                     }
                     let (segs, names) = &who[&h.recording_id];
@@ -471,7 +472,10 @@ impl ToolBox {
                         .map(|s| speaker_prefix(s, names))
                         .unwrap_or_default()
                 };
-                out.push_str(&format!("\n{cite} ({}){title} {name}{text}", fmt_time(h.start)));
+                out.push_str(&format!(
+                    "\n{cite} ({}){title} {name}{text}",
+                    fmt_time(h.start)
+                ));
             }
         }
         Ok(out)
@@ -508,9 +512,15 @@ impl ToolBox {
             ));
         }
         if !speakers.is_empty() {
-            out.push_str("\nSpeakers (found by automatic speaker detection, which can be wrong):\n");
+            out.push_str(
+                "\nSpeakers (found by automatic speaker detection, which can be wrong):\n",
+            );
             for s in &speakers {
-                out.push_str(&format!("- {}: {} of speech\n", s.label(), fmt_time(s.talk_sec)));
+                out.push_str(&format!(
+                    "- {}: {} of speech\n",
+                    s.label(),
+                    fmt_time(s.talk_sec)
+                ));
             }
             if !scope.is_empty() {
                 let names: Vec<String> = speakers
@@ -1057,8 +1067,16 @@ mod tests {
         let mut db = library();
         // segment 0 (0–9 s) is speaker 1; segments 1 and 2 (10–29 s) are speaker 2
         let turns = [
-            SpeakerTurn { start: 0.0, end: 9.5, speaker: 1 },
-            SpeakerTurn { start: 9.5, end: 30.0, speaker: 2 },
+            SpeakerTurn {
+                start: 0.0,
+                end: 9.5,
+                speaker: 1,
+            },
+            SpeakerTurn {
+                start: 9.5,
+                end: 30.0,
+                speaker: 2,
+            },
         ];
         db.set_detected_speakers("uuid-a", &turns, false).unwrap();
         db.rename_speaker("uuid-a", 2, "Sara").unwrap();
@@ -1101,26 +1119,40 @@ mod tests {
             highlights: vec![],
             note_id: None,
         };
-        let found = one.run(&db, &call("search", json!({ "query": "جلسه" })), vec![semantic]);
+        let found = one.run(
+            &db,
+            &call("search", json!({ "query": "جلسه" })),
+            vec![semantic],
+        );
         assert!(found.contains("سلام") && !found.contains("بودجه"), "{found}");
         let notes = one.run(&db, &call("get_notes", json!({})), vec![]);
         assert!(notes.contains("no notes"), "{notes}");
         let overview = one.run(&db, &call("get_overview", json!({})), vec![]);
         assert!(!overview.contains("درباره بودجه"), "{overview}");
-        assert!(overview.contains("limited to what Speaker 1 said"), "{overview}");
+        assert!(
+            overview.contains("limited to what Speaker 1 said"),
+            "{overview}"
+        );
         assert!(overview.contains("- [0-2] (0:00–0:29) بودجه"), "{overview}");
-        assert!(!overview.contains("Quiz") && !overview.contains("Sara only"), "{overview}");
+        assert!(
+            !overview.contains("Quiz") && !overview.contains("Sara only"),
+            "{overview}"
+        );
         let doc = one.run(&db, &call("read_doc", json!({ "doc": "doc-2" })), vec![]);
         assert!(doc.contains("other speakers"), "{doc}");
 
         // only Sara: her lines, her note and her doc
-        let mut sara = ToolBox::new(Scope::Recording("uuid-a".into()), false).with_speakers(vec![2]);
+        let mut sara =
+            ToolBox::new(Scope::Recording("uuid-a".into()), false).with_speakers(vec![2]);
         let found = sara.run(&db, &call("search", json!({ "query": "بودجه" })), vec![]);
         assert!(found.contains("[1] (0:10) Sara: بودجه"), "{found}");
         let notes = sara.run(&db, &call("get_notes", json!({})), vec![]);
         assert!(notes.contains("مهم"), "{notes}");
         let overview = sara.run(&db, &call("get_overview", json!({})), vec![]);
-        assert!(overview.contains("“Sara only”") && !overview.contains("Quiz"), "{overview}");
+        assert!(
+            overview.contains("“Sara only”") && !overview.contains("Quiz"),
+            "{overview}"
+        );
         let doc = sara.run(&db, &call("read_doc", json!({ "doc": "D1" })), vec![]);
         assert!(doc.contains("<html>sara</html>"), "{doc}");
 

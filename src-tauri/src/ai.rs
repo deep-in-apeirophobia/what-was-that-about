@@ -385,7 +385,10 @@ async fn condensed_transcript(
     budget: usize,
     max_section: usize,
 ) -> Result<String> {
-    let lines: Vec<String> = segs.iter().map(|s| llm::transcript_line(s, names)).collect();
+    let lines: Vec<String> = segs
+        .iter()
+        .map(|s| llm::transcript_line(s, names))
+        .collect();
     let toks: Vec<usize> = lines.iter().map(|l| context::estimate_tokens(l)).collect();
     let mut sections: Vec<Section> = context::sections(segs, &toks, max_section)
         .into_iter()

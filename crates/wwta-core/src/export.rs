@@ -38,7 +38,10 @@ pub fn vtt(segs: &[Segment], names: &SpeakerNames) -> String {
             .speaker
             .and_then(|id| names.get(&id))
             .map(|n| {
-                let n = n.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                let n = n
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;");
                 format!("<v {n}>")
             })
             .unwrap_or_default();
@@ -98,7 +101,11 @@ pub fn markdown(
     if !speakers.is_empty() {
         o.push_str("## Speakers\n\n");
         for sp in speakers {
-            o.push_str(&format!("- {} ({} of speech)\n", sp.label(), fmt_time(sp.talk_sec)));
+            o.push_str(&format!(
+                "- {} ({} of speech)\n",
+                sp.label(),
+                fmt_time(sp.talk_sec)
+            ));
         }
         o.push('\n');
     }
@@ -125,7 +132,11 @@ pub fn markdown(
             .and_then(|id| names.get(&id))
             .map(|n| format!("**{n}:** "))
             .unwrap_or_default();
-        o.push_str(&format!("**{}** {who}{}\n\n", fmt_time(s.start), s.text.trim()));
+        o.push_str(&format!(
+            "**{}** {who}{}\n\n",
+            fmt_time(s.start),
+            s.text.trim()
+        ));
     }
     o
 }
@@ -215,7 +226,10 @@ mod tests {
             speaker: None,
         }];
         let none = SpeakerNames::new();
-        assert_eq!(srt(&segs, &none), "1\n00:00:01,500 --> 01:02:05,250\nسلام\n\n");
+        assert_eq!(
+            srt(&segs, &none),
+            "1\n00:00:01,500 --> 01:02:05,250\nسلام\n\n"
+        );
         assert!(vtt(&segs, &none).starts_with("WEBVTT\n\n00:00:01.500 --> 01:02:05.250"));
         assert_eq!(txt(&segs, &none), "[0:01] سلام\n");
         assert!(render("md", "t", &segs, None, &[], &[])
@@ -237,17 +251,36 @@ mod tests {
         };
         let segs = vec![seg(0, Some(1)), seg(1, Some(2)), seg(2, None)];
         let speakers = vec![
-            Speaker { id: 1, name: "Sara <host>".into(), talk_sec: 61.0 },
-            Speaker { id: 2, name: String::new(), talk_sec: 1.0 },
+            Speaker {
+                id: 1,
+                name: "Sara <host>".into(),
+                talk_sec: 61.0,
+            },
+            Speaker {
+                id: 2,
+                name: String::new(),
+                talk_sec: 1.0,
+            },
         ];
         let r = |f: &str| render(f, "t", &segs, None, &[], &speakers).unwrap();
-        assert_eq!(r("txt"), "[0:00] Sara <host>: s0\n[0:01] Speaker 2: s1\n[0:02] s2\n");
+        assert_eq!(
+            r("txt"),
+            "[0:00] Sara <host>: s0\n[0:01] Speaker 2: s1\n[0:02] s2\n"
+        );
         assert!(r("srt").contains("00:00:01,000 --> 00:00:02,000\nSpeaker 2: s1\n"));
         let vtt = r("vtt");
         assert!(vtt.contains("<v Sara &lt;host&gt;>s0\n"), "{vtt}");
-        assert!(vtt.contains("\n00:00:02.000 --> 00:00:03.000\ns2\n"), "{vtt}");
+        assert!(
+            vtt.contains("\n00:00:02.000 --> 00:00:03.000\ns2\n"),
+            "{vtt}"
+        );
         let md = r("md");
-        assert!(md.contains("## Speakers\n\n- Sara <host> (1:01 of speech)\n- Speaker 2 (0:01 of speech)"), "{md}");
+        assert!(
+            md.contains(
+                "## Speakers\n\n- Sara <host> (1:01 of speech)\n- Speaker 2 (0:01 of speech)"
+            ),
+            "{md}"
+        );
         assert!(md.contains("**0:01** **Speaker 2:** s1"), "{md}");
         let json: serde_json::Value = serde_json::from_str(&r("json")).unwrap();
         assert_eq!(json["speakers"][1]["name"], "Speaker 2");

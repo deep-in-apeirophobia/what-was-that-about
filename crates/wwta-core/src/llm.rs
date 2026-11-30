@@ -1197,7 +1197,11 @@ fn plausible_fix(old: &str, new: &str) -> bool {
 /// The model's corrections for `batch` as `(segment id, current text, corrected text)`.
 /// Drops ids outside the batch, empty texts, implausible rewrites and changes that only
 /// touch whitespace (nothing to show for those).
-pub fn parse_fixes(v: &Value, batch: &[Segment], names: &SpeakerNames) -> Vec<(u32, String, String)> {
+pub fn parse_fixes(
+    v: &Value,
+    batch: &[Segment],
+    names: &SpeakerNames,
+) -> Vec<(u32, String, String)> {
     let echoed_id = Regex::new(r"^\[\d+\]\s*").unwrap();
     let items = v["fixes"].as_array().or_else(|| v.as_array());
     let mut out: Vec<(u32, String, String)> = Vec::new();
@@ -1471,8 +1475,12 @@ mod tests {
         ));
         assert!(user.contains("Segments to correct:\n[80] جمله 80\n"));
         assert!(user.contains("Context after (don't correct):\n[160] جمله 160\n"));
-        assert!(!text(&fix_messages("t", None, &s, &none, b[0].clone())[1]).contains("Context before"));
-        assert!(!text(&fix_messages("t", None, &s, &none, b[0].clone())[0]).contains("says who speaks"));
+        assert!(
+            !text(&fix_messages("t", None, &s, &none, b[0].clone())[1]).contains("Context before")
+        );
+        assert!(
+            !text(&fix_messages("t", None, &s, &none, b[0].clone())[0]).contains("says who speaks")
+        );
 
         // with speakers, lines say who speaks and the model is told not to return the name
         let mut s = s;
@@ -1504,7 +1512,12 @@ mod tests {
         );
         let bare: Value = serde_json::from_str(r#"[{"id":0,"text":"جمله ۰"}]"#).unwrap();
         assert_eq!(parse_fixes(&bare, &batch, &SpeakerNames::new()).len(), 1);
-        assert!(parse_fixes(&serde_json::json!({"fixes": []}), &batch, &SpeakerNames::new()).is_empty());
+        assert!(parse_fixes(
+            &serde_json::json!({"fixes": []}),
+            &batch,
+            &SpeakerNames::new()
+        )
+        .is_empty());
         // an echoed speaker label is not part of the fix
         let mut batch = batch;
         batch[1].speaker = Some(1);
@@ -1519,7 +1532,10 @@ mod tests {
         three[1].speaker = Some(4);
         let names = SpeakerNames::from([(4, "Speaker 4".to_string())]);
         let t = transcript_lines(&three, &names, 1000);
-        assert!(t.contains("[1] (0:10) Speaker 4: جمله 1\n[2] (0:20) جمله 2"), "{t}");
+        assert!(
+            t.contains("[1] (0:10) Speaker 4: جمله 1\n[2] (0:20) جمله 2"),
+            "{t}"
+        );
         assert!(t.starts_with("[0] (0:00) جمله 0"));
         assert!(transcript_lines(&segs(100), &names, 50).contains("truncated"));
     }

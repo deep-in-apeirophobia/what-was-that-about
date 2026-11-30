@@ -22,9 +22,13 @@ use crate::events;
 use crate::state::AppState;
 
 pub enum JobKind {
-    Transcribe { model_id: String },
+    Transcribe {
+        model_id: String,
+    },
     /// Speaker detection on an already transcribed recording.
-    Speakers { num_speakers: Option<u32> },
+    Speakers {
+        num_speakers: Option<u32>,
+    },
 }
 
 pub struct Job {
@@ -580,8 +584,10 @@ fn detect_speakers(
     cancel: &Arc<AtomicBool>,
 ) -> Result<usize> {
     let state = app.state::<AppState>();
-    let (seg_model, emb_model) = models::speaker_model_files(&state.paths.models)
-        .ok_or_else(|| anyhow!("Speaker detection isn't installed. Install it from the Models page."))?;
+    let (seg_model, emb_model) =
+        models::speaker_model_files(&state.paths.models).ok_or_else(|| {
+            anyhow!("Speaker detection isn't installed. Install it from the Models page.")
+        })?;
     // right after transcribing nothing refers to segment ids yet
     let fresh_transcript = samples.is_some();
     let owned;
@@ -594,7 +600,9 @@ fn detect_speakers(
             }
             owned = match prepare_audio(app, id, cancel)? {
                 Prepared::Samples(s) => s,
-                Prepared::NeedsDecode => bail!("the audio has to be decoded first; transcribe the recording again"),
+                Prepared::NeedsDecode => {
+                    bail!("the audio has to be decoded first; transcribe the recording again")
+                }
             };
             &owned
         }

@@ -508,10 +508,7 @@ impl RecordingFacts<'_> {
             return String::new();
         }
         let names: Vec<String> = self.speakers.iter().map(|s| s.label()).collect();
-        let mut out = format!(
-            "\n- Speakers: {}. {SPEAKERS_NOTE}",
-            names.join(", ")
-        );
+        let mut out = format!("\n- Speakers: {}. {SPEAKERS_NOTE}", names.join(", "));
         if !self.scope.is_empty() {
             let only: Vec<String> = self
                 .speakers

@@ -45,7 +45,7 @@ impl Default for DiarizeOptions {
             threads: 0,
             num_speakers: None,
             threshold: 0.5,
-            window_threshold: 0.5,
+            window_threshold: 0.3,
             window_secs: 300.0,
             step_ratio: 0.1,
         }
@@ -92,7 +92,10 @@ impl Diarizer {
         let sd = OfflineSpeakerDiarization::create(&config)
             .ok_or_else(|| anyhow!("failed to load the speaker detection models"))?;
         if sd.sample_rate() != TARGET_RATE as i32 {
-            bail!("unexpected segmentation model sample rate {}", sd.sample_rate());
+            bail!(
+                "unexpected segmentation model sample rate {}",
+                sd.sample_rate()
+            );
         }
         let emb = SpeakerEmbeddingExtractor::create(&embedding_config)
             .ok_or_else(|| anyhow!("failed to load the speaker embedding model"))?;
@@ -171,7 +174,11 @@ impl Diarizer {
                     .map(|t| (t.0, t.1))
                     .collect();
                 let clip = speakers::embedding_clip(&mine, &turns, local, sr, b - a);
-                let audio: Vec<f32> = clip.iter().flat_map(|&(s, e)| &samples[a + s..a + e]).copied().collect();
+                let audio: Vec<f32> = clip
+                    .iter()
+                    .flat_map(|&(s, e)| &samples[a + s..a + e])
+                    .copied()
+                    .collect();
                 voices.push(WindowVoice {
                     window: w,
                     turns: mine
