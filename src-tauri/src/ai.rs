@@ -15,12 +15,12 @@ use wwta_core::agent::{self, add_usage, Agent, Context, Host, RecordingFacts, St
 use wwta_core::context::{self, MsgCost};
 use wwta_core::db::thread_title;
 use wwta_core::llm::{
-    self, rewrite_citations, CitationRewriter, Msg, Part, ToolCall, TranscriptText,
+    self, rewrite_citations, CitationRewriter, Msg, Part, SpeakerNames, ToolCall, TranscriptText,
 };
 use wwta_core::search;
 use wwta_core::types::{
     now_iso, Analysis, AskResult, ChatAttachment, ChatMessage, ChatThread, Doc, FixProgress,
-    FixSummary, LlmModelInfo, LlmStreamEvent, Recording, SearchHit, Segment,
+    FixSummary, LlmModelInfo, LlmStreamEvent, Recording, SearchHit, Segment, Speaker,
 };
 
 use crate::events;
@@ -381,10 +381,11 @@ async fn condensed_transcript(
     rid: &str,
     title: &str,
     segs: &[Segment],
+    names: &SpeakerNames,
     budget: usize,
     max_section: usize,
 ) -> Result<String> {
-    let lines: Vec<String> = segs.iter().map(llm::transcript_line).collect();
+    let lines: Vec<String> = segs.iter().map(|s| llm::transcript_line(s, names)).collect();
     let toks: Vec<usize> = lines.iter().map(|l| context::estimate_tokens(l)).collect();
     let mut sections: Vec<Section> = context::sections(segs, &toks, max_section)
         .into_iter()
@@ -494,15 +495,16 @@ async fn fit_transcript(
     rid: &str,
     title: &str,
     segs: &[Segment],
+    names: &SpeakerNames,
     budget: usize,
 ) -> Result<TranscriptText> {
-    let full = TranscriptText::full(segs);
+    let full = TranscriptText::full(segs, names);
     if context::estimate_tokens(&full.text) <= budget {
         return Ok(full);
     }
     let max_section =
         (context::input_budget(caps.context, 3_000) / 2).clamp(2_000, context::MAX_SECTION_TOKENS);
-    let notes = condensed_transcript(ai, rid, title, segs, budget, max_section).await?;
+    let notes = condensed_transcript(ai, rid, title, segs, names, budget, max_section).await?;
     Ok(TranscriptText {
         text: notes,
         condensed: true,
@@ -796,9 +798,10 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
     let app = ai.app;
     let state = app.state::<AppState>();
     let settings = state.settings();
-    let (rec, segs) = {
+    let (rec, segs, names) = {
         let db = state.db.lock().unwrap();
-        (db.recording(id)?, db.segments(id)?)
+        let names = llm::speaker_names(&db.speakers(id)?);
+        (db.recording(id)?, db.segments(id)?, names)
     };
     if segs.is_empty() {
         bail!("transcribe the recording before analyzing it");
@@ -817,7 +820,7 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
     let room = context::input_budget(caps.context, ANALYSIS_TOKENS)
         .saturating_sub(overhead)
         .max(2_000);
-    let transcript = fit_transcript(ai, &caps, id, &rec.title, &segs, room).await?;
+    let transcript = fit_transcript(ai, &caps, id, &rec.title, &segs, &names, room).await?;
     let messages = llm::analysis_messages(&rec.title, &segs, &transcript, &settings.ai_language);
     let model = ai.model.clone();
     let mut usage = None;
@@ -879,16 +882,17 @@ pub async fn fix_transcript(app: &AppHandle, id: &str) -> Result<FixSummary> {
 async fn fix_transcript_inner(ai: &Ai<'_>, id: &str, job: &LlmJob) -> Result<FixSummary> {
     let app = ai.app;
     let state = app.state::<AppState>();
-    let (rec, segs, analysis) = {
+    let (rec, segs, analysis, names) = {
         let db = state.db.lock().unwrap();
-        (db.recording(id)?, db.segments(id)?, db.analysis(id)?)
+        let names = llm::speaker_names(&db.speakers(id)?);
+        (db.recording(id)?, db.segments(id)?, db.analysis(id)?, names)
     };
     if segs.is_empty() {
         bail!("transcribe the recording before fixing it");
     }
     let summary = analysis.as_ref().map(|a| a.summary.as_str());
     let mut pending = llm::fix_batches(&segs).into_iter().map(|range| {
-        let messages = llm::fix_messages(&rec.title, summary, &segs, range.clone());
+        let messages = llm::fix_messages(&rec.title, summary, &segs, &names, range.clone());
         (range, messages)
     });
     let batches = pending.len() as u32;
@@ -922,7 +926,7 @@ async fn fix_transcript_inner(ai: &Ai<'_>, id: &str, job: &LlmJob) -> Result<Fix
         done += 1;
         let fixed = match r {
             Ok(v) => {
-                let fixes = llm::parse_fixes(&v, &segs[range]);
+                let fixes = llm::parse_fixes(&v, &segs[range], &names);
                 state.db.lock().unwrap().apply_fixes(id, &fixes)?
             }
             Err(e) => {
@@ -1065,7 +1069,14 @@ struct ToolHost<'a> {
 }
 
 impl<'a> ToolHost<'a> {
-    fn new(app: &'a AppHandle, job: &'a LlmJob, recording_id: Option<&str>, skills: bool) -> Self {
+    /// `speakers` limits a recording's tools to what they said (empty = everyone).
+    fn new(
+        app: &'a AppHandle,
+        job: &'a LlmJob,
+        recording_id: Option<&str>,
+        speakers: Vec<u32>,
+        skills: bool,
+    ) -> Self {
         let scope = match recording_id {
             Some(id) => Scope::Recording(id.to_string()),
             None => Scope::Library,
@@ -1073,7 +1084,7 @@ impl<'a> ToolHost<'a> {
         Self {
             app,
             job,
-            tools: ToolBox::new(scope, skills),
+            tools: ToolBox::new(scope, skills).with_speakers(speakers),
             recording_id: recording_id.map(String::from),
             rewriter: recording_id.is_none().then(CitationRewriter::default),
         }
@@ -1115,14 +1126,42 @@ impl Host for ToolHost<'_> {
     }
 }
 
-fn facts(rec: &Recording, notes: usize) -> RecordingFacts<'_> {
+fn facts<'a>(
+    rec: &'a Recording,
+    notes: usize,
+    speakers: &'a [Speaker],
+    scope: &'a [u32],
+) -> RecordingFacts<'a> {
     RecordingFacts {
         title: &rec.title,
         duration_sec: rec.duration_sec,
         segment_count: rec.segment_count,
         has_analysis: rec.has_analysis,
         notes,
+        speakers,
+        scope,
     }
+}
+
+/// The speakers a request is limited to, checked against the recording's (empty =
+/// everyone). A limit that no longer matches anyone (speakers merged or detected again)
+/// is an error rather than silently lifted.
+fn speaker_scope(speakers: &[Speaker], wanted: &[u32]) -> Result<Vec<u32>> {
+    let mut scope: Vec<u32> = wanted
+        .iter()
+        .copied()
+        .filter(|w| speakers.iter().any(|s| s.id == *w))
+        .collect();
+    scope.sort();
+    scope.dedup();
+    if scope.is_empty() && !wanted.is_empty() {
+        bail!("the selected speakers no longer exist; pick the speakers again");
+    }
+    // everyone selected is the same as no limit
+    if scope.len() == speakers.len() {
+        scope.clear();
+    }
+    Ok(scope)
 }
 
 /// The agent's token budget: what the model's context leaves after the reply, at most
@@ -1146,15 +1185,19 @@ struct AskStats {
     images: usize,
     voice: usize,
     compacted: bool,
+    /// Limited to some speakers.
+    scoped: bool,
     agent: Stats,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn ask(
     app: &AppHandle,
     recording_id: Option<String>,
     thread_id: Option<String>,
     question: String,
     attachment_ids: Vec<String>,
+    speakers: Vec<u32>,
     request_id: String,
 ) -> Result<AskResult> {
     let job = LlmJob::start(app, &request_id);
@@ -1176,6 +1219,7 @@ pub async fn ask(
                 thread_id,
                 question,
                 attachment_ids,
+                speakers,
                 &mut stats,
             );
             let r = until_stopped(&job, work).await;
@@ -1189,10 +1233,12 @@ pub async fn ask(
     props["voice_messages"] = stats.voice.into();
     props["history_compacted"] = stats.compacted.into();
     props["new_thread"] = new_thread.into();
+    props["speaker_scope"] = stats.scoped.into();
     track_ai(app, kind, &model, started, &r, usage, props);
     r
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn ask_inner(
     ai: &Ai<'_>,
     job: &LlmJob,
@@ -1200,6 +1246,7 @@ async fn ask_inner(
     thread_id: Option<String>,
     question: String,
     attachment_ids: Vec<String>,
+    speakers: Vec<u32>,
     stats: &mut AskStats,
 ) -> Result<AskResult> {
     let app = ai.app;
@@ -1238,6 +1285,7 @@ async fn ask_inner(
     }
     stats.images = attachments.iter().filter(|a| a.kind == "image").count();
     stats.voice = attachments.len() - stats.images;
+    let mut scope = vec![];
     let (system, about) = {
         let db = state.db.lock().unwrap();
         match rid {
@@ -1247,8 +1295,13 @@ async fn ask_inner(
                     bail!("transcribe the recording before asking about it");
                 }
                 let notes = db.notes(id)?.len();
+                let known = db.speakers(id)?;
+                scope = speaker_scope(&known, &speakers)?;
                 (
-                    agent::recording_chat_system(&facts(&rec, notes), &settings.ai_language),
+                    agent::recording_chat_system(
+                        &facts(&rec, notes, &known, &scope),
+                        &settings.ai_language,
+                    ),
                     format!("the recording \"{}\"", rec.title),
                 )
             }
@@ -1290,7 +1343,8 @@ async fn ask_inner(
         }
         None => (None, 0),
     };
-    let mut host = ToolHost::new(app, job, rid, false);
+    stats.scoped = !scope.is_empty();
+    let mut host = ToolHost::new(app, job, rid, scope, false);
     // stored answers cite `[rec:<uuid>#14]`; show the model the aliases its tools use
     let summary = summary.map(|s| host.tools.aliasify(&s));
     let kept = &mut prior[kept_from..];
@@ -1414,6 +1468,7 @@ async fn write_doc(
     ai: &Ai<'_>,
     job: &LlmJob,
     recording_id: &str,
+    scope: &[u32],
     request: String,
     stats: &mut Stats,
 ) -> Result<String> {
@@ -1426,12 +1481,13 @@ async fn write_doc(
             bail!("transcribe the recording before generating docs");
         }
         let notes = db.notes(recording_id)?.len();
-        agent::doc_system(&facts(&rec, notes), &settings.ai_language)
+        let known = db.speakers(recording_id)?;
+        agent::doc_system(&facts(&rec, notes, &known, scope), &settings.ai_language)
     };
     let caps = caps(ai.app, &ai.model).await;
     let mut ctx = Context::new(system, None, vec![], Msg::user(request));
     ctx.budget = agent_budget(&caps, DOC_TOKENS);
-    let mut host = ToolHost::new(ai.app, job, Some(recording_id), true);
+    let mut host = ToolHost::new(ai.app, job, Some(recording_id), scope.to_vec(), true);
     let mut agent = Agent::new(&ai.client, &ai.model, DOC_TOKENS as u32, &job.cancel, ctx);
     let result = agent.run(&mut host).await;
     ai.add_usage(agent.usage);
@@ -1444,6 +1500,7 @@ pub async fn generate_doc(
     id: String,
     prompt: String,
     skill: Option<String>,
+    speakers: Vec<u32>,
     request_id: String,
 ) -> Result<Doc> {
     let job = LlmJob::start(app, &request_id);
@@ -1452,7 +1509,15 @@ pub async fn generate_doc(
     let mut stats = Stats::default();
     let (r, usage) = match Ai::new(app, Some(&job)) {
         Ok(ai) => {
-            let work = generate_doc_inner(&ai, &job, &id, &prompt, skill.as_deref(), &mut stats);
+            let work = generate_doc_inner(
+                &ai,
+                &job,
+                &id,
+                &prompt,
+                skill.as_deref(),
+                &speakers,
+                &mut stats,
+            );
             let r = until_stopped(&job, work).await;
             (r, ai.usage())
         }
@@ -1474,10 +1539,13 @@ async fn generate_doc_inner(
     id: &str,
     prompt: &str,
     skill: Option<&str>,
+    speakers: &[u32],
     stats: &mut Stats,
 ) -> Result<Doc> {
+    let known = ai.app.state::<AppState>().db.lock().unwrap().speakers(id)?;
+    let scope = speaker_scope(&known, speakers)?;
     let request = agent::doc_request(prompt, skill);
-    let html = write_doc(ai, job, id, request, stats).await?;
+    let html = write_doc(ai, job, id, &scope, request, stats).await?;
     let now = now_iso();
     let doc = Doc {
         id: uuid::Uuid::new_v4().to_string(),
@@ -1488,6 +1556,7 @@ async fn generate_doc_inner(
         model: ai.model.clone(),
         created_at: now.clone(),
         updated_at: now,
+        speakers: scope,
     };
     ai.app
         .state::<AppState>()
@@ -1544,13 +1613,31 @@ async fn revise_doc_inner(
         .unwrap()
         .doc(doc_id)
         .map_err(|_| anyhow!("doc not found"))?;
+    // a revision keeps the doc's speaker limit (speakers that are gone drop out of it)
+    let known = ai
+        .app
+        .state::<AppState>()
+        .db
+        .lock()
+        .unwrap()
+        .speakers(&doc.recording_id)?;
+    let scope: Vec<u32> = doc
+        .speakers
+        .iter()
+        .copied()
+        .filter(|s| known.iter().any(|k| k.id == *s))
+        .collect();
+    if scope.is_empty() && !doc.speakers.is_empty() {
+        bail!("the speakers this doc is limited to no longer exist; generate a new doc");
+    }
     let request = agent::doc_revision(&doc.prompt, &doc.html, instruction);
-    let html = write_doc(ai, job, &doc.recording_id, request, stats).await?;
+    let html = write_doc(ai, job, &doc.recording_id, &scope, request, stats).await?;
     let updated = Doc {
         title: llm::html_title(&html).unwrap_or(doc.title.clone()),
         html,
         model: ai.model.clone(),
         updated_at: now_iso(),
+        speakers: scope,
         ..doc
     };
     ai.app

@@ -976,8 +976,16 @@ pub fn export_transcript(
     let segs = db.segments(&id).map_err(anyhow_err)?;
     let analysis = db.analysis(&id).map_err(anyhow_err)?;
     let notes = db.notes(&id).map_err(anyhow_err)?;
-    let body = export::render(&format, &rec.title, &segs, analysis.as_ref(), &notes)
-        .ok_or("unknown export format")?;
+    let speakers = db.speakers(&id).map_err(anyhow_err)?;
+    let body = export::render(
+        &format,
+        &rec.title,
+        &segs,
+        analysis.as_ref(),
+        &notes,
+        &speakers,
+    )
+    .ok_or("unknown export format")?;
     state.analytics.capture(
         "transcript exported",
         serde_json::json!({ "format": format, "segments": segs.len(), "with_notes": !notes.is_empty() }),
@@ -1187,6 +1195,7 @@ pub async fn ask(
     thread_id: Option<String>,
     question: String,
     attachment_ids: Option<Vec<String>>,
+    speakers: Option<Vec<u32>>,
     request_id: String,
 ) -> CmdResult<AskResult> {
     crate::ai::ask(
@@ -1195,6 +1204,7 @@ pub async fn ask(
         thread_id,
         question,
         attachment_ids.unwrap_or_default(),
+        speakers.unwrap_or_default(),
         request_id,
     )
     .await
@@ -1327,9 +1337,10 @@ pub async fn generate_doc(
     id: String,
     prompt: String,
     skill: Option<String>,
+    speakers: Option<Vec<u32>>,
     request_id: String,
 ) -> CmdResult<Doc> {
-    crate::ai::generate_doc(&app, id, prompt, skill, request_id)
+    crate::ai::generate_doc(&app, id, prompt, skill, speakers.unwrap_or_default(), request_id)
         .await
         .map_err(anyhow_err)
 }
