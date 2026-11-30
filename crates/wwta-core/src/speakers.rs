@@ -478,11 +478,14 @@ const MIN_SPEAKER_SECS: f64 = 8.0;
 const MIN_SPEAKER_SHARE: f64 = 0.04;
 
 /// Group the voices of all windows into speakers: average-linkage clustering on cosine
-/// distance, joining while the closest groups are nearer than `threshold`, or until
-/// `num_speakers` groups with real speech are left. Each window's clustering errs on the
-/// side of splitting one voice in two, so voices of the same window may join too. Small
-/// fragments then join the nearest speaker. Voices without an embedding are dropped (their
-/// stretches take the nearest speaker when segments are assigned).
+/// distance, joining while the closest groups are nearer than `threshold`. Each window's
+/// clustering errs on the side of splitting one voice in two, so voices of the same window
+/// may join too. Small fragments then join the nearest speaker. Voices without an embedding
+/// are dropped (their stretches take the nearest speaker when segments are assigned).
+///
+/// With a known count `num_speakers` = K, groups join until K are left. Once K groups have
+/// real speech, two of them never join: only fragments do, so the result has exactly K
+/// speakers (fewer only when there are fewer voices).
 pub fn link_windows(
     voices: &[WindowVoice],
     num_speakers: Option<u32>,
@@ -518,16 +521,18 @@ pub fn link_windows(
     let mut clusters: Vec<Vec<usize>> = (0..usable.len()).map(|i| vec![i]).collect();
     let target = num_speakers.map(|n| n.max(1) as usize);
     loop {
-        let speakers = clusters
-            .iter()
-            .filter(|c| secs(c) >= min_secs)
-            .count();
-        if target.is_some_and(|t| speakers <= t) || clusters.len() < 2 {
+        if clusters.len() < 2 || target.is_some_and(|t| clusters.len() <= t) {
             break;
         }
+        let big: Vec<bool> = clusters.iter().map(|c| secs(c) >= min_secs).collect();
+        // with K known and K real speakers found, only fragments may still join
+        let keep_big = target.is_some_and(|t| big.iter().filter(|&&b| b).count() <= t);
         let mut best = (f64::MAX, 0, 0);
         for i in 0..clusters.len() {
             for j in i + 1..clusters.len() {
+                if keep_big && big[i] && big[j] {
+                    continue;
+                }
                 let d = linkage(&clusters[i], &clusters[j]);
                 if d < best.0 {
                     best = (d, i, j);
@@ -535,16 +540,16 @@ pub fn link_windows(
             }
         }
         let (d, i, j) = best;
-        if target.is_none() && d > threshold as f64 {
+        if d == f64::MAX || (target.is_none() && d > threshold as f64) {
             break;
         }
         let merged = clusters.remove(j);
         clusters[i].extend(merged);
     }
-    // fragments join the nearest speaker
+    // fragments join the nearest speaker; with K known the K groups left are the speakers
     let (big, small): (Vec<Vec<usize>>, Vec<Vec<usize>>) = clusters
         .into_iter()
-        .partition(|c| secs(c) >= min_secs);
+        .partition(|c| target.is_some() || secs(c) >= min_secs);
     let mut clusters = big;
     if clusters.is_empty() {
         clusters = small;
@@ -794,5 +799,57 @@ mod tests {
         assert_eq!(local_ids(&two).len(), 2);
         let auto = link_windows(&with_blip, None, 0.5);
         assert_eq!(local_ids(&auto).len(), 2);
+    }
+
+    #[test]
+    fn a_known_count_gives_exactly_that_many_speakers() {
+        // four voices heard in three windows, every piece shorter than a speaker needs
+        // (each voice is only a fragment until pieces from several windows join)
+        let mut voices = Vec::new();
+        for w in 0..3 {
+            for k in 0..4 {
+                let mut emb = vec![0.05; 4];
+                emb[k] = 1.0;
+                emb[(k + w) % 4] += 0.1;
+                voices.push(WindowVoice {
+                    window: w,
+                    turns: vec![(
+                        w as f64 * 100.0 + k as f64 * 10.0,
+                        w as f64 * 100.0 + k as f64 * 10.0 + 5.0,
+                    )],
+                    embedding: Some(emb),
+                });
+            }
+        }
+        for k in 1..=4u32 {
+            let turns = link_windows(&voices, Some(k), 0.5);
+            assert_eq!(local_ids(&turns).len(), k as usize, "K = {k}");
+        }
+        let four = link_windows(&voices, Some(4), 0.5);
+        for t in &four {
+            // every piece of voice k landed with the other pieces of voice k
+            let k = ((t.0 % 100.0) / 10.0) as usize;
+            let first = four
+                .iter()
+                .find(|u| ((u.0 % 100.0) / 10.0) as usize == k)
+                .unwrap();
+            assert_eq!(t.2, first.2);
+        }
+        // a stray blip doesn't take one of the K places
+        let mut with_blip = voices.clone();
+        with_blip.push(WindowVoice {
+            window: 2,
+            turns: vec![(290.0, 290.5)],
+            embedding: Some(vec![-1.0, 0.0, 0.0, 0.0]),
+        });
+        let four = link_windows(&with_blip, Some(4), 0.5);
+        assert_eq!(local_ids(&four).len(), 4);
+        let blip = four.iter().find(|t| t.0 == 290.0).unwrap().2;
+        assert!(four.iter().filter(|t| t.2 == blip).count() > 1);
+        // more speakers asked for than voices found: one per voice
+        assert_eq!(
+            local_ids(&link_windows(&voices[..2], Some(4), 0.5)).len(),
+            2
+        );
     }
 }
