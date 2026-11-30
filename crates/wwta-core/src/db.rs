@@ -6,10 +6,11 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use crate::speakers;
 use crate::text::normalize_for_search;
 use crate::types::{
     now_iso, Analysis, ChatAttachment, ChatMessage, ChatThread, Doc, Note, NoteWithRecording,
-    Recording, RecordingStatus, Segment, Word, NOTE_COLORS,
+    Recording, RecordingStatus, Segment, Speaker, SpeakerEdit, SpeakerTurn, Word, NOTE_COLORS,
 };
 
 /// (recording_id, title, tag, segment ids), as returned by [`Db::all_tags`].
@@ -410,22 +411,10 @@ impl Db {
             "UPDATE recordings SET tags_json = '[]', blurb = NULL WHERE id = ?1",
             [id],
         )?;
-        {
-            let mut st = tx.prepare(
-                "INSERT INTO segments (recording_id, idx, start, end, text, norm, words) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            )?;
-            for s in segs {
-                st.execute(params![
-                    id,
-                    s.id,
-                    s.start,
-                    s.end,
-                    s.text,
-                    normalize_for_search(&s.text),
-                    serde_json::to_string(&s.words)?
-                ])?;
-            }
-        }
+        // speakers are stored as time ranges, so they carry over to the new transcript
+        let turns = turns_in(&tx, id)?;
+        let (segs, _) = speakers::assign(segs.to_vec(), &turns, true);
+        insert_segments(&tx, id, &segs)?;
         tx.execute(
             "UPDATE recordings SET model_id = ?2, status = 'ready', error = NULL, updated_at = ?3 WHERE id = ?1",
             params![id, model_id, now_iso()],
@@ -435,22 +424,7 @@ impl Db {
     }
 
     pub fn segments(&self, id: &str) -> Result<Vec<Segment>> {
-        let mut st = self.conn.prepare(
-            "SELECT idx, start, end, text, words, original_text FROM segments WHERE recording_id = ?1 ORDER BY idx",
-        )?;
-        let rows = st.query_map([id], |r| {
-            let words: String = r.get(4)?;
-            Ok(Segment {
-                id: r.get::<_, i64>(0)? as u32,
-                start: r.get(1)?,
-                end: r.get(2)?,
-                text: r.get(3)?,
-                words: serde_json::from_str::<Vec<Word>>(&words).unwrap_or_default(),
-                original_text: r.get(5)?,
-                speaker: None,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        segments_in(&self.conn, id)
     }
 
     fn segments_with_ids(&self, id: &str, ids: &[u32]) -> Result<Vec<Segment>> {
@@ -548,6 +522,200 @@ impl Db {
         tx.commit()?;
         let ids: Vec<u32> = fixed.iter().map(|(seg, _)| *seg).collect();
         self.segments_with_ids(id, &ids)
+    }
+
+    // ---- speakers
+
+    /// Speakers of a recording by id, with their talk time; empty before detection ran.
+    pub fn speakers(&self, id: &str) -> Result<Vec<Speaker>> {
+        let talk = speakers::talk_time(&self.speaker_turns(id)?);
+        let mut st = self
+            .conn
+            .prepare("SELECT id, name FROM speakers WHERE recording_id = ?1 ORDER BY id")?;
+        let rows = st.query_map([id], |r| {
+            let sid = r.get::<_, i64>(0)? as u32;
+            Ok(Speaker {
+                id: sid,
+                name: r.get(1)?,
+                talk_sec: talk.get(&sid).copied().unwrap_or(0.0),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn speaker_turns(&self, id: &str) -> Result<Vec<SpeakerTurn>> {
+        turns_in(&self.conn, id)
+    }
+
+    /// Whether anything points at segment ids (analysis, semantic index, condensed notes,
+    /// docs, chats), so they must not be renumbered.
+    fn segment_ids_in_use(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM analyses WHERE recording_id = ?1) \
+             OR EXISTS(SELECT 1 FROM embeddings WHERE recording_id = ?1) \
+             OR EXISTS(SELECT 1 FROM transcript_digests WHERE recording_id = ?1) \
+             OR EXISTS(SELECT 1 FROM docs WHERE recording_id = ?1) \
+             OR EXISTS(SELECT 1 FROM chat_messages WHERE recording_id = ?1)",
+            [id],
+            |r| r.get::<_, bool>(0),
+        )?)
+    }
+
+    /// Store the result of speaker detection (normalized turns, speakers numbered from 1).
+    /// Voices that match the previous run keep their id and name. Segments that clearly
+    /// span a speaker change are split, unless their ids are already referenced.
+    pub fn set_detected_speakers(&mut self, id: &str, turns: &[SpeakerTurn]) -> Result<()> {
+        let old = self.speaker_turns(id)?;
+        let map = speakers::match_previous(turns, &old);
+        let turns: Vec<SpeakerTurn> = turns
+            .iter()
+            .map(|t| SpeakerTurn {
+                speaker: map[&t.speaker],
+                ..*t
+            })
+            .collect();
+        let split = !self.segment_ids_in_use(id)?;
+        let tx = self.conn.transaction()?;
+        let ids: Vec<u32> = {
+            let mut v: Vec<u32> = map.values().copied().collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        let keep = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        tx.execute(
+            &format!("DELETE FROM speakers WHERE recording_id = ?1 AND id NOT IN ({keep})"),
+            [id],
+        )?;
+        for sid in &ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO speakers (recording_id, id, name) VALUES (?1, ?2, '')",
+                params![id, sid],
+            )?;
+        }
+        write_turns(&tx, id, &turns)?;
+        let segs = segments_in(&tx, id)?;
+        let (segs, was_split) = speakers::assign(segs, &turns, split);
+        if was_split {
+            tx.execute("DELETE FROM segments WHERE recording_id = ?1", [id])?;
+            insert_segments(&tx, id, &segs)?;
+        } else {
+            update_segment_speakers(&tx, id, &segs)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Forget speaker detection for a recording.
+    pub fn clear_speakers(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM speaker_turns WHERE recording_id = ?1", [id])?;
+        self.conn
+            .execute("DELETE FROM speakers WHERE recording_id = ?1", [id])?;
+        self.conn.execute(
+            "UPDATE segments SET speaker = NULL WHERE recording_id = ?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    pub fn rename_speaker(&self, id: &str, speaker: u32, name: &str) -> Result<Vec<Speaker>> {
+        let name: String = name.trim().chars().take(60).collect();
+        let n = self.conn.execute(
+            "UPDATE speakers SET name = ?3 WHERE recording_id = ?1 AND id = ?2",
+            params![id, speaker, name],
+        )?;
+        if n == 0 {
+            anyhow::bail!("speaker not found");
+        }
+        self.speakers(id)
+    }
+
+    /// Fold speaker `from` into `into` (the same voice detected twice).
+    pub fn merge_speakers(&mut self, id: &str, from: u32, into: u32) -> Result<SpeakerEdit> {
+        if from == into {
+            anyhow::bail!("pick two different speakers");
+        }
+        let known = self.speakers(id)?;
+        if !known.iter().any(|s| s.id == from) || !known.iter().any(|s| s.id == into) {
+            anyhow::bail!("speaker not found");
+        }
+        let turns: Vec<SpeakerTurn> = self
+            .speaker_turns(id)?
+            .into_iter()
+            .map(|t| SpeakerTurn {
+                speaker: if t.speaker == from { into } else { t.speaker },
+                ..t
+            })
+            .collect();
+        self.edit_turns(id, &speakers::join_turns(turns), &[from])
+    }
+
+    /// Give segment `seg` to `speaker`, or to a new speaker when None. Speakers are kept as
+    /// time ranges, so this claims the segment's span.
+    pub fn set_segment_speaker(
+        &mut self,
+        id: &str,
+        seg: u32,
+        speaker: Option<u32>,
+    ) -> Result<SpeakerEdit> {
+        let s = self
+            .segments_with_ids(id, &[seg])?
+            .pop()
+            .ok_or_else(|| anyhow::anyhow!("segment not found"))?;
+        let known = self.speakers(id)?;
+        let speaker = match speaker {
+            Some(sp) if known.iter().any(|k| k.id == sp) => sp,
+            Some(_) => anyhow::bail!("speaker not found"),
+            None => {
+                let next = known.iter().map(|k| k.id).max().unwrap_or(0) + 1;
+                self.conn.execute(
+                    "INSERT INTO speakers (recording_id, id, name) VALUES (?1, ?2, '')",
+                    params![id, next],
+                )?;
+                next
+            }
+        };
+        let turns = speakers::reassign_span(&self.speaker_turns(id)?, s.start, s.end, speaker);
+        // a speaker left without any time is gone
+        let left = speakers::talk_time(&turns);
+        let gone: Vec<u32> = known
+            .iter()
+            .map(|k| k.id)
+            .filter(|k| !left.contains_key(k))
+            .collect();
+        self.edit_turns(id, &speakers::join_turns(turns), &gone)
+    }
+
+    /// Replace the turns, drop the `removed` speakers and re-derive segment speakers.
+    fn edit_turns(
+        &mut self,
+        id: &str,
+        turns: &[SpeakerTurn],
+        removed: &[u32],
+    ) -> Result<SpeakerEdit> {
+        let tx = self.conn.transaction()?;
+        for r in removed {
+            tx.execute(
+                "DELETE FROM speakers WHERE recording_id = ?1 AND id = ?2",
+                params![id, r],
+            )?;
+        }
+        write_turns(&tx, id, turns)?;
+        let before = segments_in(&tx, id)?;
+        let (after, _) = speakers::assign(before.clone(), turns, false);
+        let changed: Vec<Segment> = after
+            .into_iter()
+            .zip(&before)
+            .filter(|(a, b)| a.speaker != b.speaker)
+            .map(|(a, _)| a)
+            .collect();
+        update_segment_speakers(&tx, id, &changed)?;
+        tx.commit()?;
+        Ok(SpeakerEdit {
+            speakers: self.speakers(id)?,
+            changed,
+        })
     }
 
     // ---- analysis
@@ -1177,6 +1345,80 @@ impl Db {
     }
 }
 
+fn turns_in(conn: &Connection, id: &str) -> Result<Vec<SpeakerTurn>> {
+    let mut st = conn.prepare(
+        "SELECT start, end, speaker FROM speaker_turns WHERE recording_id = ?1 ORDER BY start",
+    )?;
+    let rows = st.query_map([id], |r| {
+        Ok(SpeakerTurn {
+            start: r.get(0)?,
+            end: r.get(1)?,
+            speaker: r.get::<_, i64>(2)? as u32,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn write_turns(conn: &Connection, id: &str, turns: &[SpeakerTurn]) -> Result<()> {
+    conn.execute("DELETE FROM speaker_turns WHERE recording_id = ?1", [id])?;
+    let mut st = conn.prepare(
+        "INSERT INTO speaker_turns (recording_id, start, end, speaker) VALUES (?1,?2,?3,?4)",
+    )?;
+    for t in turns {
+        st.execute(params![id, t.start, t.end, t.speaker])?;
+    }
+    Ok(())
+}
+
+fn segments_in(conn: &Connection, id: &str) -> Result<Vec<Segment>> {
+    let mut st = conn.prepare(
+        "SELECT idx, start, end, text, words, original_text, speaker FROM segments WHERE recording_id = ?1 ORDER BY idx",
+    )?;
+    let rows = st.query_map([id], |r| {
+        let words: String = r.get(4)?;
+        Ok(Segment {
+            id: r.get::<_, i64>(0)? as u32,
+            start: r.get(1)?,
+            end: r.get(2)?,
+            text: r.get(3)?,
+            words: serde_json::from_str::<Vec<Word>>(&words).unwrap_or_default(),
+            original_text: r.get(5)?,
+            speaker: r.get::<_, Option<i64>>(6)?.map(|s| s as u32),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn insert_segments(conn: &Connection, id: &str, segs: &[Segment]) -> Result<()> {
+    let mut st = conn.prepare(
+        "INSERT INTO segments (recording_id, idx, start, end, text, norm, words, original_text, speaker) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+    )?;
+    for s in segs {
+        st.execute(params![
+            id,
+            s.id,
+            s.start,
+            s.end,
+            s.text,
+            normalize_for_search(&s.text),
+            serde_json::to_string(&s.words)?,
+            s.original_text,
+            s.speaker
+        ])?;
+    }
+    Ok(())
+}
+
+fn update_segment_speakers(conn: &Connection, id: &str, segs: &[Segment]) -> Result<()> {
+    let mut st =
+        conn.prepare("UPDATE segments SET speaker = ?3 WHERE recording_id = ?1 AND idx = ?2")?;
+    for s in segs {
+        st.execute(params![id, s.id, s.speaker])?;
+    }
+    Ok(())
+}
+
 /// Title for a new thread: the first line of the question, or what was attached.
 pub fn thread_title(question: &str, attachments: &[ChatAttachment]) -> String {
     let line = question.lines().map(str::trim).find(|l| !l.is_empty());
@@ -1218,6 +1460,7 @@ mod tests {
             has_analysis: false,
             tags: vec![],
             blurb: None,
+            speaker_count: 0,
         }
     }
 

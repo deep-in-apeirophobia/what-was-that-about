@@ -674,6 +674,7 @@ mod tests {
             has_analysis: false,
             tags: vec![],
             blurb: None,
+            speaker_count: 0,
         }
     }
 
@@ -739,6 +740,7 @@ mod tests {
             model: "m".into(),
             created_at: now_iso(),
             updated_at: now_iso(),
+            speakers: vec![],
         })
         .unwrap();
         db

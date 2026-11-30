@@ -739,6 +739,7 @@ mod tests {
             has_analysis: false,
             tags: vec![],
             blurb: None,
+            speaker_count: 0,
         })
         .unwrap();
         let long = "متن طولانی ".repeat(3_000);

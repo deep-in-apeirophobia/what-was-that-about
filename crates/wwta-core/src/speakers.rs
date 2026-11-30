@@ -267,6 +267,20 @@ pub fn assign(segs: Vec<Segment>, turns: &[SpeakerTurn], split: bool) -> (Vec<Se
     (out, was_split)
 }
 
+/// Join consecutive turns of the same speaker that touch or overlap (after a merge or a
+/// reassignment), sorted by start.
+pub fn join_turns(mut turns: Vec<SpeakerTurn>) -> Vec<SpeakerTurn> {
+    turns.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut out: Vec<SpeakerTurn> = Vec::with_capacity(turns.len());
+    for t in turns {
+        match out.last_mut() {
+            Some(p) if p.speaker == t.speaker && t.start <= p.end + 1e-6 => p.end = p.end.max(t.end),
+            _ => out.push(t),
+        }
+    }
+    out
+}
+
 /// Give `[start, end]` to `speaker`: other turns are cut back around it.
 pub fn reassign_span(turns: &[SpeakerTurn], start: f64, end: f64, speaker: u32) -> Vec<SpeakerTurn> {
     let mut out = Vec::with_capacity(turns.len() + 2);
@@ -316,7 +330,8 @@ pub fn windows(samples: &[f32], window_secs: f64) -> Vec<(usize, usize)> {
     };
     let mut cuts = vec![0usize];
     let step = (window_secs * sr) as usize;
-    let search = (CUT_SEARCH_SECS * sr) as usize / frame;
+    // at most a quarter window, so the search never reaches back past the previous cut
+    let search = (CUT_SEARCH_SECS.min(window_secs / 4.0) * sr) as usize / frame;
     let mut nominal = step;
     while nominal + step / 2 < n {
         let center = nominal / frame;
@@ -615,5 +630,79 @@ mod tests {
         );
         assert_eq!(speaker_at(&out, 8.0, 12.0), Some(3));
         assert_eq!(talk_time(&out)[&3], 4.0);
+    }
+
+    #[test]
+    fn joins_touching_turns_of_one_speaker() {
+        let joined = join_turns(vec![
+            turn(4.0, 6.0, 1),
+            turn(0.0, 4.0, 1),
+            turn(6.0, 8.0, 2),
+            turn(8.5, 9.0, 2),
+        ]);
+        assert_eq!(
+            joined,
+            vec![turn(0.0, 6.0, 1), turn(6.0, 8.0, 2), turn(8.5, 9.0, 2)]
+        );
+    }
+
+    #[test]
+    fn long_recordings_are_cut_in_quiet_moments() {
+        let sr = crate::audio::TARGET_RATE as usize;
+        assert_eq!(windows(&vec![0.1; 60 * sr], 300.0), vec![(0, 60 * sr)]);
+        assert_eq!(windows(&vec![0.1; 60 * sr], 0.0).len(), 1);
+        // 22 s of "speech" with a silent second at 9.5 s; windows of 10 s look ±2.5 s around
+        let mut x = vec![0.1f32; 22 * sr];
+        x[9 * sr + sr / 2..10 * sr + sr / 2].fill(0.0);
+        let w = windows(&x, 10.0);
+        assert_eq!(w.len(), 2, "{w:?}");
+        let cut = w[0].1;
+        assert!(cut > 9 * sr + sr / 2 && cut < 10 * sr + sr / 2, "{cut}");
+        assert_eq!((w[0].0, w[1].0, w[1].1), (0, cut, 22 * sr));
+    }
+
+    #[test]
+    fn embedding_clips_skip_overlapped_speech() {
+        let all = vec![(0.0, 4.0, 0), (3.0, 5.0, 1), (6.0, 7.0, 0)];
+        let clip = embedding_clip(&[(0.0, 4.0), (6.0, 7.0)], &all, 0, 10.0, 100);
+        // 0-3 s alone (3.0-4.0 overlaps speaker 1), then 6-7 s
+        assert_eq!(clip, vec![(0, 30), (60, 70)]);
+        // a voice that only ever overlaps uses its turns as they are
+        let clip = embedding_clip(&[(3.0, 4.0)], &[(0.0, 5.0, 1), (3.0, 4.0, 0)], 0, 10.0, 100);
+        assert_eq!(clip, vec![(30, 40)]);
+    }
+
+    fn voice(window: usize, at: f64, emb: Option<Vec<f32>>) -> WindowVoice {
+        WindowVoice {
+            window,
+            turns: vec![(at, at + 1.0)],
+            embedding: emb,
+        }
+    }
+
+    #[test]
+    fn links_voices_across_windows() {
+        let a = || Some(vec![1.0, 0.0, 0.1]);
+        let b = || Some(vec![0.0, 1.0, 0.1]);
+        let a2 = || Some(vec![0.9, 0.1, 0.0]);
+        let voices = vec![
+            voice(0, 0.0, a()),
+            voice(0, 2.0, b()),
+            voice(1, 10.0, b()),
+            voice(1, 12.0, a2()),
+            voice(1, 14.0, None),
+        ];
+        let turns = link_windows(&voices, None, 0.5);
+        let ids: Vec<i32> = turns.iter().map(|t| t.2).collect();
+        assert_eq!(turns.len(), 4); // the voice without a fingerprint is dropped
+        assert_eq!(ids[0], ids[3]);
+        assert_eq!(ids[1], ids[2]);
+        assert_ne!(ids[0], ids[1]);
+        // a strict threshold keeps every voice apart…
+        let strict = link_windows(&voices, None, 0.001);
+        assert_eq!(local_ids(&strict).len(), 3);
+        // …but a known count joins down to it, never inside one window
+        let two = link_windows(&voices, Some(1), 0.001);
+        assert_eq!(local_ids(&two).len(), 2);
     }
 }
