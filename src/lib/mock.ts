@@ -20,9 +20,13 @@ import type {
   NoteColor,
   NoteWithRecording,
   Recording,
+  RecordingDetail,
   SearchHit,
   Segment,
   Settings,
+  SpeakerProgress,
+  SpeakerScope,
+  SpeakerUpdate,
   TagSummary,
   TranscriptionProgress,
   Waveform,
@@ -48,12 +52,15 @@ import { containsPersian, findMatches, normalizeForMatch } from "./text";
 import { formatTime } from "./format";
 import { compareNotes } from "./notes";
 import { findActiveIndex } from "./segments";
+import * as mockSpeakers from "./mockSpeakers";
+import { passesFilter } from "./speakers";
 
 const EV = {
   model: "model://progress",
   transcription: "transcription://progress",
   llm: "llm://stream",
   fix: "transcript://fix-progress",
+  speakers: "speakers://progress",
   updated: "library://recording-updated",
   deleted: "library://recording-deleted",
 };
@@ -147,6 +154,7 @@ interface RecState {
   embeddingsIndexed: boolean;
   job: { cancelled: boolean } | null;
   audioUrl: string | null;
+  spk: mockSpeakers.MockSpeakerState;
 }
 
 const BANKS: Record<Bank, { lines: string[]; seed: number }> = {
@@ -185,6 +193,8 @@ let settings: Settings = {
   persianDigits: true,
   preciseWordTimings: false,
   autoAnalyze: true,
+  detectSpeakers: true,
+  speakerModelId: "speakers-campplus-voxceleb",
   analyticsEnabled: true,
   crashReportsEnabled: true,
 };
@@ -334,7 +344,11 @@ function seed(): void {
     embeddingsIndexed: true,
     job: null,
     audioUrl: null,
+    spk: { voices: mockSpeakers.mockVoices("meeting", meetingFull.length), speakers: [] },
   };
+  mockSpeakers.cluster(meeting.segments, meeting.spk, null);
+  mockSpeakers.rename(meeting.segments, meeting.spk, 0, "Reza", true, ago(60 * 49));
+  mockSpeakers.rename(meeting.segments, meeting.spk, 1, "Sara", true, ago(60 * 49));
   meeting.docs.push({
     id: "doc-timeline",
     recordingId: meeting.rec.id,
@@ -344,6 +358,7 @@ function seed(): void {
     model: settings.llmModel,
     createdAt: ago(60 * 48),
     updatedAt: ago(60 * 48),
+    speakers: [],
   });
   addMockThread(meeting.rec.id, "What were the main findings from the user interviews?", [
     {
@@ -437,6 +452,7 @@ function seed(): void {
     embeddingsIndexed: false,
     job: null,
     audioUrl: null,
+    spk: { voices: mockSpeakers.mockVoices("hafez", hafezFull.length), speakers: [] },
   };
 
   // 3. Imported but not transcribed yet.
@@ -460,6 +476,7 @@ function seed(): void {
     embeddingsIndexed: false,
     job: null,
     audioUrl: null,
+    spk: { voices: mockSpeakers.mockVoices("podcast", podcastFull.length), speakers: [] },
   };
 
   // 4. A format the backend can't decode: exercises the in-browser decode path.
@@ -481,6 +498,7 @@ function seed(): void {
     embeddingsIndexed: false,
     job: null,
     audioUrl: null,
+    spk: { voices: mockSpeakers.mockVoices("podcast", podcastFull.length), speakers: [] },
   };
 
   for (const s of [meeting, hafez, podcast, memo]) {
@@ -513,6 +531,49 @@ function seed(): void {
 }
 
 seed();
+
+// ---- speakers ------------------------------------------------------------------------
+
+function speakerModelReady(): boolean {
+  return models.some((m) => m.engine === "speakers" && m.status === "ready");
+}
+
+function speakerState(s: RecState): Pick<RecordingDetail, "speakers" | "speakerTurns"> {
+  const u = mockSpeakers.update(s.segments, s.spk);
+  return { speakers: u.speakers, speakerTurns: u.speakerTurns };
+}
+
+const speakerJobs = new Map<string, { cancelled: boolean }>();
+
+async function runSpeakers(s: RecState): Promise<void> {
+  const id = s.rec.id;
+  const job = { cancelled: false };
+  speakerJobs.set(id, job);
+  const sp = (stage: SpeakerProgress["stage"], progress: number) => emit(EV.speakers, { recordingId: id, stage, progress, message: null });
+  try {
+    sp("loadingModel", 0);
+    await sleep(300);
+    for (let i = 1; i <= 10; i++) {
+      if (job.cancelled) return sp("cancelled", 0);
+      sp("embedding", i / 10);
+      await sleep(150);
+    }
+    sp("clustering", 1);
+    await sleep(200);
+    if (job.cancelled) return sp("cancelled", 0);
+    mockSpeakers.cluster(s.segments, s.spk, null);
+    sp("done", 1);
+  } finally {
+    speakerJobs.delete(id);
+  }
+}
+
+function speakerChange(args: Record<string, unknown>, fn: (s: RecState) => void): SpeakerUpdate {
+  const s = getRec(str(args, "id"));
+  if (speakerJobs.has(s.rec.id)) throw new Error("Wait until speaker detection finishes.");
+  fn(s);
+  return mockSpeakers.update(s.segments, s.spk);
+}
 
 function getRec(id: string): RecState {
   const s = recs.get(id);
@@ -652,6 +713,7 @@ async function runTranscription(s: RecState, model: ModelInfo): Promise<void> {
   s.rec.status = "ready";
   tprogress({ recordingId: id, stage: "done", progress: 1, message: null, newSegments: [] });
   touch(s);
+  if (settings.detectSpeakers && speakerModelReady()) await runSpeakers(s);
 
   if (settings.autoAnalyze && settings.openrouterApiKey.trim()) {
     await sleep(1600);
@@ -975,6 +1037,7 @@ export const handlers: Record<string, Handler> = {
       docs: [...s.docs],
       threads: threadsOf(s.rec.id),
       embeddingsIndexed: s.embeddingsIndexed,
+      ...speakerState(s),
     };
   },
   track_ui: () => undefined,
@@ -1017,6 +1080,7 @@ export const handlers: Record<string, Handler> = {
         embeddingsIndexed: false,
         job: null,
         audioUrl: null,
+        spk: { voices: mockSpeakers.mockVoices("podcast", full.length), speakers: [] },
       };
       recs.set(s.rec.id, s);
       const r = withAudio(s);
@@ -1301,12 +1365,23 @@ export const handlers: Record<string, Handler> = {
       requestId,
       recordingId ? ["Reading the overview…", `Searching for “${shorten(query, 4)}”…`] : [`Searching for “${shorten(query, 4)}”…`],
     );
+    // a speaker scope is a hard filter: only those speakers' sentences are read
+    const scope = (args.speakerScope ?? null) as SpeakerScope | null;
+    const inScope = (r: RecState, seg: Segment) => {
+      if (r === s && scope?.speakers.length) return passesFilter(seg, { mode: "only", ids: scope.speakers });
+      if (!s && scope?.profiles.length) {
+        const ids = r.spk.speakers.filter((x) => x.profileId && scope.profiles.includes(x.profileId)).map((x) => x.id);
+        return passesFilter(seg, { mode: "only", ids });
+      }
+      return true;
+    };
     let answer: string;
     if (s) {
-      answer = composeAnswer(s.segments, query, (seg) => `[${seg.id}]`, tagSegments([s], query));
+      const segs = s.segments.filter((seg) => inScope(s, seg));
+      answer = composeAnswer(segs, query, (seg) => `[${seg.id}]`, tagSegments([s], query).filter((seg) => inScope(s, seg)));
     } else {
-      const all = [...recs.values()].flatMap((r) => r.segments.map((seg) => ({ seg, r })));
-      const preferred = tagSegments([...recs.values()], query);
+      const all = [...recs.values()].flatMap((r) => r.segments.filter((seg) => inScope(r, seg)).map((seg) => ({ seg, r })));
+      const preferred = tagSegments([...recs.values()], query).filter((seg) => all.some((x) => x.seg === seg));
       const picks = preferred.length ? preferred : bestSegments(all.map((x) => x.seg), query, 3);
       const owner = (seg: Segment) => all.find((x) => x.seg === seg)!.r;
       answer = composeAnswer(picks, query, (seg) => `[rec:${owner(seg).rec.id}#${seg.id}]`, picks);
@@ -1443,6 +1518,7 @@ export const handlers: Record<string, Handler> = {
       model: settings.llmModel,
       createdAt: nowIso(),
       updatedAt: nowIso(),
+      speakers: Array.isArray(args.speakers) ? (args.speakers as number[]) : [],
     };
     s.docs.unshift(doc);
     return doc;
@@ -1463,6 +1539,63 @@ export const handlers: Record<string, Handler> = {
     const updated: Doc = { ...doc, html, updatedAt: nowIso(), model: settings.llmModel };
     owner.docs = owner.docs.map((d) => (d.id === docId ? updated : d));
     return updated;
+  },
+  // ---- speakers
+  detect_speakers: async (args) => {
+    const s = getRec(str(args, "id"));
+    if (!speakerModelReady()) throw new Error("Install a speaker model from the Models page to detect speakers.");
+    if (!s.segments.length) throw new Error("Transcribe the recording before detecting speakers.");
+    if (speakerJobs.has(s.rec.id)) throw new Error("Speakers are already being detected.");
+    emit(EV.speakers, { recordingId: s.rec.id, stage: "queued", progress: 0, message: null });
+    void runSpeakers(s);
+  },
+  cancel_speakers: async (args) => {
+    const job = speakerJobs.get(str(args, "id"));
+    if (job) job.cancelled = true;
+  },
+  set_speaker_count: async (args) =>
+    speakerChange(args, (s) => mockSpeakers.cluster(s.segments, s.spk, typeof args.count === "number" ? args.count : null)),
+  merge_speakers: async (args) => speakerChange(args, (s) => mockSpeakers.merge(s.segments, s.spk, num(args, "from"), num(args, "into"))),
+  split_speaker: async (args) => speakerChange(args, (s) => mockSpeakers.split(s.segments, s.spk, num(args, "speaker"))),
+  set_segment_speaker: async (args) =>
+    speakerChange(args, (s) => {
+      const seg = s.segments.find((x) => x.id === num(args, "segmentId"));
+      if (!seg) throw new Error("Segment not found.");
+      let to = typeof args.speaker === "number" ? args.speaker : null;
+      if (to === null) {
+        to = mockSpeakers.nextId(s.spk);
+        s.spk.speakers.push({ id: to, name: "", profileId: null, autoNamed: false, speechSec: 0, segmentCount: 0 });
+      }
+      seg.speaker = to;
+    }),
+  rename_speaker: async (args) =>
+    speakerChange(args, (s) => {
+      mockSpeakers.rename(s.segments, s.spk, num(args, "speaker"), str(args, "name").trim(), args.remember === true, nowIso());
+      for (const other of recs.values()) mockSpeakers.nameFromProfiles(other.segments, other.spk);
+    }),
+  clear_speakers: async (args) =>
+    speakerChange(args, (s) => {
+      for (const seg of s.segments) seg.speaker = null;
+      s.spk.speakers = [];
+    }),
+  list_speaker_profiles: async () =>
+    mockSpeakers.profiles.map(({ voice: _voice, ...p }) => ({
+      ...p,
+      recordingCount: [...recs.values()].filter((s) => s.spk.speakers.some((x) => x.profileId === p.id)).length,
+    })),
+  rename_speaker_profile: async (args) => {
+    const p = mockSpeakers.profiles.find((x) => x.id === str(args, "profileId"));
+    if (!p) throw new Error("That voice is no longer saved.");
+    p.name = str(args, "name").trim();
+    for (const s of recs.values()) for (const sp of s.spk.speakers) if (sp.profileId === p.id) sp.name = p.name;
+  },
+  delete_speaker_profile: async (args) => {
+    const id = str(args, "profileId");
+    const i = mockSpeakers.profiles.findIndex((x) => x.id === id);
+    if (i >= 0) mockSpeakers.profiles.splice(i, 1);
+    for (const s of recs.values())
+      for (const sp of s.spk.speakers)
+        if (sp.profileId === id) Object.assign(sp, { profileId: null, ...(sp.autoNamed ? { name: "", autoNamed: false } : {}) });
   },
   delete_doc: async (args) => {
     const docId = str(args, "docId");

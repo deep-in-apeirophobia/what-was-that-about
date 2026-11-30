@@ -3,7 +3,7 @@
 import { api } from "../../lib/api";
 import type { Citation } from "../../lib/citations";
 import { pluralize } from "../../lib/format";
-import type { ExportFormat, Note, Recording } from "../../lib/types";
+import type { ExportFormat, Note, Recording, SpeakerUpdate } from "../../lib/types";
 import { indexOfSegmentId } from "../../lib/segments";
 import { pickSavePath } from "../../lib/platform";
 import { useApp } from "../../store/app";
@@ -146,4 +146,22 @@ export async function exportTranscript(recording: Recording, format: ExportForma
     return true;
   });
   if (ok) toast.success("Transcript exported", path);
+}
+
+// ---- speakers
+
+export async function detectSpeakers(id: string): Promise<void> {
+  await attempt("Couldn't start speaker detection", () => api.detectSpeakers(id));
+}
+
+export async function cancelSpeakers(id: string): Promise<void> {
+  await attempt("Couldn't stop speaker detection", () => api.cancelSpeakers(id));
+}
+
+/** Run a speaker change and show its result in the open transcript. */
+export async function changeSpeakers(id: string, what: string, run: () => Promise<SpeakerUpdate>): Promise<boolean> {
+  const u = await attempt(what, run);
+  if (!u) return false;
+  useRecording.getState().applySpeakers(id, u);
+  return true;
 }

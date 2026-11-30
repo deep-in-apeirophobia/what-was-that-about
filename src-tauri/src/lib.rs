@@ -187,6 +187,17 @@ pub fn run() {
             commands::revise_doc,
             commands::delete_doc,
             commands::cancel_llm,
+            commands::detect_speakers,
+            commands::cancel_speakers,
+            commands::set_speaker_count,
+            commands::merge_speakers,
+            commands::split_speaker,
+            commands::set_segment_speaker,
+            commands::rename_speaker,
+            commands::clear_speakers,
+            commands::list_speaker_profiles,
+            commands::rename_speaker_profile,
+            commands::delete_speaker_profile,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

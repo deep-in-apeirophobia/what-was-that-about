@@ -137,6 +137,8 @@ export function RecordingView({ id }: { id: string }) {
         waveformError={waveformError}
         chapters={detail.analysis?.chapters ?? []}
         notes={detail.notes}
+        speakers={detail.speakers}
+        turns={detail.speakerTurns}
       />
     </div>
   );

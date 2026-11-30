@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::context::estimate_tokens;
 use crate::text::fmt_time;
-use crate::types::{Analysis, Chapter, LlmModelInfo, Segment, Tag};
+use crate::types::{Analysis, Chapter, LlmModelInfo, Segment, Speaker, Tag};
 
 pub const BASE_URL: &str = "https://openrouter.ai/api/v1";
 
@@ -671,16 +671,32 @@ pub fn language_instruction(ai_language: &str) -> &'static str {
     }
 }
 
-/// One transcript line with its stable id: `[12] (03:21) text`.
-pub fn transcript_line(s: &Segment) -> String {
-    format!("[{}] ({}) {}\n", s.id, fmt_time(s.start), s.text.trim())
+/// Speaker labels by id ("Speaker 2" for unnamed ones), for transcript lines.
+pub type SpeakerNames = std::collections::HashMap<u32, String>;
+
+pub fn speaker_names(speakers: &[Speaker]) -> SpeakerNames {
+    speakers.iter().map(|s| (s.id, s.label())).collect()
+}
+
+/// One transcript line with its stable id: `[12] (03:21) text`, or `[12] (03:21) Sara: text`
+/// once speakers are known.
+pub fn transcript_line(s: &Segment, names: &SpeakerNames) -> String {
+    match s.speaker.and_then(|sp| names.get(&sp)) {
+        Some(n) => format!(
+            "[{}] ({}) {n}: {}\n",
+            s.id,
+            fmt_time(s.start),
+            s.text.trim()
+        ),
+        None => format!("[{}] ({}) {}\n", s.id, fmt_time(s.start), s.text.trim()),
+    }
 }
 
 /// Transcript lines with stable ids: `[12] (03:21) text`.
-pub fn transcript_lines(segs: &[Segment], max_chars: usize) -> String {
+pub fn transcript_lines(segs: &[Segment], names: &SpeakerNames, max_chars: usize) -> String {
     let mut out = String::new();
     for s in segs {
-        let line = transcript_line(s);
+        let line = transcript_line(s, names);
         if out.len() + line.len() > max_chars {
             out.push_str("[…transcript truncated…]\n");
             break;
@@ -699,9 +715,9 @@ pub struct TranscriptText {
 }
 
 impl TranscriptText {
-    pub fn full(segs: &[Segment]) -> Self {
+    pub fn full(segs: &[Segment], names: &SpeakerNames) -> Self {
         Self {
-            text: transcript_lines(segs, usize::MAX),
+            text: transcript_lines(segs, names, usize::MAX),
             condensed: false,
         }
     }
@@ -1196,6 +1212,7 @@ mod tests {
                 text: format!("جمله {i}"),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect()
     }
@@ -1456,8 +1473,8 @@ mod tests {
 
     #[test]
     fn transcript_lines_truncate() {
-        let t = transcript_lines(&segs(3), 1000);
+        let t = transcript_lines(&segs(3), &SpeakerNames::new(), 1000);
         assert!(t.starts_with("[0] (0:00) جمله 0"));
-        assert!(transcript_lines(&segs(100), 50).contains("truncated"));
+        assert!(transcript_lines(&segs(100), &SpeakerNames::new(), 50).contains("truncated"));
     }
 }

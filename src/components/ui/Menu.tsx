@@ -10,6 +10,8 @@ export interface MenuItem {
   checked?: boolean;
   disabled?: boolean;
   danger?: boolean;
+  /** Leave the menu open after selecting (multi-select lists). */
+  keepOpen?: boolean;
   onSelect: () => void;
 }
 
@@ -106,7 +108,7 @@ export function Menu({ trigger, items, align = "start", side = "bottom", classNa
                 aria-checked={item.checked}
                 disabled={item.disabled}
                 onClick={() => {
-                  setOpen(false);
+                  if (!item.keepOpen) setOpen(false);
                   item.onSelect();
                 }}
                 className={clsx(

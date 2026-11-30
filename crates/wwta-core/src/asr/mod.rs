@@ -2,6 +2,7 @@
 //! whisper.cpp) -> post-processing (Persian digits, sentence splitting, ids).
 
 pub mod shenava;
+pub mod speaker;
 pub mod vad;
 pub mod whisper;
 
@@ -91,6 +92,9 @@ pub fn load_engine(
                 &tokens,
                 effective_threads(opts.threads),
             )?))
+        }
+        ModelKind::SpeakerEmbedding => {
+            bail!("{} is a speaker model, not a speech recognizer", spec.name)
         }
         ModelKind::WhisperHf => Ok(Box::new(whisper::Whisper::load(
             model_file,

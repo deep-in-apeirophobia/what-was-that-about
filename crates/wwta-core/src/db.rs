@@ -6,10 +6,11 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use crate::speakers::{SpeakerOverride, SpeakerWindow};
 use crate::text::normalize_for_search;
 use crate::types::{
     now_iso, Analysis, ChatAttachment, ChatMessage, ChatThread, Doc, Note, NoteWithRecording,
-    Recording, RecordingStatus, Segment, Word, NOTE_COLORS,
+    Recording, RecordingStatus, Segment, Speaker, SpeakerProfile, Word, NOTE_COLORS,
 };
 
 /// (recording_id, title, tag, segment ids), as returned by [`Db::all_tags`].
@@ -45,6 +46,7 @@ CREATE TABLE IF NOT EXISTS segments (
     norm TEXT NOT NULL,
     words TEXT NOT NULL DEFAULT '[]',
     original_text TEXT,
+    speaker INTEGER,
     PRIMARY KEY (recording_id, idx)
 );
 CREATE TABLE IF NOT EXISTS analyses (
@@ -112,7 +114,8 @@ CREATE TABLE IF NOT EXISTS docs (
     html TEXT NOT NULL,
     model TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    speakers TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS notes (
     id TEXT PRIMARY KEY,
@@ -134,6 +137,40 @@ CREATE TABLE IF NOT EXISTS embeddings (
     model TEXT NOT NULL,
     vector BLOB NOT NULL,
     PRIMARY KEY (recording_id, chunk)
+);
+CREATE TABLE IF NOT EXISTS speaker_profiles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    model TEXT NOT NULL,
+    vector BLOB NOT NULL,
+    weight REAL NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS speakers (
+    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    id INTEGER NOT NULL,
+    name TEXT,
+    profile_id TEXT REFERENCES speaker_profiles(id) ON DELETE SET NULL,
+    auto_named INTEGER NOT NULL DEFAULT 0,
+    voice BLOB,
+    PRIMARY KEY (recording_id, id)
+);
+CREATE TABLE IF NOT EXISTS speaker_windows (
+    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    start REAL NOT NULL,
+    end REAL NOT NULL,
+    whole INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    vector BLOB NOT NULL,
+    speaker INTEGER
+);
+CREATE INDEX IF NOT EXISTS speaker_windows_recording ON speaker_windows(recording_id, start);
+CREATE TABLE IF NOT EXISTS speaker_overrides (
+    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    start REAL NOT NULL,
+    end REAL NOT NULL,
+    speaker INTEGER NOT NULL
 );
 "#;
 
@@ -205,6 +242,18 @@ impl Db {
             .exists([])?;
         if !has_original_text {
             conn.execute_batch("ALTER TABLE segments ADD COLUMN original_text TEXT")?;
+        }
+        let has_speaker: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('segments') WHERE name = 'speaker'")?
+            .exists([])?;
+        if !has_speaker {
+            conn.execute_batch("ALTER TABLE segments ADD COLUMN speaker INTEGER")?;
+        }
+        let has_doc_speakers: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('docs') WHERE name = 'speakers'")?
+            .exists([])?;
+        if !has_doc_speakers {
+            conn.execute_batch("ALTER TABLE docs ADD COLUMN speakers TEXT NOT NULL DEFAULT '[]'")?;
         }
         let has_thread_id: bool = conn
             .prepare("SELECT 1 FROM pragma_table_info('chat_messages') WHERE name = 'thread_id'")?
@@ -402,12 +451,13 @@ impl Db {
             params![id, model_id, now_iso()],
         )?;
         tx.commit()?;
-        Ok(())
+        // detected speakers are anchored in time, so they carry over to the new segments
+        crate::speakers::refresh(self, id)
     }
 
     pub fn segments(&self, id: &str) -> Result<Vec<Segment>> {
         let mut st = self.conn.prepare(
-            "SELECT idx, start, end, text, words, original_text FROM segments WHERE recording_id = ?1 ORDER BY idx",
+            "SELECT idx, start, end, text, words, original_text, speaker FROM segments WHERE recording_id = ?1 ORDER BY idx",
         )?;
         let rows = st.query_map([id], |r| {
             let words: String = r.get(4)?;
@@ -418,6 +468,7 @@ impl Db {
                 text: r.get(3)?,
                 words: serde_json::from_str::<Vec<Word>>(&words).unwrap_or_default(),
                 original_text: r.get(5)?,
+                speaker: r.get::<_, Option<i64>>(6)?.map(|v| v as u32),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -894,9 +945,19 @@ impl Db {
 
     pub fn save_doc(&self, d: &Doc) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO docs (id, recording_id, title, prompt, html, model, created_at, updated_at) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![d.id, d.recording_id, d.title, d.prompt, d.html, d.model, d.created_at, d.updated_at],
+            "INSERT OR REPLACE INTO docs (id, recording_id, title, prompt, html, model, created_at, updated_at, \
+             speakers) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                d.id,
+                d.recording_id,
+                d.title,
+                d.prompt,
+                d.html,
+                d.model,
+                d.created_at,
+                d.updated_at,
+                serde_json::to_string(&d.speakers)?
+            ],
         )?;
         Ok(())
     }
@@ -911,12 +972,13 @@ impl Db {
             model: r.get(5)?,
             created_at: r.get(6)?,
             updated_at: r.get(7)?,
+            speakers: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
         })
     }
 
     pub fn docs(&self, recording_id: &str) -> Result<Vec<Doc>> {
         let mut st = self.conn.prepare(
-            "SELECT id, recording_id, title, prompt, html, model, created_at, updated_at FROM docs \
+            "SELECT id, recording_id, title, prompt, html, model, created_at, updated_at, speakers FROM docs \
              WHERE recording_id = ?1 ORDER BY created_at DESC",
         )?;
         let rows = st.query_map([recording_id], Self::doc_from_row)?;
@@ -925,7 +987,7 @@ impl Db {
 
     pub fn doc(&self, id: &str) -> Result<Doc> {
         Ok(self.conn.query_row(
-            "SELECT id, recording_id, title, prompt, html, model, created_at, updated_at FROM docs WHERE id = ?1",
+            "SELECT id, recording_id, title, prompt, html, model, created_at, updated_at, speakers FROM docs WHERE id = ?1",
             [id],
             Self::doc_from_row,
         )?)
@@ -1134,6 +1196,453 @@ impl Db {
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+
+    // ---- speakers
+
+    /// Embedded windows of a recording in time order.
+    pub fn speaker_windows(&self, id: &str) -> Result<Vec<SpeakerWindow>> {
+        let mut st = self.conn.prepare(
+            "SELECT start, end, whole, vector, speaker FROM speaker_windows WHERE recording_id = ?1 \
+             ORDER BY start, rowid",
+        )?;
+        let rows = st.query_map([id], |r| {
+            let blob: Vec<u8> = r.get(3)?;
+            Ok(SpeakerWindow {
+                start: r.get(0)?,
+                end: r.get(1)?,
+                whole: r.get::<_, i64>(2)? != 0,
+                vector: floats(&blob),
+                speaker: r.get::<_, Option<i64>>(4)?.map(|v| v as u32),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The embedding model of a recording's stored windows.
+    pub fn speaker_window_model(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT model FROM speaker_windows WHERE recording_id = ?1 LIMIT 1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Store a recording's windows (all of them, with their labels).
+    pub fn replace_speaker_windows(
+        &mut self,
+        id: &str,
+        model: &str,
+        windows: &[SpeakerWindow],
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM speaker_windows WHERE recording_id = ?1", [id])?;
+        {
+            let mut st = tx.prepare(
+                "INSERT INTO speaker_windows (recording_id, start, end, whole, model, vector, speaker) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            )?;
+            for w in windows {
+                st.execute(params![
+                    id,
+                    w.start,
+                    w.end,
+                    w.whole as i64,
+                    model,
+                    blob(&w.vector),
+                    w.speaker
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// New labels for the stored windows (same windows, same order as [`Db::speaker_windows`]).
+    pub fn set_window_speakers(&mut self, id: &str, windows: &[SpeakerWindow]) -> Result<()> {
+        let model = self
+            .speaker_window_model(id)?
+            .ok_or_else(|| anyhow::anyhow!("no speaker embeddings for this recording"))?;
+        self.replace_speaker_windows(id, &model, windows)
+    }
+
+    /// Forget detected speakers of a recording (embeddings, manual changes and names).
+    pub fn clear_speakers(&mut self, id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM speaker_windows WHERE recording_id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM speaker_overrides WHERE recording_id = ?1",
+            [id],
+        )?;
+        tx.execute("DELETE FROM speakers WHERE recording_id = ?1", [id])?;
+        tx.execute(
+            "UPDATE segments SET speaker = NULL WHERE recording_id = ?1",
+            [id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn speaker_overrides(&self, id: &str) -> Result<Vec<SpeakerOverride>> {
+        let mut st = self.conn.prepare(
+            "SELECT start, end, speaker FROM speaker_overrides WHERE recording_id = ?1 ORDER BY rowid",
+        )?;
+        let rows = st.query_map([id], |r| {
+            Ok(SpeakerOverride {
+                start: r.get(0)?,
+                end: r.get(1)?,
+                speaker: r.get::<_, i64>(2)? as u32,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A manual assignment; replaces earlier ones of (mostly) the same stretch.
+    pub fn add_speaker_override(&self, id: &str, o: &SpeakerOverride) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM speaker_overrides WHERE recording_id = ?1 \
+             AND MIN(end, ?3) - MAX(start, ?2) >= 0.5 * MIN(end - start, ?3 - ?2)",
+            params![id, o.start, o.end],
+        )?;
+        self.conn.execute(
+            "INSERT INTO speaker_overrides (recording_id, start, end, speaker) VALUES (?1,?2,?3,?4)",
+            params![id, o.start, o.end, o.speaker],
+        )?;
+        Ok(())
+    }
+
+    /// Speakers of a recording with their share of the transcript.
+    pub fn speakers(&self, id: &str) -> Result<Vec<Speaker>> {
+        let mut st = self.conn.prepare(
+            "SELECT p.id, p.name, p.profile_id, p.auto_named, \
+             (SELECT COALESCE(SUM(s.end - s.start), 0) FROM segments s WHERE s.recording_id = p.recording_id AND s.speaker = p.id), \
+             (SELECT COUNT(*) FROM segments s WHERE s.recording_id = p.recording_id AND s.speaker = p.id) \
+             FROM speakers p WHERE p.recording_id = ?1 ORDER BY p.id",
+        )?;
+        let rows = st.query_map([id], |r| {
+            Ok(Speaker {
+                id: r.get::<_, i64>(0)? as u32,
+                name: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                profile_id: r.get(2)?,
+                auto_named: r.get::<_, i64>(3)? != 0,
+                speech_sec: r.get(4)?,
+                segment_count: r.get::<_, i64>(5)? as u32,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Speakers that were never named (saved voices may name them).
+    pub fn unnamed_speakers(&self, id: &str) -> Result<Vec<u32>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT id FROM speakers WHERE recording_id = ?1 AND name IS NULL")?;
+        let v = st
+            .query_map([id], |r| Ok(r.get::<_, i64>(0)? as u32))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    /// Remember each speaker's voice print, so a speaker that disappears (fewer speakers
+    /// chosen) comes back with its name when the count goes up again.
+    pub fn set_speaker_voices(&mut self, id: &str, voices: &[(u32, Vec<f32>)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for (s, v) in voices {
+            tx.execute(
+                "UPDATE speakers SET voice = ?3 WHERE recording_id = ?1 AND id = ?2",
+                params![id, s, blob(v)],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Voice prints of the named speakers that have no segments now.
+    pub fn idle_named_voices(&self, id: &str) -> Result<Vec<(u32, Vec<f32>)>> {
+        let mut st = self.conn.prepare(
+            "SELECT p.id, p.voice FROM speakers p WHERE p.recording_id = ?1 AND p.voice IS NOT NULL \
+             AND COALESCE(p.name, '') <> '' \
+             AND NOT EXISTS(SELECT 1 FROM segments s WHERE s.recording_id = p.recording_id AND s.speaker = p.id)",
+        )?;
+        let rows = st.query_map([id], |r| {
+            let b: Vec<u8> = r.get(1)?;
+            Ok((r.get::<_, i64>(0)? as u32, floats(&b)))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Keep the speakers `keep` (new ones unnamed) and the named ones; drop the rest.
+    pub fn sync_speakers(&mut self, id: &str, keep: &std::collections::HashSet<u32>) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let have: Vec<u32> = {
+            let mut st = tx.prepare(
+                "SELECT id FROM speakers WHERE recording_id = ?1 AND COALESCE(name, '') = ''",
+            )?;
+            let v = st
+                .query_map([id], |r| Ok(r.get::<_, i64>(0)? as u32))?
+                .collect::<rusqlite::Result<_>>()?;
+            v
+        };
+        for s in &have {
+            if !keep.contains(s) {
+                tx.execute(
+                    "DELETE FROM speakers WHERE recording_id = ?1 AND id = ?2",
+                    params![id, s],
+                )?;
+            }
+        }
+        for s in keep {
+            tx.execute(
+                "INSERT OR IGNORE INTO speakers (recording_id, id) VALUES (?1, ?2)",
+                params![id, s],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn add_speaker(&self, id: &str, speaker: u32) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO speakers (recording_id, id) VALUES (?1, ?2)",
+            params![id, speaker],
+        )?;
+        Ok(())
+    }
+
+    /// An id no speaker, window or manual assignment of the recording uses.
+    pub fn next_speaker_id(&self, id: &str) -> Result<u32> {
+        let max: Option<i64> = self.conn.query_row(
+            "SELECT MAX(m) FROM (SELECT MAX(id) AS m FROM speakers WHERE recording_id = ?1 \
+             UNION ALL SELECT MAX(speaker) FROM speaker_windows WHERE recording_id = ?1 \
+             UNION ALL SELECT MAX(speaker) FROM speaker_overrides WHERE recording_id = ?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        Ok(max.map(|m| m as u32 + 1).unwrap_or(0))
+    }
+
+    /// Everything of speaker `from` becomes `into`; `from` goes away. `into` keeps its name,
+    /// or takes `from`'s when it has none.
+    pub fn relabel_speaker(&mut self, id: &str, from: u32, into: u32) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for table in ["speaker_windows", "speaker_overrides", "segments"] {
+            tx.execute(
+                &format!(
+                    "UPDATE {table} SET speaker = ?3 WHERE recording_id = ?1 AND speaker = ?2"
+                ),
+                params![id, from, into],
+            )?;
+        }
+        tx.execute(
+            "UPDATE speakers SET name = f.name, profile_id = f.profile_id, auto_named = f.auto_named \
+             FROM (SELECT name, profile_id, auto_named FROM speakers WHERE recording_id = ?1 AND id = ?2) AS f \
+             WHERE recording_id = ?1 AND id = ?3 AND COALESCE(speakers.name, '') = '' AND COALESCE(f.name, '') <> ''",
+            params![id, from, into],
+        )?;
+        tx.execute(
+            "DELETE FROM speakers WHERE recording_id = ?1 AND id = ?2",
+            params![id, from],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Store the speaker of every segment.
+    pub fn set_segment_speakers(
+        &mut self,
+        id: &str,
+        segs: &[Segment],
+        speakers: &[Option<u32>],
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut st = tx
+                .prepare("UPDATE segments SET speaker = ?3 WHERE recording_id = ?1 AND idx = ?2")?;
+            for (s, sp) in segs.iter().zip(speakers) {
+                if s.speaker != *sp {
+                    st.execute(params![id, s.id, sp])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Name a speaker ("" = unnamed on purpose: saved voices won't name it either).
+    pub fn name_speaker(
+        &self,
+        id: &str,
+        speaker: u32,
+        name: &str,
+        profile_id: Option<&str>,
+        auto: bool,
+    ) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE speakers SET name = ?3, profile_id = ?4, auto_named = ?5 WHERE recording_id = ?1 AND id = ?2",
+            params![id, speaker, name, profile_id, auto as i64],
+        )?;
+        if n == 0 {
+            anyhow::bail!("unknown speaker");
+        }
+        Ok(())
+    }
+
+    /// Recordings with detected speakers.
+    pub fn recordings_with_speakers(&self) -> Result<Vec<String>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT DISTINCT recording_id FROM speakers")?;
+        let v = st
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    // ---- saved voices
+
+    /// Save a speaker's voice under `name`, or add it to the saved voice of that name (and
+    /// model). Returns the profile id.
+    pub fn upsert_profile(
+        &self,
+        name: &str,
+        model: &str,
+        voice: &[f32],
+        secs: f64,
+        recording_id: &str,
+        speaker: u32,
+    ) -> Result<String> {
+        let existing: Option<(String, Vec<u8>, f64)> = self
+            .conn
+            .query_row(
+                "SELECT id, vector, weight FROM speaker_profiles WHERE model = ?2 AND lower(trim(name)) = lower(trim(?1))",
+                params![name, model],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        // the same speaker named again shouldn't count its voice twice
+        let already: bool = match &existing {
+            Some((pid, ..)) => self
+                .conn
+                .prepare("SELECT 1 FROM speakers WHERE recording_id = ?1 AND id = ?2 AND profile_id = ?3")?
+                .exists(params![recording_id, speaker, pid])?,
+            None => false,
+        };
+        let now = now_iso();
+        match existing {
+            Some((pid, _, _)) if already => Ok(pid),
+            Some((pid, old, weight)) => {
+                let old = floats(&old);
+                let merged = crate::speakers::centroid([(old.as_slice(), weight), (voice, secs)])
+                    .unwrap_or(old);
+                self.conn.execute(
+                    "UPDATE speaker_profiles SET vector = ?2, weight = ?3, updated_at = ?4 WHERE id = ?1",
+                    params![pid, blob(&merged), weight + secs, now],
+                )?;
+                Ok(pid)
+            }
+            None => {
+                let pid = uuid::Uuid::new_v4().to_string();
+                self.conn.execute(
+                    "INSERT INTO speaker_profiles (id, name, model, vector, weight, created_at, updated_at) \
+                     VALUES (?1,?2,?3,?4,?5,?6,?6)",
+                    params![pid, name, model, blob(voice), secs, now],
+                )?;
+                Ok(pid)
+            }
+        }
+    }
+
+    /// (id, name, voice) of the saved voices made with `model`.
+    pub fn profile_voices(&self, model: &str) -> Result<Vec<(String, String, Vec<f32>)>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, name, vector FROM speaker_profiles WHERE model = ?1 ORDER BY created_at",
+        )?;
+        let rows = st.query_map([model], |r| {
+            let b: Vec<u8> = r.get(2)?;
+            Ok((r.get(0)?, r.get(1)?, floats(&b)))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn profiles(&self) -> Result<Vec<SpeakerProfile>> {
+        let mut st = self.conn.prepare(
+            "SELECT p.id, p.name, p.model, p.created_at, \
+             (SELECT COUNT(DISTINCT s.recording_id) FROM speakers s WHERE s.profile_id = p.id) \
+             FROM speaker_profiles p ORDER BY lower(p.name)",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(SpeakerProfile {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                model: r.get(2)?,
+                created_at: r.get(3)?,
+                recording_count: r.get::<_, i64>(4)? as u32,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Rename a saved voice and every speaker linked to it.
+    pub fn rename_profile(&self, profile_id: &str, name: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            anyhow::bail!("a saved voice needs a name");
+        }
+        self.conn.execute(
+            "UPDATE speaker_profiles SET name = ?2, updated_at = ?3 WHERE id = ?1",
+            params![profile_id, name, now_iso()],
+        )?;
+        self.conn.execute(
+            "UPDATE speakers SET name = ?2 WHERE profile_id = ?1",
+            params![profile_id, name],
+        )?;
+        Ok(())
+    }
+
+    /// Forget a saved voice. Speakers it named automatically become unnamed again; names the
+    /// user typed stay.
+    pub fn delete_profile(&self, profile_id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE speakers SET name = NULL, auto_named = 0 WHERE profile_id = ?1 AND auto_named = 1",
+            [profile_id],
+        )?;
+        self.conn.execute(
+            "UPDATE speakers SET profile_id = NULL WHERE profile_id = ?1",
+            [profile_id],
+        )?;
+        self.conn
+            .execute("DELETE FROM speaker_profiles WHERE id = ?1", [profile_id])?;
+        Ok(())
+    }
+
+    /// (recording, speaker) pairs linked to the saved voices `profile_ids`.
+    pub fn profile_speakers(&self, profile_ids: &[String]) -> Result<Vec<(String, u32)>> {
+        let mut out = Vec::new();
+        let mut st = self
+            .conn
+            .prepare("SELECT recording_id, id FROM speakers WHERE profile_id = ?1")?;
+        for p in profile_ids {
+            let rows = st.query_map([p], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u32)))?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn blob(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+fn floats(b: &[u8]) -> Vec<f32> {
+    b.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect()
 }
 
 /// Title for a new thread: the first line of the question, or what was attached.
@@ -1156,7 +1665,7 @@ pub fn thread_title(question: &str, attachments: &[ChatAttachment]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::types::Tag;
 
@@ -1192,6 +1701,7 @@ mod tests {
                 text: "سلام".into(),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             },
             Segment {
                 id: 1,
@@ -1200,6 +1710,7 @@ mod tests {
                 text: "خداحافظ".into(),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             },
         ];
         db.replace_segments("r1", "shenava-koochik", &segs).unwrap();
@@ -1261,6 +1772,7 @@ mod tests {
             text: text.into(),
             words: vec![word(text)],
             original_text: None,
+            speaker: None,
         };
         db.replace_segments(
             "r1",
@@ -1527,6 +2039,53 @@ mod tests {
     }
 
     #[test]
+    fn migrates_libraries_without_speakers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.sqlite");
+        {
+            // segments and docs as earlier builds stored them
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE recordings (id TEXT PRIMARY KEY, title TEXT NOT NULL, source_path TEXT NOT NULL, \
+                 audio_path TEXT NOT NULL, playback_wav_path TEXT, duration_sec REAL, created_at TEXT NOT NULL, \
+                 updated_at TEXT NOT NULL, status TEXT NOT NULL, model_id TEXT, error TEXT, \
+                 tags_json TEXT NOT NULL DEFAULT '[]', blurb TEXT, title_custom INTEGER NOT NULL DEFAULT 0); \
+                 CREATE TABLE segments (recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE, \
+                 idx INTEGER NOT NULL, start REAL NOT NULL, end REAL NOT NULL, text TEXT NOT NULL, norm TEXT NOT NULL, \
+                 words TEXT NOT NULL DEFAULT '[]', original_text TEXT, PRIMARY KEY (recording_id, idx)); \
+                 CREATE TABLE docs (id TEXT PRIMARY KEY, recording_id TEXT NOT NULL REFERENCES recordings(id) \
+                 ON DELETE CASCADE, title TEXT NOT NULL, prompt TEXT NOT NULL, html TEXT NOT NULL, model TEXT NOT NULL, \
+                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL); \
+                 INSERT INTO recordings (id, title, source_path, audio_path, created_at, updated_at, status) \
+                 VALUES ('r1', 't', '', '', '2026-01-01', '2026-01-01', 'ready'); \
+                 INSERT INTO segments (recording_id, idx, start, end, text, norm) VALUES ('r1', 0, 0, 2, 'سلام', 'سلام'); \
+                 INSERT INTO docs VALUES ('d1', 'r1', 'Doc', 'p', '<html></html>', 'm', '2026-01-01', '2026-01-01');",
+            )
+            .unwrap();
+        }
+        let mut db = Db::open(&path).unwrap();
+        assert_eq!(db.segments("r1").unwrap()[0].speaker, None);
+        assert!(db.doc("d1").unwrap().speakers.is_empty());
+        assert!(db.speakers("r1").unwrap().is_empty());
+        // the new tables work on the migrated library
+        db.add_speaker("r1", 0).unwrap();
+        db.set_segment_speakers("r1", &db.segments("r1").unwrap(), &[Some(0)])
+            .unwrap();
+        assert_eq!(db.segments("r1").unwrap()[0].speaker, Some(0));
+        assert_eq!(db.speakers("r1").unwrap()[0].segment_count, 1);
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.segments("r1").unwrap()[0].speaker, Some(0));
+        // speakers go with their recording
+        db.delete_recording("r1").unwrap();
+        let left: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM speakers", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
     fn digests_are_keyed_by_input_and_dropped_on_edits() {
         let mut db = Db::open_in_memory().unwrap();
         db.insert_recording(&sample_recording("r1")).unwrap();
@@ -1538,6 +2097,7 @@ mod tests {
                 text: format!("s{i}"),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect();
         db.replace_segments("r1", "m", &segs).unwrap();

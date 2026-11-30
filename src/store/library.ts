@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api } from "../lib/api";
-import type { FixProgress, Recording, TranscriptionProgress } from "../lib/types";
+import type { FixProgress, Recording, SpeakerProgress, TranscriptionProgress } from "../lib/types";
 import { pluralize } from "../lib/format";
 import { attempt, toast } from "./toasts";
 import { useApp } from "./app";
@@ -20,12 +20,15 @@ interface LibraryState {
   progress: Record<string, ProgressInfo>;
   /** AI transcript fixes started from this window, by recording id. */
   fixing: Record<string, FixingInfo>;
+  /** Running speaker detections by recording id. */
+  speakerProgress: Record<string, SpeakerProgress>;
   refresh: () => Promise<void>;
   upsert: (r: Recording) => void;
   remove: (id: string) => void;
   applyProgress: (p: TranscriptionProgress) => void;
   setFixing: (id: string, info: FixingInfo | null) => void;
   applyFixProgress: (p: FixProgress) => void;
+  applySpeakerProgress: (p: SpeakerProgress) => void;
   importPaths: (paths: string[]) => Promise<Recording[]>;
   importLink: (url: string) => Promise<Recording | null>;
   insertIfMissing: (r: Recording) => void;
@@ -38,6 +41,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   loaded: false,
   progress: {},
   fixing: {},
+  speakerProgress: {},
 
   refresh: async () => {
     const list = await attempt("Couldn't load your library", () => api.listRecordings());
@@ -92,6 +96,19 @@ export const useLibrary = create<LibraryState>((set, get) => ({
 
   applyFixProgress: (p) => {
     if (get().fixing[p.recordingId]) get().setFixing(p.recordingId, { done: p.done, total: p.total });
+  },
+
+  applySpeakerProgress: (p) => {
+    set((s) => {
+      const speakerProgress = { ...s.speakerProgress };
+      if (p.stage === "done" || p.stage === "cancelled" || p.stage === "error") delete speakerProgress[p.recordingId];
+      else speakerProgress[p.recordingId] = p;
+      return { speakerProgress };
+    });
+    if (p.stage === "error") {
+      const title = get().recordings.find((r) => r.id === p.recordingId)?.title ?? "A recording";
+      toast.error(`Speaker detection failed: ${title}`, p.message ?? "Unknown error");
+    }
   },
 
   importLink: async (url) => {

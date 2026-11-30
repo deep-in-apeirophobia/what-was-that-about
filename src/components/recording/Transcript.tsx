@@ -5,6 +5,7 @@ import { api } from "../../lib/api";
 import { formatTime, pluralize } from "../../lib/format";
 import { layoutNotes, spanOfSegments } from "../../lib/notes";
 import { findActiveIndex } from "../../lib/segments";
+import { nextAllowedTime, otherSpeakersIn, passesFilter } from "../../lib/speakers";
 import { segmentIdsInRange } from "../../lib/selection";
 import { detectDirection, findMatches } from "../../lib/text";
 import type { Chapter, Note, Segment } from "../../lib/types";
@@ -19,8 +20,17 @@ import { Spinner } from "../ui/misc";
 import { NoteComposer } from "../notes/NoteComposer";
 import { NoteCard } from "../notes/NoteCard";
 import { NO_RANGES, SegmentRow, type SegmentHandlers } from "./SegmentRow";
-import { cancelFixTranscript, copyMomentLink, fixTranscript, goToNote, revertTranscriptFixes, seekToSegment } from "./actions";
+import {
+  cancelFixTranscript,
+  changeSpeakers,
+  copyMomentLink,
+  fixTranscript,
+  goToNote,
+  revertTranscriptFixes,
+  seekToSegment,
+} from "./actions";
 import { DecodePanel, TranscribeCta, TranscriptionErrorCard, TranscriptionProgressCard } from "./StatusPanels";
+import { DetectSpeakersButton, SpeakersBar } from "./SpeakersBar";
 
 function FindBar({
   query,
@@ -265,6 +275,8 @@ interface SelectionAction {
   y: number;
 }
 
+const NO_IDS: number[] = [];
+
 export function Transcript() {
   const detail = useRecording((s) => s.detail);
   const fontSize = useRecording((s) => s.fontSize);
@@ -279,6 +291,8 @@ export function Transcript() {
   const noteReveal = useRecording((s) => s.noteReveal);
   const highlightFixes = useRecording((s) => s.highlightFixes);
   const setHighlightFixes = useRecording((s) => s.setHighlightFixes);
+  const speakerFilter = useRecording((s) => s.speakerFilter);
+  const skipHidden = useRecording((s) => s.skipHidden);
   const follow = usePlayer((s) => s.follow);
   const playing = usePlayer((s) => s.playing);
 
@@ -286,6 +300,8 @@ export function Transcript() {
   const segments = detail!.segments;
   const analysis = detail!.analysis;
   const notes = detail!.notes;
+  const speakers = detail!.speakers;
+  const turns = detail!.speakerTurns;
 
   const activeIndex = usePlayer((s) => findActiveIndex(segments, s.time));
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -324,20 +340,48 @@ export function Transcript() {
   const tagged = useMemo(() => new Set(tag?.segments ?? []), [tag]);
   const tagIds = useMemo(() => [...tagged].sort((a, b) => a - b), [tagged]);
 
-  // ---- find in transcript
+  // ---- speaker filter
+  const shown = useMemo(() => {
+    if (!speakerFilter) return null;
+    return new Set(segments.filter((s) => passesFilter(s, speakerFilter)).map((s) => s.id));
+  }, [segments, speakerFilter]);
+  const speakerById = useMemo(() => new Map(speakers.map((s) => [s.id, s])), [speakers]);
+  const alsoSpeaking = useMemo(() => {
+    const m = new Map<number, number[]>();
+    if (!turns.length) return m;
+    for (const seg of segments) {
+      const other = otherSpeakersIn(seg, turns);
+      if (other.length) m.set(seg.id, other);
+    }
+    return m;
+  }, [segments, turns]);
+
+  // play only the sentences shown: jump over the hidden ones
+  useEffect(() => {
+    if (!shown || !skipHidden) return;
+    return usePlayer.subscribe((p, prev) => {
+      if (!p.playing || p.time === prev.time) return;
+      const next = nextAllowedTime(segments, (s) => shown.has(s.id), p.time);
+      if (next === null) p.pause();
+      else if (next > p.time + 0.25) p.seek(next);
+    });
+  }, [segments, shown, skipHidden]);
+
+  // ---- find in transcript (within the speakers shown)
   const q = findOpen ? query.trim() : "";
   const matches = useMemo(() => {
     const perSeg = new Map<number, [number, number][]>();
     const flat: { segId: number; range: number }[] = [];
     if (!q) return { perSeg, flat };
     for (const seg of segments) {
+      if (shown && !shown.has(seg.id)) continue;
       const m = findMatches(seg.text, q);
       if (!m.length) continue;
       perSeg.set(seg.id, m);
       m.forEach((_, range) => flat.push({ segId: seg.id, range }));
     }
     return { perSeg, flat };
-  }, [segments, q]);
+  }, [segments, q, shown]);
 
   useEffect(() => setFindIdx(0), [q]);
   const current = matches.flat[Math.min(findIdx, matches.flat.length - 1)];
@@ -483,6 +527,11 @@ export function Transcript() {
         const id = useRecording.getState().id;
         if (id) void revertTranscriptFixes(id, [seg.id]);
       },
+      setSpeaker: (seg: Segment, speaker: number | null) => {
+        const id = useRecording.getState().id;
+        if (id)
+          void changeSpeakers(id, "Couldn't change the speaker", () => api.setSegmentSpeaker(id, seg.id, speaker));
+      },
     }),
     [],
   );
@@ -544,6 +593,7 @@ export function Transcript() {
           </span>
         )}
         <div className="ml-auto flex items-center gap-0.5">
+          {hasText && !speakers.length && recording.status === "ready" && <DetectSpeakersButton recordingId={recording.id} />}
           {hasText && <FixControls recordingId={recording.id} canFix={recording.status === "ready"} />}
           {fixedCount > 0 && (
             <IconButton
@@ -585,6 +635,7 @@ export function Transcript() {
         </div>
       </div>
 
+      {hasText && speakers.length > 0 && <SpeakersBar recordingId={recording.id} speakers={speakers} />}
       {findOpen && hasText && (
         <FindBar
           query={query}
@@ -621,14 +672,24 @@ export function Transcript() {
           >
             {noteLayout.before.map(renderNote)}
             {segments.map((seg, i) => {
+              if (shown && !shown.has(seg.id)) return null;
               const chapter = chapterById.get(seg.id);
               const ranges = matches.perSeg.get(seg.id) ?? NO_RANGES;
+              const speaker = seg.speaker != null ? (speakerById.get(seg.speaker) ?? null) : null;
+              // name the speaker when it changes (or a chapter starts)
+              let prev = i - 1;
+              while (shown && prev >= 0 && !shown.has(segments[prev].id)) prev--;
+              const newSpeaker = !!speaker && (!!chapter || prev < 0 || segments[prev].speaker !== seg.speaker);
               return (
                 <Fragment key={seg.id}>
                   {chapter && <ChapterHeading chapter={chapter} />}
                   <SegmentRow
                     seg={seg}
                     index={i}
+                    speaker={speaker}
+                    showSpeaker={newSpeaker}
+                    speakers={speakers}
+                    alsoSpeaking={alsoSpeaking.get(seg.id) ?? NO_IDS}
                     active={i === activeIndex}
                     tagged={tagged.has(seg.id)}
                     flash={flashId === seg.id}

@@ -107,6 +107,7 @@ impl Engine for Shenava {
                     text,
                     words,
                     original_text: None,
+                    speaker: None,
                 });
             }
             out.extend(new.iter().cloned());

@@ -493,6 +493,25 @@ export function initialModels(dataDir: string): ModelInfo[] {
       ],
       manualInstructions: "Download both files, then click **Import files…** and select them. No conversion is needed.",
     },
+    {
+      id: "speakers-campplus-voxceleb",
+      name: "CAM++ speaker embeddings",
+      engine: "speakers",
+      description:
+        "Tells voices apart so transcripts show who speaks when, and recognizes people you name in other recordings. Runs on the CPU, over 100× faster than real time. 30 MB.",
+      license: "Apache-2.0",
+      recommendedFor: "Speaker detection",
+      downloadBytes: 29_596_979,
+      diskBytes: 29_596_979,
+      homepage: "https://modelscope.cn/models/iic/speech_campplus_sv_en_voxceleb_16k",
+      status: "notInstalled",
+      error: null,
+      installDir: `${dataDir}/models/speakers-campplus-voxceleb`,
+      manualFiles: [
+        { name: "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx", url: "https://huggingface.co/", sizeBytes: 29_596_979, required: true },
+      ],
+      manualInstructions: "Download the file, then click **Import files…** and select it.",
+    },
   ];
 }
 

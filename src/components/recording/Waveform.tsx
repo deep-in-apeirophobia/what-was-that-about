@@ -3,7 +3,8 @@ import WaveSurfer from "wavesurfer.js";
 import RegionsPlugin from "wavesurfer.js/dist/plugins/regions.esm.js";
 import { formatTimeRange } from "../../lib/format";
 import { noteColor, notePreview } from "../../lib/notes";
-import type { Chapter, Note, Waveform as WaveformData } from "../../lib/types";
+import { speakerColor, speakerName } from "../../lib/speakers";
+import type { Chapter, Note, Speaker, SpeakerTurn, Waveform as WaveformData } from "../../lib/types";
 import { usePlayer } from "../../store/player";
 import { useApp } from "../../store/app";
 import { goToNote } from "./actions";
@@ -117,16 +118,44 @@ function drawNotes(regions: Regions, notes: readonly Note[], previous: readonly 
  * Waveform drawn from backend peaks (wavesurfer never fetches or decodes the file),
  * bound to the shared <audio> element so clicks/drags seek it directly.
  */
+/** Who speaks when, as a thin colored strip under the waveform; click to seek. */
+function SpeakerStrip({ turns, speakers, duration }: { turns: readonly SpeakerTurn[]; speakers: Speaker[]; duration: number }) {
+  if (!turns.length || !(duration > 0)) return null;
+  return (
+    <div className="relative mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-sunken" aria-hidden="true">
+      {turns.map((t, i) => (
+        <button
+          key={i}
+          type="button"
+          tabIndex={-1}
+          title={speakerName(speakers, t.speaker)}
+          onClick={() => usePlayer.getState().seek(t.start)}
+          className="absolute inset-y-0"
+          style={{
+            left: `${(t.start / duration) * 100}%`,
+            width: `${(Math.max(t.end - t.start, 0.5) / duration) * 100}%`,
+            background: speakerColor(t.speaker),
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function Waveform({
   media,
   data,
   chapters,
   notes,
+  turns = [],
+  speakers = [],
 }: {
   media: HTMLAudioElement | null;
   data: WaveformData;
   chapters: readonly Chapter[];
   notes: readonly Note[];
+  turns?: readonly SpeakerTurn[];
+  speakers?: Speaker[];
 }) {
   const container = useRef<HTMLDivElement>(null);
   const ws = useRef<WaveSurfer | null>(null);
@@ -204,5 +233,10 @@ export function Waveform({
   }, [dark]);
 
   // Mouse-only affordance; keyboard users seek with the player controls and arrow keys.
-  return <div ref={container} className="w-full" aria-hidden="true" />;
+  return (
+    <div className="w-full">
+      <div ref={container} className="w-full" aria-hidden="true" />
+      <SpeakerStrip turns={turns} speakers={speakers} duration={data.durationSec} />
+    </div>
+  );
 }

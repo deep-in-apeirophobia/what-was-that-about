@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { PENDING_NOTE_PREFIX, compareNotes, notePreview, upsertNote } from "../lib/notes";
 import { mergeSegments } from "../lib/segments";
+import { applySpeakerUpdate, type SpeakerFilter } from "../lib/speakers";
 import type {
   Analysis,
   Doc,
@@ -12,6 +13,7 @@ import type {
   RecordingDetail,
   SearchHit,
   Segment,
+  SpeakerUpdate,
   Waveform,
 } from "../lib/types";
 import { attempt, toast } from "./toasts";
@@ -82,6 +84,10 @@ interface RecordingState {
   fontSize: number;
   /** Mark the words an AI fix changed in the transcript. */
   highlightFixes: boolean;
+  /** Show only / hide some speakers' sentences in the transcript. */
+  speakerFilter: SpeakerFilter | null;
+  /** While a speaker filter is on, playback skips the sentences it hides. */
+  skipHidden: boolean;
   /** In-flight doc generation (new doc) for the Docs tab. */
   pendingDoc: { requestId: string; prompt: string } | null;
   /** Ask the transcript to scroll to (and briefly flash) a segment. */
@@ -103,6 +109,10 @@ interface RecordingState {
    *  The backend drops the semantic index when that happens, so it's marked as gone. */
   updateSegments: (recordingId: string, segs: Segment[]) => void;
   setAnalysis: (a: Analysis) => void;
+  /** A speaker change of `recordingId` (rename, merge, count…) came back from the backend. */
+  applySpeakers: (recordingId: string, u: SpeakerUpdate) => void;
+  setSpeakerFilter: (f: SpeakerFilter | null) => void;
+  setSkipHidden: (on: boolean) => void;
   setEmbeddingsIndexed: (v: boolean) => void;
   upsertDoc: (doc: Doc) => void;
   removeDoc: (docId: string) => void;
@@ -149,6 +159,8 @@ export const useRecording = create<RecordingState>((set, get) => ({
   findOpen: false,
   fontSize: readFont(),
   highlightFixes: readHighlightFixes(),
+  speakerFilter: null,
+  skipHidden: false,
   pendingDoc: null,
   reveal: null,
   noteDraft: null,
@@ -167,6 +179,8 @@ export const useRecording = create<RecordingState>((set, get) => ({
       selectedTag: null,
       related: null,
       findOpen: false,
+      speakerFilter: null,
+      skipHidden: false,
       pendingDoc: null,
       reveal: null,
       noteDraft: null,
@@ -252,6 +266,20 @@ export const useRecording = create<RecordingState>((set, get) => ({
     const { detail } = get();
     if (detail) set({ detail: { ...detail, analysis } });
   },
+
+  applySpeakers: (recordingId, u) => {
+    const { id, detail, speakerFilter } = get();
+    if (id !== recordingId || !detail) return;
+    const known = new Set(u.speakers.map((s) => s.id));
+    const ids = speakerFilter?.ids.filter((x) => known.has(x)) ?? [];
+    set({
+      detail: { ...detail, segments: applySpeakerUpdate(detail.segments, u), speakers: u.speakers, speakerTurns: u.speakerTurns },
+      speakerFilter: speakerFilter && ids.length ? { ...speakerFilter, ids } : null,
+    });
+  },
+
+  setSpeakerFilter: (speakerFilter) => set({ speakerFilter: speakerFilter?.ids.length ? speakerFilter : null }),
+  setSkipHidden: (skipHidden) => set({ skipHidden }),
 
   setEmbeddingsIndexed: (embeddingsIndexed) => {
     const { detail } = get();
