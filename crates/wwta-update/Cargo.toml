@@ -1,0 +1,35 @@
+[package]
+name = "wwta-update"
+description = "Self-update for What Was That About: release manifests, frontend packs and native binary deltas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Download, verify and stage updates (the desktop app).
+client = ["codec", "dep:reqwest", "dep:tokio", "dep:futures-util", "dep:log"]
+# Build release manifests, packs and deltas (CI: the `wwta-release` binary).
+publish = ["codec"]
+codec = ["dep:zstd", "dep:tar", "dep:ring", "dep:base64"]
+
+[[bin]]
+name = "wwta-release"
+required-features = ["publish"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+zstd = { version = "0.14", optional = true, default-features = false }
+tar = { version = "0.4", optional = true, default-features = false }
+ring = { version = "0.17", optional = true }
+base64 = { version = "0.22", optional = true }
+reqwest = { version = "0.13", optional = true, default-features = false, features = ["rustls-no-provider", "stream"] }
+tokio = { workspace = true, optional = true }
+futures-util = { version = "0.3", optional = true }
+log = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = "3"

@@ -10,6 +10,7 @@ mod linux_dpi;
 mod state;
 mod sysinfo;
 mod telemetry;
+mod updater;
 mod worker;
 
 use std::sync::{Mutex, RwLock};
@@ -22,6 +23,8 @@ use crate::state::{load_settings, AppState, Paths, Slots};
 const IDENTIFIER: &str = "com.whatwasthatabout.desktop";
 
 pub fn run() {
+    // May hand over to a downloaded executable, so before anything else.
+    let early_update = updater::early(IDENTIFIER);
     // Crash reporting starts before anything else (and re-runs in its crash-reporter process).
     let (analytics_on, crash_reports_on) = telemetry::early_settings(IDENTIFIER);
     let sentry = telemetry::init_sentry(crash_reports_on);
@@ -32,7 +35,9 @@ pub fn run() {
     // Before the builder: Tauri creates the main window and its webview during build.
     #[cfg(target_os = "linux")]
     let dpi_fix = linux_dpi::ensure_font_dpi();
-    let mut builder = tauri::Builder::default();
+    let mut context = tauri::generate_context!();
+    let updater = updater::wrap_assets(&mut context, early_update);
+    let mut builder = tauri::Builder::default().manage(updater);
     if let Some(p) = sentry_plugin {
         builder = builder.plugin(p);
     }
@@ -94,6 +99,7 @@ pub fn run() {
             telemetry_app_opened(app.handle().clone());
             worker::spawn(app.handle().clone(), rx);
             attachments::sweep(app.handle());
+            updater::spawn_checks(app.handle().clone());
             // Voice messages record through getUserMedia; WebKitGTK ships with media
             // streams off.
             #[cfg(target_os = "linux")]
@@ -198,8 +204,12 @@ pub fn run() {
             commands::list_speaker_profiles,
             commands::rename_speaker_profile,
             commands::delete_speaker_profile,
+            commands::get_update_status,
+            commands::check_for_updates,
+            commands::apply_update,
+            commands::mark_update_healthy,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running the application");
 }
 

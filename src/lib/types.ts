@@ -422,6 +422,39 @@ export interface Settings {
   analyticsEnabled: boolean;
   /** Crash and error reports (Sentry). Turning it on takes effect after a restart. */
   crashReportsEnabled: boolean;
+  /** Download and install updates in the background. */
+  autoUpdate: boolean;
+  /** "" follows the channel the installed build came from. */
+  updateChannel: UpdateChannel | "";
+}
+
+export type UpdateChannel = "stable" | "nightly";
+
+export interface UpdateStatus {
+  /** False for builds that don't update themselves (local and pull-request builds). */
+  supported: boolean;
+  channel: UpdateChannel | null;
+  /** Newest build in use (the UI can be newer than the executable). */
+  build: number | null;
+  nativeBuild: number | null;
+  state: "idle" | "checking" | "downloading" | "ready" | "upToDate" | "manual" | "offline" | "error";
+  available: {
+    build: number;
+    version: string;
+    notesUrl: string;
+    downloadBytes: number;
+    /** Applying restarts the app (new executable) instead of reloading the window. */
+    restart: boolean;
+  } | null;
+  doneBytes: number;
+  totalBytes: number;
+  /** state "manual": where to download the installer. */
+  manualUrl: string | null;
+  error: string | null;
+  /** Unix milliseconds */
+  lastChecked: number | null;
+  /** Builds that failed to start and were rolled back (never offered again). */
+  rolledBack: number[];
 }
 
 export interface GpuDevice {

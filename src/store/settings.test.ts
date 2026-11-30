@@ -26,6 +26,8 @@ const base: Settings = {
   speakerModelId: "speakers-campplus-voxceleb",
   analyticsEnabled: true,
   crashReportsEnabled: true,
+  autoUpdate: true,
+  updateChannel: "",
 };
 
 describe("useSettings.patch", () => {

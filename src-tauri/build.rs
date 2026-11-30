@@ -17,14 +17,38 @@ fn main() {
         }
     }
     forward_dotenv();
+    embed_frontend_table();
     tauri_build::build()
+}
+
+/// The self-updater needs to know which frontend files are compiled in (the same `dist/`
+/// that `generate_context!` embeds) to download only what changed.
+fn embed_frontend_table() {
+    let dist = std::path::Path::new("../dist");
+    println!("cargo:rerun-if-changed=../dist");
+    let files = wwta_update::files::scan_dir(dist).expect("reading ../dist");
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    std::fs::write(
+        out.join("frontend-files.json"),
+        serde_json::to_vec(&files).unwrap(),
+    )
+    .unwrap();
 }
 
 /// Telemetry keys are read with `option_env!` at compile time. Let a repo-root `.env`
 /// (gitignored, see `.env.example`) provide them for local builds; real environment
 /// variables (CI) take precedence.
 fn forward_dotenv() {
-    const KEYS: &[&str] = &["POSTHOG_KEY", "POSTHOG_HOST", "SENTRY_DSN", "WWTA_CHANNEL"];
+    const KEYS: &[&str] = &[
+        "POSTHOG_KEY",
+        "POSTHOG_HOST",
+        "SENTRY_DSN",
+        "WWTA_CHANNEL",
+        "WWTA_BUILD",
+        "WWTA_NATIVE_ID",
+        "WWTA_UPDATE_REPO",
+        "WWTA_UPDATE_PUBKEY",
+    ];
     for k in KEYS {
         println!("cargo:rerun-if-env-changed={k}");
     }
