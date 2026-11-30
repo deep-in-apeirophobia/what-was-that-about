@@ -1516,6 +1516,7 @@ async fn ask_inner(
 }
 
 /// Let the doc agent work on one recording and return the HTML it wrote.
+#[allow(clippy::too_many_arguments)]
 async fn write_doc(
     ai: &Ai<'_>,
     job: &LlmJob,
