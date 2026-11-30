@@ -44,7 +44,7 @@ impl Default for DiarizeOptions {
         Self {
             threads: 0,
             num_speakers: None,
-            threshold: 0.5,
+            threshold: 0.6,
             window_threshold: 0.3,
             window_secs: 300.0,
             step_ratio: 0.1,

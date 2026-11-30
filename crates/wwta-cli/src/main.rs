@@ -5,7 +5,7 @@
 //! wwta convert <hf-model-dir> <out.bin> [--f16]
 //! wwta transcribe <audio> --model-file <path> --kind whisper|shenava [--cpu] [--json] [--no-dtw]
 //! wwta install <model-id> --models-dir <dir> [--f16]
-//! wwta diarize <audio> --segmentation <onnx> --embedding <onnx> [--speakers N] [--threshold T] [--window S] [--step R]
+//! wwta diarize <audio> --segmentation <onnx> --embedding <onnx> [--speakers N] [--threshold T] [--window S] [--step R] [--transcript segs.json --assigned out.json]
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -258,6 +258,20 @@ fn diarize(args: &[String]) -> Result<()> {
     );
     for t in &turns {
         println!("{}", serde_json::to_string(t)?);
+    }
+    // segments from `wwta transcribe --json`, given their speakers (split where needed)
+    if let (Some(input), Some(output)) = (
+        arg_value(args, "--transcript"),
+        arg_value(args, "--assigned"),
+    ) {
+        let segs: Vec<wwta_core::types::Segment> = serde_json::from_slice(&std::fs::read(input)?)?;
+        let n = segs.len();
+        let (segs, _) = wwta_core::speakers::assign(segs, &turns, true);
+        eprintln!(
+            "{n} segments, {} after splitting at speaker changes",
+            segs.len()
+        );
+        std::fs::write(output, serde_json::to_vec_pretty(&segs)?)?;
     }
     Ok(())
 }
