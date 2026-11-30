@@ -146,7 +146,6 @@ impl Diarizer {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(f32),
     ) -> Result<Vec<RawTurn>> {
-        let sr = TARGET_RATE as f64;
         if opts.window_secs <= 0.0 {
             // sherpa-onnx's own pipeline, including its clustering (for comparison)
             let n = opts.num_speakers.map_or(-1, |n| n as i32);
@@ -155,6 +154,24 @@ impl Diarizer {
             progress(1.0);
             return Ok(turns);
         }
+        let voices = self.window_voices(samples, opts, cancel, progress)?;
+        Ok(speakers::link_windows(
+            &voices,
+            opts.num_speakers,
+            opts.threshold,
+        ))
+    }
+
+    /// The voices of each window of `samples` with their fingerprints, before linking
+    /// ([`speakers::link_windows`]).
+    pub fn window_voices(
+        &mut self,
+        samples: &[f32],
+        opts: &DiarizeOptions,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<Vec<WindowVoice>> {
+        let sr = TARGET_RATE as f64;
         let windows = speakers::windows(samples, opts.window_secs as f64);
         // Within a window the count isn't known (not everyone talks in every window), so
         // windows always estimate it; the known count applies when linking.
@@ -190,10 +207,6 @@ impl Diarizer {
             }
             progress(b as f32 / total);
         }
-        Ok(speakers::link_windows(
-            &voices,
-            opts.num_speakers,
-            opts.threshold,
-        ))
+        Ok(voices)
     }
 }

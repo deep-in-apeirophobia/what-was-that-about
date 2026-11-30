@@ -458,7 +458,7 @@ pub fn embedding_clip(
 }
 
 /// One voice found in one window of a long recording.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct WindowVoice {
     pub window: usize,
     /// In seconds from the start of the recording.

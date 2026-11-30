@@ -6,6 +6,7 @@
 //! wwta transcribe <audio> --model-file <path> --kind whisper|shenava [--cpu] [--json] [--no-dtw]
 //! wwta install <model-id> --models-dir <dir> [--f16]
 //! wwta diarize <audio> --segmentation <onnx> --embedding <onnx> [--speakers N] [--threshold T] [--window S] [--step R] [--transcript segs.json --assigned out.json]
+//!                [--dump-voices voices.json | --voices voices.json (link saved voices, no models)]
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -242,12 +243,25 @@ fn diarize(args: &[String]) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     let secs = wwta_core::audio::duration_secs(samples.len());
     let t = std::time::Instant::now();
-    let mut d = Diarizer::load(&seg, &emb, &opts)?;
-    eprintln!("loaded in {:.2}s", t.elapsed().as_secs_f32());
-    let t = std::time::Instant::now();
-    let raw = d.run(&samples, &opts, &cancel, &mut |p| {
-        eprintln!("  {:.0}%", p * 100.0);
-    })?;
+    let raw = if let Some(saved) = arg_value(args, "--voices") {
+        // re-link the voices of an earlier run (tuning the linking without the models)
+        let voices: Vec<wwta_core::speakers::WindowVoice> =
+            serde_json::from_slice(&std::fs::read(saved)?)?;
+        wwta_core::speakers::link_windows(&voices, opts.num_speakers, opts.threshold)
+    } else {
+        let mut d = Diarizer::load(&seg, &emb, &opts)?;
+        eprintln!("loaded in {:.2}s", t.elapsed().as_secs_f32());
+        let t = std::time::Instant::now();
+        let mut progress = |p: f32| eprintln!("  {:.0}%", p * 100.0);
+        if let Some(dump) = arg_value(args, "--dump-voices") {
+            let voices = d.window_voices(&samples, &opts, &cancel, &mut progress)?;
+            std::fs::write(dump, serde_json::to_vec(&voices)?)?;
+            eprintln!("voices in {:.2}s", t.elapsed().as_secs_f32());
+            wwta_core::speakers::link_windows(&voices, opts.num_speakers, opts.threshold)
+        } else {
+            d.run(&samples, &opts, &cancel, &mut progress)?
+        }
+    };
     let el = t.elapsed().as_secs_f64();
     let turns = wwta_core::speakers::normalize_turns(&raw);
     let n = turns.iter().map(|t| t.speaker).max().unwrap_or(0);
