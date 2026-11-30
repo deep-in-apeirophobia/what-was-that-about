@@ -685,6 +685,7 @@ mod tests {
             text: t.into(),
             words: vec![],
             original_text: None,
+            speaker: None,
         }
     }
 

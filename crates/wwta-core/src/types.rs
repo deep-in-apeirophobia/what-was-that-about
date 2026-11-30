@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub enum EngineKind {
     Whisper,
     Shenava,
+    /// Speaker detection (sherpa-onnx diarization), not a speech recognizer.
+    Diarization,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +124,9 @@ pub struct Recording {
     pub has_analysis: bool,
     pub tags: Vec<String>,
     pub blurb: Option<String>,
+    /// Speakers found by speaker detection (0 when it hasn't run).
+    #[serde(default)]
+    pub speaker_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,6 +149,54 @@ pub struct Segment {
     /// The speech recognizer's text, kept when an AI fix changed `text`; None otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_text: Option<String>,
+    /// Who speaks (a [`Speaker`] id), once speaker detection has run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<u32>,
+}
+
+/// One voice in a recording, found by speaker detection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Speaker {
+    /// 1, 2, 3… in order of first appearance.
+    pub id: u32,
+    /// Set by the user; empty means "Speaker {id}".
+    pub name: String,
+    /// Seconds of speech attributed to this speaker.
+    pub talk_sec: f64,
+}
+
+impl Speaker {
+    /// The name shown to people and to the AI.
+    pub fn label(&self) -> String {
+        speaker_label(self.id, &self.name)
+    }
+}
+
+pub fn speaker_label(id: u32, name: &str) -> String {
+    match name.trim() {
+        "" => format!("Speaker {id}"),
+        n => n.to_string(),
+    }
+}
+
+/// A stretch of time attributed to one speaker. Speaker assignments are stored as turns
+/// (not per segment) so they survive edits and re-transcription.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerTurn {
+    pub start: f64,
+    pub end: f64,
+    pub speaker: u32,
+}
+
+/// Result of a speaker edit (rename, merge, reassign): the new speaker list and the
+/// segments whose speaker changed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerEdit {
+    pub speakers: Vec<Speaker>,
+    pub changed: Vec<Segment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -284,6 +337,9 @@ pub struct Doc {
     pub model: String,
     pub created_at: String,
     pub updated_at: String,
+    /// Speakers the doc was limited to; empty = everyone.
+    #[serde(default)]
+    pub speakers: Vec<u32>,
 }
 
 /// A user note/comment on a stretch of a recording, anchored by time so it survives
@@ -319,6 +375,8 @@ pub struct RecordingDetail {
     pub recording: Recording,
     pub segments: Vec<Segment>,
     pub notes: Vec<Note>,
+    /// Speakers found by speaker detection, by id; empty when it hasn't run.
+    pub speakers: Vec<Speaker>,
     pub analysis: Option<Analysis>,
     pub docs: Vec<Doc>,
     /// Ask conversations about this recording, most recent first.
@@ -355,6 +413,32 @@ pub struct TranscriptionProgress {
     pub progress: f32,
     pub message: Option<String>,
     pub new_segments: Vec<Segment>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpeakerStage {
+    Queued,
+    Loading,
+    /// Finding who speaks when (no fine-grained progress).
+    Segmenting,
+    /// Computing voice fingerprints; `progress` moves.
+    Embedding,
+    Saving,
+    Done,
+    Error,
+    Cancelled,
+}
+
+/// Event `speakers://progress`: speaker detection of one recording.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerProgress {
+    pub recording_id: String,
+    pub stage: SpeakerStage,
+    /// 0..1 overall
+    pub progress: f32,
+    pub message: Option<String>,
 }
 
 /// Event `transcript://fix-progress`: one batch of an AI transcript fix finished.
@@ -437,6 +521,8 @@ pub struct Settings {
     pub persian_digits: bool,
     pub precise_word_timings: bool,
     pub auto_analyze: bool,
+    /// Detect speakers after each transcription (when the speaker models are installed).
+    pub detect_speakers: bool,
     /// Anonymous usage statistics (PostHog). On by default, opt-out.
     pub analytics_enabled: bool,
     /// Crash and error reports (Sentry). On by default, opt-out.
@@ -460,6 +546,7 @@ impl Default for Settings {
             persian_digits: true,
             precise_word_timings: true,
             auto_analyze: false,
+            detect_speakers: false,
             analytics_enabled: true,
             crash_reports_enabled: true,
         }
@@ -479,6 +566,7 @@ pub struct GpuDevice {
 pub struct Engines {
     pub whisper: bool,
     pub shenava: bool,
+    pub diarization: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

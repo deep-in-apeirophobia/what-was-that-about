@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS segments (
     norm TEXT NOT NULL,
     words TEXT NOT NULL DEFAULT '[]',
     original_text TEXT,
+    speaker INTEGER,
     PRIMARY KEY (recording_id, idx)
 );
 CREATE TABLE IF NOT EXISTS analyses (
@@ -112,7 +113,8 @@ CREATE TABLE IF NOT EXISTS docs (
     html TEXT NOT NULL,
     model TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    speakers TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS notes (
     id TEXT PRIMARY KEY,
@@ -135,6 +137,19 @@ CREATE TABLE IF NOT EXISTS embeddings (
     vector BLOB NOT NULL,
     PRIMARY KEY (recording_id, chunk)
 );
+CREATE TABLE IF NOT EXISTS speakers (
+    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    id INTEGER NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (recording_id, id)
+);
+CREATE TABLE IF NOT EXISTS speaker_turns (
+    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    start REAL NOT NULL,
+    end REAL NOT NULL,
+    speaker INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS speaker_turns_recording ON speaker_turns(recording_id, start);
 "#;
 
 #[derive(Debug, Clone)]
@@ -164,12 +179,14 @@ fn recording_from_row(r: &Row) -> rusqlite::Result<Recording> {
         has_analysis: r.get::<_, i64>("has_analysis")? != 0,
         tags: serde_json::from_str(&tags_json).unwrap_or_default(),
         blurb: r.get("blurb")?,
+        speaker_count: r.get::<_, i64>("speaker_count")? as u32,
     })
 }
 
 const RECORDING_SELECT: &str = "SELECT r.*, \
     (SELECT COUNT(*) FROM segments s WHERE s.recording_id = r.id) AS segment_count, \
-    EXISTS(SELECT 1 FROM analyses a WHERE a.recording_id = r.id) AS has_analysis \
+    EXISTS(SELECT 1 FROM analyses a WHERE a.recording_id = r.id) AS has_analysis, \
+    (SELECT COUNT(*) FROM speakers p WHERE p.recording_id = r.id) AS speaker_count \
     FROM recordings r";
 
 /// Drops the condensed-transcript notes covering one segment (`?1` recording, `?2` segment).
@@ -205,6 +222,18 @@ impl Db {
             .exists([])?;
         if !has_original_text {
             conn.execute_batch("ALTER TABLE segments ADD COLUMN original_text TEXT")?;
+        }
+        let has_speaker: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('segments') WHERE name = 'speaker'")?
+            .exists([])?;
+        if !has_speaker {
+            conn.execute_batch("ALTER TABLE segments ADD COLUMN speaker INTEGER")?;
+        }
+        let has_doc_speakers: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('docs') WHERE name = 'speakers'")?
+            .exists([])?;
+        if !has_doc_speakers {
+            conn.execute_batch("ALTER TABLE docs ADD COLUMN speakers TEXT NOT NULL DEFAULT '[]'")?;
         }
         let has_thread_id: bool = conn
             .prepare("SELECT 1 FROM pragma_table_info('chat_messages') WHERE name = 'thread_id'")?
@@ -418,6 +447,7 @@ impl Db {
                 text: r.get(3)?,
                 words: serde_json::from_str::<Vec<Word>>(&words).unwrap_or_default(),
                 original_text: r.get(5)?,
+                speaker: None,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -894,9 +924,19 @@ impl Db {
 
     pub fn save_doc(&self, d: &Doc) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO docs (id, recording_id, title, prompt, html, model, created_at, updated_at) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![d.id, d.recording_id, d.title, d.prompt, d.html, d.model, d.created_at, d.updated_at],
+            "INSERT OR REPLACE INTO docs (id, recording_id, title, prompt, html, model, created_at, updated_at, speakers) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                d.id,
+                d.recording_id,
+                d.title,
+                d.prompt,
+                d.html,
+                d.model,
+                d.created_at,
+                d.updated_at,
+                serde_json::to_string(&d.speakers)?
+            ],
         )?;
         Ok(())
     }
@@ -911,12 +951,13 @@ impl Db {
             model: r.get(5)?,
             created_at: r.get(6)?,
             updated_at: r.get(7)?,
+            speakers: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
         })
     }
 
     pub fn docs(&self, recording_id: &str) -> Result<Vec<Doc>> {
         let mut st = self.conn.prepare(
-            "SELECT id, recording_id, title, prompt, html, model, created_at, updated_at FROM docs \
+            "SELECT id, recording_id, title, prompt, html, model, created_at, updated_at, speakers FROM docs \
              WHERE recording_id = ?1 ORDER BY created_at DESC",
         )?;
         let rows = st.query_map([recording_id], Self::doc_from_row)?;
@@ -925,7 +966,7 @@ impl Db {
 
     pub fn doc(&self, id: &str) -> Result<Doc> {
         Ok(self.conn.query_row(
-            "SELECT id, recording_id, title, prompt, html, model, created_at, updated_at FROM docs WHERE id = ?1",
+            "SELECT id, recording_id, title, prompt, html, model, created_at, updated_at, speakers FROM docs WHERE id = ?1",
             [id],
             Self::doc_from_row,
         )?)
@@ -1192,6 +1233,7 @@ mod tests {
                 text: "سلام".into(),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             },
             Segment {
                 id: 1,
@@ -1200,6 +1242,7 @@ mod tests {
                 text: "خداحافظ".into(),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             },
         ];
         db.replace_segments("r1", "shenava-koochik", &segs).unwrap();
@@ -1261,6 +1304,7 @@ mod tests {
             text: text.into(),
             words: vec![word(text)],
             original_text: None,
+            speaker: None,
         };
         db.replace_segments(
             "r1",
@@ -1538,6 +1582,7 @@ mod tests {
                 text: format!("s{i}"),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect();
         db.replace_segments("r1", "m", &segs).unwrap();

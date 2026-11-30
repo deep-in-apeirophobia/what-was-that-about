@@ -1196,6 +1196,7 @@ mod tests {
                 text: format!("جمله {i}"),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect()
     }

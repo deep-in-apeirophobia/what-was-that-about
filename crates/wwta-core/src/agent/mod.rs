@@ -752,6 +752,7 @@ mod tests {
                 text: t.to_string(),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect();
         db.replace_segments("uuid-a", "m", &segs).unwrap();

@@ -11,6 +11,7 @@ pub mod ggml;
 pub mod llm;
 pub mod models;
 pub mod search;
+pub mod speakers;
 pub mod text;
 pub mod types;
 

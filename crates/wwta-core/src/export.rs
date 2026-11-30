@@ -138,6 +138,7 @@ mod tests {
             text: "سلام".into(),
             words: vec![],
             original_text: None,
+            speaker: None,
         }];
         let note = Note {
             id: "n".into(),
@@ -165,6 +166,7 @@ mod tests {
             text: "سلام".into(),
             words: vec![],
             original_text: None,
+            speaker: None,
         }];
         assert_eq!(srt(&segs), "1\n00:00:01,500 --> 01:02:05,250\nسلام\n\n");
         assert!(vtt(&segs).starts_with("WEBVTT\n\n00:00:01.500 --> 01:02:05.250"));
