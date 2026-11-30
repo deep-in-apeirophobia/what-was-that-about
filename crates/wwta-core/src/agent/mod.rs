@@ -14,8 +14,11 @@ use anyhow::{anyhow, bail, Result};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::llm::{language_instruction, ChatRequest, Client, Content, Msg, Part, ToolCall, Usage};
+use crate::llm::{
+    language_instruction, ChatRequest, Client, Content, Msg, Part, ToolCall, Usage, SPEAKERS_NOTE,
+};
 use crate::text::fmt_time;
+use crate::types::Speaker;
 
 /// Compact the context once it is estimated to be larger than this many tokens.
 pub const CONTEXT_BUDGET: usize = 256_000;
@@ -664,9 +667,37 @@ pub struct RecordingFacts<'a> {
     pub segment_count: u32,
     pub has_analysis: bool,
     pub notes: usize,
+    /// Detected speakers; empty when detection hasn't run.
+    pub speakers: &'a [Speaker],
+    /// Speakers the request is limited to (empty = everyone).
+    pub scope: &'a [u32],
 }
 
 impl RecordingFacts<'_> {
+    /// What the prompt says about speakers: who they are and any limit to some of them.
+    fn speakers_text(&self) -> String {
+        if self.speakers.is_empty() {
+            return String::new();
+        }
+        let names: Vec<String> = self.speakers.iter().map(|s| s.label()).collect();
+        let mut out = format!("\n- Speakers: {}. {SPEAKERS_NOTE}", names.join(", "));
+        if !self.scope.is_empty() {
+            let only: Vec<String> = self
+                .speakers
+                .iter()
+                .filter(|s| self.scope.contains(&s.id))
+                .map(|s| s.label())
+                .collect();
+            out.push_str(&format!(
+                "\n- The user limited this to what {} said. Your tools only show their segments; \
+                 the others are hidden. Answer only from what they said, and say so when the question \
+                 needs the other speakers.",
+                only.join(", ")
+            ));
+        }
+        out
+    }
+
     fn describe(&self) -> String {
         let length = self
             .duration_sec
@@ -698,7 +729,7 @@ pub fn recording_chat_system(rec: &RecordingFacts, ai_language: &str) -> String 
          something is said; read_transcript_section reads a range of segments and read_transcript \
          reads from the start. Long transcripts come in parts of about 15 minutes, and each part \
          says where to continue; get_notes shows the user's own notes.\n\
-         - {analysis}{notes}\n\
+         - {analysis}{notes}{speakers}\n\
          - The user may attach images or voice messages; use them together with the transcript.\n\
          - Don't guess. If the recording doesn't say, tell the user.\n\n\
          How to answer:\n\
@@ -708,6 +739,7 @@ pub fn recording_chat_system(rec: &RecordingFacts, ai_language: &str) -> String 
          - Be concise. Use markdown: short paragraphs or bullet points.",
         desc = rec.describe(),
         lang = language_instruction(ai_language),
+        speakers = rec.speakers_text(),
     )
 }
 
@@ -741,7 +773,7 @@ pub fn doc_system(rec: &RecordingFacts, ai_language: &str) -> String {
     format!(
         r#"You make small, polished, interactive HTML documents that help someone explore an audio
 recording: mind maps, timelines, flashcards, quizzes, minutes, glossaries, tables… This one is
-about {desc}. {lang}
+about {desc}. {lang}{speakers}
 
 You build the doc as a file with tools. Only the draft file counts: text in your answers is not
 kept.
@@ -770,6 +802,7 @@ Guides you can load:
 {base}"#,
         desc = rec.describe(),
         lang = language_instruction(ai_language),
+        speakers = rec.speakers_text(),
         base = skills::base(),
     )
 }
@@ -940,6 +973,7 @@ mod tests {
             has_analysis: false,
             tags: vec![],
             blurb: None,
+            speaker_count: 0,
         })
         .unwrap();
         let long = "متن طولانی ".repeat(3_000);
@@ -953,6 +987,7 @@ mod tests {
                 text: t.to_string(),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect();
         db.replace_segments("uuid-a", "m", &segs).unwrap();
@@ -1712,6 +1747,8 @@ mod tests {
             segment_count: 10,
             has_analysis: false,
             notes: 0,
+            speakers: &[],
+            scope: &[],
         };
         let sys = doc_system(&facts, "fa");
         assert!(sys.contains("“t” (1:01, segments 0–9)"));

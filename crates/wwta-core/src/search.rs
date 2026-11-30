@@ -543,6 +543,7 @@ mod tests {
                 has_analysis: false,
                 tags: vec![],
                 blurb: None,
+                speaker_count: 0,
             })
             .unwrap();
         }
@@ -553,6 +554,7 @@ mod tests {
             text: t.into(),
             words: vec![],
             original_text: None,
+            speaker: None,
         };
         db.replace_segments(
             "a",
@@ -650,6 +652,7 @@ mod tests {
                 text: "x".repeat(100),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect();
         let c = chunk_segments(&segs, 300);

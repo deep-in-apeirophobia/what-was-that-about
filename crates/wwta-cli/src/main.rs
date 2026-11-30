@@ -5,6 +5,8 @@
 //! wwta convert <hf-model-dir> <out.bin> [--f16]
 //! wwta transcribe <audio> --model-file <path> --kind whisper|shenava [--cpu] [--json] [--no-dtw]
 //! wwta install <model-id> --models-dir <dir> [--f16]
+//! wwta diarize <audio> --segmentation <onnx> --embedding <onnx> [--speakers N] [--threshold T] [--window S] [--step R] [--transcript segs.json --assigned out.json]
+//!                [--dump-voices voices.json | --voices voices.json (link saved voices, no models)]
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -27,7 +29,8 @@ fn usage() -> ! {
     eprintln!(
         "usage:\n  wwta info\n  wwta decode <input> <out.wav>\n  wwta convert <hf-model-dir> <out.bin> [--f16]\n  \
          wwta transcribe <audio> --model-file <path> --kind whisper|shenava [--cpu] [--json] [--no-dtw] [--no-digits]\n  \
-         wwta install <model-id> --models-dir <dir> [--f16]"
+         wwta install <model-id> --models-dir <dir> [--f16]\n  \
+         wwta diarize <audio> --segmentation <onnx> --embedding <onnx> [--speakers N] [--threshold T] [--window S] [--step R]"
     );
     std::process::exit(2)
 }
@@ -103,6 +106,8 @@ async fn main() -> Result<()> {
         }
         #[cfg(feature = "asr")]
         Some("transcribe") => transcribe(&args).await,
+        #[cfg(feature = "asr")]
+        Some("diarize") => diarize(&args),
         _ => usage(),
     }
 }
@@ -200,6 +205,87 @@ async fn transcribe(args: &[String]) -> Result<()> {
     }
     if segs.is_empty() {
         bail!("no speech recognized");
+    }
+    Ok(())
+}
+
+/// Prints who speaks when as JSON lines `{"start", "end", "speaker"}` (speakers from 1).
+#[cfg(feature = "asr")]
+fn diarize(args: &[String]) -> Result<()> {
+    use wwta_core::asr::diarize::{DiarizeOptions, Diarizer};
+    let Some(audio) = args.get(1) else { usage() };
+    let seg = PathBuf::from(arg_value(args, "--segmentation").unwrap_or_else(|| usage()));
+    let emb = PathBuf::from(arg_value(args, "--embedding").unwrap_or_else(|| usage()));
+    let parse = |flag: &str| arg_value(args, flag).map(|v| v.parse::<f32>()).transpose();
+    let mut opts = DiarizeOptions {
+        num_speakers: arg_value(args, "--speakers")
+            .map(|v| v.parse())
+            .transpose()?,
+        ..Default::default()
+    };
+    if let Some(t) = parse("--threshold")? {
+        opts.threshold = t;
+    }
+    if let Some(t) = parse("--window-threshold")? {
+        opts.window_threshold = t;
+    }
+    if let Some(w) = parse("--window")? {
+        opts.window_secs = w;
+    }
+    if let Some(r) = parse("--step")? {
+        opts.step_ratio = r;
+    }
+    if let Some(n) = arg_value(args, "--threads") {
+        opts.threads = n.parse()?;
+    }
+    let cancel = AtomicBool::new(false);
+    let samples = wwta_core::audio::decode_to_16k_mono(&PathBuf::from(audio), &cancel, &mut |_| {})
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let secs = wwta_core::audio::duration_secs(samples.len());
+    let t = std::time::Instant::now();
+    let raw = if let Some(saved) = arg_value(args, "--voices") {
+        // re-link the voices of an earlier run (tuning the linking without the models)
+        let voices: Vec<wwta_core::speakers::WindowVoice> =
+            serde_json::from_slice(&std::fs::read(saved)?)?;
+        wwta_core::speakers::link_windows(&voices, opts.num_speakers, opts.threshold)
+    } else {
+        let mut d = Diarizer::load(&seg, &emb, &opts)?;
+        eprintln!("loaded in {:.2}s", t.elapsed().as_secs_f32());
+        let t = std::time::Instant::now();
+        let mut progress = |p: f32| eprintln!("  {:.0}%", p * 100.0);
+        if let Some(dump) = arg_value(args, "--dump-voices") {
+            let voices = d.window_voices(&samples, &opts, &cancel, &mut progress)?;
+            std::fs::write(dump, serde_json::to_vec(&voices)?)?;
+            eprintln!("voices in {:.2}s", t.elapsed().as_secs_f32());
+            wwta_core::speakers::link_windows(&voices, opts.num_speakers, opts.threshold)
+        } else {
+            d.run(&samples, &opts, &cancel, &mut progress)?
+        }
+    };
+    let el = t.elapsed().as_secs_f64();
+    let turns = wwta_core::speakers::normalize_turns(&raw);
+    let n = turns.iter().map(|t| t.speaker).max().unwrap_or(0);
+    eprintln!(
+        "diarized {secs:.1}s in {el:.2}s ({:.1}x realtime), {n} speakers, {} turns",
+        secs / el.max(1e-3),
+        turns.len()
+    );
+    for t in &turns {
+        println!("{}", serde_json::to_string(t)?);
+    }
+    // segments from `wwta transcribe --json`, given their speakers (split where needed)
+    if let (Some(input), Some(output)) = (
+        arg_value(args, "--transcript"),
+        arg_value(args, "--assigned"),
+    ) {
+        let segs: Vec<wwta_core::types::Segment> = serde_json::from_slice(&std::fs::read(input)?)?;
+        let n = segs.len();
+        let (segs, _) = wwta_core::speakers::assign(segs, &turns, true);
+        eprintln!(
+            "{n} segments, {} after splitting at speaker changes",
+            segs.len()
+        );
+        std::fs::write(output, serde_json::to_vec_pretty(&segs)?)?;
     }
     Ok(())
 }

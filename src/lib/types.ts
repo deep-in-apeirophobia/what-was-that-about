@@ -2,7 +2,8 @@
 // Field names are camelCase on the wire (serde `rename_all = "camelCase"`).
 // Keep this file in sync with `crates/wwta-core/src/types.rs`.
 
-export type EngineKind = "whisper" | "shenava";
+/** "diarization" is the speaker detection model, not a speech recognizer. */
+export type EngineKind = "whisper" | "shenava" | "diarization";
 
 export type ModelStatus =
   | "notInstalled"
@@ -91,6 +92,8 @@ export interface Recording {
   tags: string[];
   /** Short AI summary (first paragraph), or null. */
   blurb: string | null;
+  /** Speakers found by speaker detection (0 when it hasn't run). */
+  speakerCount: number;
 }
 
 export interface Word {
@@ -109,6 +112,25 @@ export interface Segment {
   words: Word[];
   /** What speech recognition produced, when an AI fix changed `text`. */
   originalText?: string | null;
+  /** Who speaks (a `Speaker` id), once speaker detection has run. */
+  speaker?: number | null;
+}
+
+/** One voice in a recording, found by speaker detection. Speakers are stored as time
+ *  ranges, so they survive edits, AI fixes and re-transcription. */
+export interface Speaker {
+  /** 1, 2, 3… in order of first appearance. */
+  id: number;
+  /** Set by the user; empty means "Speaker {id}". */
+  name: string;
+  /** Seconds of speech attributed to this speaker. */
+  talkSec: number;
+}
+
+/** Result of a speaker edit: the new speaker list and the sentences whose speaker changed. */
+export interface SpeakerEdit {
+  speakers: Speaker[];
+  changed: Segment[];
 }
 
 export interface Chapter {
@@ -211,6 +233,8 @@ export interface Doc {
   model: string;
   createdAt: string;
   updatedAt: string;
+  /** Speakers the doc is limited to (it only sees their sentences); empty = everyone. */
+  speakers: number[];
 }
 
 /** Palette keys for note colors (the UI maps them to theme colors). */
@@ -240,6 +264,8 @@ export interface RecordingDetail {
   segments: Segment[];
   /** User notes, sorted by start time. */
   notes: Note[];
+  /** Speakers found by speaker detection, by id; empty when it hasn't run. */
+  speakers: Speaker[];
   analysis: Analysis | null;
   docs: Doc[];
   /** Ask conversations about this recording, most recent first. */
@@ -274,6 +300,17 @@ export interface TranscriptionProgress {
   message: string | null;
   /** Newly finalized segments since the last event (live preview). */
   newSegments: Segment[];
+}
+
+export type SpeakerStage = "queued" | "decoding" | "loading" | "detecting" | "saving" | "done" | "error" | "cancelled";
+
+/** Event `speakers://progress`: speaker detection of one recording. */
+export interface SpeakerProgress {
+  recordingId: string;
+  stage: SpeakerStage;
+  /** 0..1 while detecting */
+  progress: number;
+  message: string | null;
 }
 
 /** Event `transcript://fix-progress` — one batch of an AI transcript fix finished. */
@@ -342,6 +379,8 @@ export interface Settings {
   preciseWordTimings: boolean;
   /** Automatically run AI analysis after a transcription finishes (needs API key). */
   autoAnalyze: boolean;
+  /** Detect speakers after each transcription (when the speaker detection model is installed). */
+  detectSpeakers: boolean;
   /** Anonymous usage statistics (PostHog): counts, models, formats, durations. Never content. */
   analyticsEnabled: boolean;
   /** Crash and error reports (Sentry). Turning it on takes effect after a restart. */

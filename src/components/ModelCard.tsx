@@ -10,6 +10,7 @@ import {
   FolderInput,
   Gpu,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import type { ModelInfo, ModelProgress } from "../lib/types";
@@ -110,7 +111,7 @@ export function ModelCard({ model, recommended }: { model: ModelInfo; recommende
             model.engine === "whisper" ? "bg-accent-soft text-accent" : "bg-ok-soft text-ok",
           )}
         >
-          {model.engine === "whisper" ? <Gpu className="size-5" /> : <Cpu className="size-5" />}
+          {model.engine === "whisper" ? <Gpu className="size-5" /> : model.engine === "diarization" ? <Users className="size-5" /> : <Cpu className="size-5" />}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -122,7 +123,9 @@ export function ModelCard({ model, recommended }: { model: ModelInfo; recommende
           <dl className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-faint">
             <div>
               <dt className="inline">Engine: </dt>
-              <dd className="inline text-muted">{model.engine === "whisper" ? "whisper.cpp" : "Shenava (ONNX)"}</dd>
+              <dd className="inline text-muted">
+                {model.engine === "whisper" ? "whisper.cpp" : model.engine === "diarization" ? "sherpa-onnx (pyannote + CAM++)" : "Shenava (ONNX)"}
+              </dd>
             </div>
             <div>
               <dt className="inline">License: </dt>

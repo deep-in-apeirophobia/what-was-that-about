@@ -33,9 +33,15 @@ export function DocFrame({ doc, title, onEscape }: { doc: Doc; title: string; on
     () =>
       src ? undefined : buildDocSrcdoc(
         doc.html,
-        bridgeDataFrom({ ...detail.recording, id, title: recTitle, durationSec: duration }, detail.segments, detail.analysis),
+        bridgeDataFrom(
+          { ...detail.recording, id, title: recTitle, durationSec: duration },
+          detail.segments,
+          detail.analysis,
+          detail.speakers,
+          doc.speakers ?? [],
+        ),
       ),
-    [src, doc.html, id, recTitle, duration, detail.segments, detail.analysis],
+    [src, doc.html, doc.speakers, id, recTitle, duration, detail.segments, detail.analysis, detail.speakers],
   );
 
   useEffect(() => {

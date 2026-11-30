@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::context::estimate_tokens;
 use crate::text::fmt_time;
-use crate::types::{Analysis, Chapter, LlmModelInfo, Segment, Tag};
+use crate::types::{Analysis, Chapter, LlmModelInfo, Segment, Speaker, Tag};
 
 pub const BASE_URL: &str = "https://openrouter.ai/api/v1";
 
@@ -668,16 +668,37 @@ pub fn language_instruction(ai_language: &str) -> &'static str {
     }
 }
 
-/// One transcript line with its stable id: `[12] (03:21) text`.
-pub fn transcript_line(s: &Segment) -> String {
-    format!("[{}] ({}) {}\n", s.id, fmt_time(s.start), s.text.trim())
+/// Speaker names by speaker id, for transcript lines; empty when speakers weren't detected.
+pub type SpeakerNames = std::collections::HashMap<u32, String>;
+
+pub fn speaker_names(speakers: &[Speaker]) -> SpeakerNames {
+    speakers.iter().map(|s| (s.id, s.label())).collect()
 }
 
-/// Transcript lines with stable ids: `[12] (03:21) text`.
-pub fn transcript_lines(segs: &[Segment], max_chars: usize) -> String {
+/// `Name: ` before a segment's text, when its speaker is known.
+pub fn speaker_prefix(s: &Segment, names: &SpeakerNames) -> String {
+    s.speaker
+        .and_then(|id| names.get(&id))
+        .map(|n| format!("{n}: "))
+        .unwrap_or_default()
+}
+
+/// One transcript line with its stable id: `[12] (03:21) Sara: text`.
+pub fn transcript_line(s: &Segment, names: &SpeakerNames) -> String {
+    format!(
+        "[{}] ({}) {}{}\n",
+        s.id,
+        fmt_time(s.start),
+        speaker_prefix(s, names),
+        s.text.trim()
+    )
+}
+
+/// Transcript lines with stable ids: `[12] (03:21) Sara: text`.
+pub fn transcript_lines(segs: &[Segment], names: &SpeakerNames, max_chars: usize) -> String {
     let mut out = String::new();
     for s in segs {
-        let line = transcript_line(s);
+        let line = transcript_line(s, names);
         if out.len() + line.len() > max_chars {
             out.push_str("[…transcript truncated…]\n");
             break;
@@ -696,9 +717,9 @@ pub struct TranscriptText {
 }
 
 impl TranscriptText {
-    pub fn full(segs: &[Segment]) -> Self {
+    pub fn full(segs: &[Segment], names: &SpeakerNames) -> Self {
         Self {
-            text: transcript_lines(segs, usize::MAX),
+            text: transcript_lines(segs, names, usize::MAX),
             condensed: false,
         }
     }
@@ -712,6 +733,10 @@ pub fn section_heading(first_id: u32, last_id: u32, start: f64, end: f64) -> Str
         fmt_time(end)
     )
 }
+
+/// Explains the `Name: ` prefix of transcript lines.
+pub const SPEAKERS_NOTE: &str = "A name and a colon at the start of a line (like \"Sara: \") is the person speaking, \
+found by automatic speaker detection, which can be wrong; unnamed speakers are \"Speaker 1\", \"Speaker 2\"…";
 
 const CONDENSED_NOTE: &str = "The transcript is too long to include in full, so it was condensed: under each \
 \"### [first–last] time\" heading are notes on that stretch of segments, each line ending with the segment ids it \
@@ -742,8 +767,13 @@ pub fn analysis_messages(
            \"questions\": array of 3-5 questions a listener might want to ask about this recording\n\
          }}\n\
          Segment ids are the numbers in square brackets. Use only ids that exist. Tag names should be short (1-3 words) \
-         and reusable across recordings (prefer general topics over one-off phrases).{condensed}",
+         and reusable across recordings (prefer general topics over one-off phrases).{speakers}{condensed}",
         lang = language_instruction(ai_language),
+        speakers = if segs.iter().any(|s| s.speaker.is_some()) {
+            format!("\n\n{SPEAKERS_NOTE} Say who said what when it matters.")
+        } else {
+            String::new()
+        },
         condensed = if transcript.condensed {
             format!("\n\n{CONDENSED_NOTE} Use those ids for chapters and tags.")
         } else {
@@ -1112,9 +1142,9 @@ const FIX_SYSTEM: &str = "You proofread automatic speech recognition (ASR) trans
     Respond with ONE JSON object and nothing else: {\"fixes\": [{\"id\": 12, \"text\": \"the complete corrected \
     text of segment 12\"}]}. List only the segments you changed; reply {\"fixes\": []} if none need changes.";
 
-fn id_lines(segs: &[Segment]) -> String {
+fn id_lines(segs: &[Segment], names: &SpeakerNames) -> String {
     segs.iter()
-        .map(|s| format!("[{}] {}\n", s.id, s.text.trim()))
+        .map(|s| format!("[{}] {}{}\n", s.id, speaker_prefix(s, names), s.text.trim()))
         .collect()
 }
 
@@ -1124,6 +1154,7 @@ pub fn fix_messages(
     title: &str,
     summary: Option<&str>,
     segs: &[Segment],
+    names: &SpeakerNames,
     batch: std::ops::Range<usize>,
 ) -> Vec<Msg> {
     let mut user = format!("Recording: {title}\n");
@@ -1137,20 +1168,25 @@ pub fn fix_messages(
     if !before.is_empty() {
         user.push_str(&format!(
             "\nContext before (don't correct):\n{}",
-            id_lines(before)
+            id_lines(before, names)
         ));
     }
     user.push_str(&format!(
         "\nSegments to correct:\n{}",
-        id_lines(&segs[batch])
+        id_lines(&segs[batch], names)
     ));
     if !after.is_empty() {
         user.push_str(&format!(
             "\nContext after (don't correct):\n{}",
-            id_lines(after)
+            id_lines(after, names)
         ));
     }
-    vec![Msg::system(FIX_SYSTEM), Msg::user(user)]
+    let system = if names.is_empty() {
+        FIX_SYSTEM.to_string()
+    } else {
+        format!("{FIX_SYSTEM}\n\nA name and a colon after the id (like \"[12] Sara: \") says who speaks; it is not part of the text: never return it.")
+    };
+    vec![Msg::system(system), Msg::user(user)]
 }
 
 /// A correction is a small edit of the segment, not a rewrite or a dropped sentence.
@@ -1162,7 +1198,11 @@ fn plausible_fix(old: &str, new: &str) -> bool {
 /// The model's corrections for `batch` as `(segment id, current text, corrected text)`.
 /// Drops ids outside the batch, empty texts, implausible rewrites and changes that only
 /// touch whitespace (nothing to show for those).
-pub fn parse_fixes(v: &Value, batch: &[Segment]) -> Vec<(u32, String, String)> {
+pub fn parse_fixes(
+    v: &Value,
+    batch: &[Segment],
+    names: &SpeakerNames,
+) -> Vec<(u32, String, String)> {
     let echoed_id = Regex::new(r"^\[\d+\]\s*").unwrap();
     let items = v["fixes"].as_array().or_else(|| v.as_array());
     let mut out: Vec<(u32, String, String)> = Vec::new();
@@ -1174,6 +1214,12 @@ pub fn parse_fixes(v: &Value, batch: &[Segment]) -> Vec<(u32, String, String)> {
             continue;
         };
         let new = echoed_id.replace(text.trim(), "").trim().to_string();
+        // the speaker label echoed back
+        let who = speaker_prefix(seg, names);
+        let new = match new.strip_prefix(who.trim_end()) {
+            Some(rest) if !who.is_empty() => rest.trim().to_string(),
+            _ => new,
+        };
         let old = seg.text.trim();
         let same_words = new.split_whitespace().eq(old.split_whitespace());
         if same_words || !plausible_fix(old, &new) || out.iter().any(|f| f.0 == id) {
@@ -1197,6 +1243,7 @@ mod tests {
                 text: format!("جمله {i}"),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect()
     }
@@ -1424,14 +1471,28 @@ mod tests {
             Content::Text(t) => t.clone(),
             Content::Parts(_) => panic!("fix prompts are plain text"),
         };
-        let user = text(&fix_messages("t", Some("خلاصه"), &s, b[1].clone())[1]);
+        let none = SpeakerNames::new();
+        let user = text(&fix_messages("t", Some("خلاصه"), &s, &none, b[1].clone())[1]);
         assert!(user.contains("خلاصه"));
         assert!(user.contains(
             "Context before (don't correct):\n[77] جمله 77\n[78] جمله 78\n[79] جمله 79\n"
         ));
         assert!(user.contains("Segments to correct:\n[80] جمله 80\n"));
         assert!(user.contains("Context after (don't correct):\n[160] جمله 160\n"));
-        assert!(!text(&fix_messages("t", None, &s, b[0].clone())[1]).contains("Context before"));
+        assert!(
+            !text(&fix_messages("t", None, &s, &none, b[0].clone())[1]).contains("Context before")
+        );
+        assert!(
+            !text(&fix_messages("t", None, &s, &none, b[0].clone())[0]).contains("says who speaks")
+        );
+
+        // with speakers, lines say who speaks and the model is told not to return the name
+        let mut s = s;
+        s[80].speaker = Some(2);
+        let names = SpeakerNames::from([(2, "Sara".to_string())]);
+        let m = fix_messages("t", None, &s, &names, b[1].clone());
+        assert!(text(&m[1]).contains("[80] Sara: جمله 80\n[81] جمله 81\n"));
+        assert!(text(&m[0]).contains("never return it"));
     }
 
     #[test]
@@ -1450,18 +1511,36 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            parse_fixes(&v, &batch),
+            parse_fixes(&v, &batch, &SpeakerNames::new()),
             vec![(1, "جمله 1".to_string(), "جمله یک".to_string())]
         );
         let bare: Value = serde_json::from_str(r#"[{"id":0,"text":"جمله ۰"}]"#).unwrap();
-        assert_eq!(parse_fixes(&bare, &batch).len(), 1);
-        assert!(parse_fixes(&serde_json::json!({"fixes": []}), &batch).is_empty());
+        assert_eq!(parse_fixes(&bare, &batch, &SpeakerNames::new()).len(), 1);
+        assert!(parse_fixes(
+            &serde_json::json!({"fixes": []}),
+            &batch,
+            &SpeakerNames::new()
+        )
+        .is_empty());
+        // an echoed speaker label is not part of the fix
+        let mut batch = batch;
+        batch[1].speaker = Some(1);
+        let names = SpeakerNames::from([(1, "Sara".to_string())]);
+        let echoed = serde_json::json!({"fixes": [{"id": 1, "text": "[1] Sara: جمله یک"}]});
+        assert_eq!(parse_fixes(&echoed, &batch, &names)[0].2, "جمله یک");
     }
 
     #[test]
     fn transcript_lines_truncate() {
-        let t = transcript_lines(&segs(3), 1000);
+        let mut three = segs(3);
+        three[1].speaker = Some(4);
+        let names = SpeakerNames::from([(4, "Speaker 4".to_string())]);
+        let t = transcript_lines(&three, &names, 1000);
+        assert!(
+            t.contains("[1] (0:10) Speaker 4: جمله 1\n[2] (0:20) جمله 2"),
+            "{t}"
+        );
         assert!(t.starts_with("[0] (0:00) جمله 0"));
-        assert!(transcript_lines(&segs(100), 50).contains("truncated"));
+        assert!(transcript_lines(&segs(100), &names, 50).contains("truncated"));
     }
 }

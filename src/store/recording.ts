@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { PENDING_NOTE_PREFIX, compareNotes, notePreview, upsertNote } from "../lib/notes";
 import { mergeSegments } from "../lib/segments";
+import { applySpeakerEdit, pruneSelection } from "../lib/speakers";
 import type {
   Analysis,
   Doc,
@@ -12,6 +13,8 @@ import type {
   RecordingDetail,
   SearchHit,
   Segment,
+  Speaker,
+  SpeakerEdit,
   Waveform,
 } from "../lib/types";
 import { attempt, toast } from "./toasts";
@@ -90,6 +93,10 @@ interface RecordingState {
   noteEditor: NoteEditor | null;
   /** Ask the transcript to scroll to (and briefly flash) a note. */
   noteReveal: { noteId: string; nonce: number } | null;
+  /** Speakers whose sentences the transcript shows (empty = everyone). */
+  speakerFilter: number[];
+  /** While a speaker filter is set, playback skips the other speakers. */
+  playFiltered: boolean;
 
   open: (id: string) => Promise<void>;
   close: () => void;
@@ -114,6 +121,12 @@ interface RecordingState {
   setHighlightFixes: (on: boolean) => void;
   setPendingDoc: (p: { requestId: string; prompt: string } | null) => void;
   revealSegment: (segmentId: number) => void;
+  setSpeakerFilter: (ids: number[]) => void;
+  setPlayFiltered: (on: boolean) => void;
+  /** New speaker list (rename) for the open recording. */
+  setSpeakers: (recordingId: string, speakers: Speaker[]) => void;
+  /** A merge or reassignment: new speakers and the sentences whose speaker changed. */
+  applySpeakerEdit: (recordingId: string, edit: SpeakerEdit) => void;
 
   /** Open the composer for a new note (closes any other editor). */
   startNote: (draft: NoteDraft) => void;
@@ -154,6 +167,8 @@ export const useRecording = create<RecordingState>((set, get) => ({
   noteDraft: null,
   noteEditor: null,
   noteReveal: null,
+  speakerFilter: [],
+  playFiltered: false,
 
   open: async (id) => {
     if (get().id === id && get().detail) return;
@@ -172,6 +187,8 @@ export const useRecording = create<RecordingState>((set, get) => ({
       noteDraft: null,
       noteEditor: null,
       noteReveal: null,
+      speakerFilter: [],
+      playFiltered: false,
       tab: get().tab === "related" ? "overview" : get().tab,
     });
     await get().reload();
@@ -189,7 +206,8 @@ export const useRecording = create<RecordingState>((set, get) => ({
       const detail = await api.getRecording(id);
       if (!current()) return;
       const notes = [...(detail.notes ?? [])].sort(compareNotes);
-      set({ detail: { ...detail, notes }, loading: false, error: null });
+      const speakerFilter = pruneSelection(get().speakerFilter, detail.speakers ?? []);
+      set({ detail: { ...detail, notes, speakers: detail.speakers ?? [] }, speakerFilter, loading: false, error: null });
     } catch (e) {
       if (!current()) return;
       set({ loading: false, error: errorMessage(e) });
@@ -307,6 +325,21 @@ export const useRecording = create<RecordingState>((set, get) => ({
   },
   setPendingDoc: (pendingDoc) => set({ pendingDoc }),
   revealSegment: (segmentId) => set({ reveal: { segmentId, nonce: ++revealNonce } }),
+  setSpeakerFilter: (speakerFilter) => set({ speakerFilter }),
+  setPlayFiltered: (playFiltered) => set({ playFiltered }),
+  setSpeakers: (recordingId, speakers) => {
+    const { id, detail } = get();
+    if (id !== recordingId || !detail) return;
+    set({ detail: { ...detail, speakers }, speakerFilter: pruneSelection(get().speakerFilter, speakers) });
+  },
+  applySpeakerEdit: (recordingId, edit) => {
+    const { id, detail } = get();
+    if (id !== recordingId || !detail) return;
+    set({
+      detail: { ...detail, speakers: edit.speakers, segments: applySpeakerEdit(detail.segments, edit) },
+      speakerFilter: pruneSelection(get().speakerFilter, edit.speakers),
+    });
+  },
 
   // ---- notes
 

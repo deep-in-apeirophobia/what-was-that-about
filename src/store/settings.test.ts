@@ -22,6 +22,7 @@ const base: Settings = {
   persianDigits: true,
   preciseWordTimings: false,
   autoAnalyze: true,
+  detectSpeakers: false,
   analyticsEnabled: true,
   crashReportsEnabled: true,
   autoUpdate: true,

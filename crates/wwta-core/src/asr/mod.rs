@@ -1,6 +1,7 @@
 //! Speech recognition pipeline: Silero VAD -> engine (Shenava via sherpa-onnx, Whisper via
 //! whisper.cpp) -> post-processing (Persian digits, sentence splitting, ids).
 
+pub mod diarize;
 pub mod shenava;
 pub mod vad;
 pub mod whisper;
@@ -101,6 +102,7 @@ pub fn load_engine(
                 &[]
             },
         )?)),
+        ModelKind::SherpaDiarization => bail!("{} is not a speech recognition model", spec.name),
     }
 }
 

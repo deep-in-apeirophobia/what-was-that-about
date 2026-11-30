@@ -8,6 +8,9 @@ use std::borrow::Cow;
 use serde_json::json;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{AppHandle, Manager};
+use wwta_core::llm::speaker_names;
+use wwta_core::speakers::{in_scope, note_in_scope, scoped_analysis};
+use wwta_core::types::{Analysis, Doc, Note, Recording, Segment, Speaker};
 
 use crate::state::AppState;
 
@@ -33,6 +36,7 @@ window.WWTA = (function () {
     segments: data.segments,
     analysis: data.analysis,
     notes: data.notes || [],
+    speakers: data.speakers || [],
     seek: function (t) { var n = Number(t); if (isFinite(n) && n >= 0) post({ type: "wwta:seek", time: n }); },
     play: function () { post({ type: "wwta:play" }); },
     pause: function () { post({ type: "wwta:pause" }); },
@@ -92,13 +96,16 @@ pub fn handle(app: &AppHandle, req: Request<Vec<u8>>) -> Response<Cow<'static, [
     let segs = db.segments(&doc.recording_id).unwrap_or_default();
     let analysis = db.analysis(&doc.recording_id).ok().flatten();
     let notes = db.notes(&doc.recording_id).unwrap_or_default();
+    let speakers = db.speakers(&doc.recording_id).unwrap_or_default();
     drop(db);
-    let data = json!({
-        "recording": rec.as_ref().map(|r| json!({ "id": r.id, "title": r.title, "durationSec": r.duration_sec })),
-        "segments": segs.iter().map(|s| json!({ "id": s.id, "start": s.start, "end": s.end, "text": s.text })).collect::<Vec<_>>(),
-        "analysis": analysis,
-        "notes": notes.iter().map(|n| json!({ "start": n.start, "end": n.end, "body": n.body, "color": n.color })).collect::<Vec<_>>(),
-    });
+    let data = bridge_data(
+        &doc,
+        rec.as_ref(),
+        &segs,
+        analysis.as_ref(),
+        &notes,
+        &speakers,
+    );
     state.analytics.capture(
         "doc viewed",
         serde_json::json!({ "doc_chars": doc.html.len() }),
@@ -106,9 +113,133 @@ pub fn handle(app: &AppHandle, req: Request<Vec<u8>>) -> Response<Cow<'static, [
     respond(StatusCode::OK, inject(&doc.html, &data))
 }
 
+/// What a doc reads through `window.WWTA`. A doc limited to some speakers gets only their
+/// segments, the notes on them and the chapter titles (the same limit the AI had while
+/// writing it).
+pub fn bridge_data(
+    doc: &Doc,
+    rec: Option<&Recording>,
+    segs: &[Segment],
+    analysis: Option<&Analysis>,
+    notes: &[Note],
+    speakers: &[Speaker],
+) -> serde_json::Value {
+    let scope = &doc.speakers;
+    let names = speaker_names(speakers);
+    let analysis = match analysis {
+        Some(a) if !scope.is_empty() => Some(scoped_analysis(a)),
+        a => a.cloned(),
+    };
+    json!({
+        "recording": rec.map(|r| json!({ "id": r.id, "title": r.title, "durationSec": r.duration_sec })),
+        "segments": segs
+            .iter()
+            .filter(|s| in_scope(scope, s))
+            .map(|s| json!({
+                "id": s.id,
+                "start": s.start,
+                "end": s.end,
+                "text": s.text,
+                "speaker": s.speaker.and_then(|id| names.get(&id)),
+            }))
+            .collect::<Vec<_>>(),
+        "speakers": speakers
+            .iter()
+            .filter(|s| scope.is_empty() || scope.contains(&s.id))
+            .map(|s| json!({ "id": s.id, "name": s.label() }))
+            .collect::<Vec<_>>(),
+        "analysis": analysis,
+        "notes": notes
+            .iter()
+            .filter(|n| note_in_scope(scope, segs, n.start, n.end))
+            .map(|n| json!({ "start": n.start, "end": n.end, "body": n.body, "color": n.color }))
+            .collect::<Vec<_>>(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_docs_only_see_their_speakers() {
+        let seg = |id: u32, speaker: Option<u32>, text: &str| Segment {
+            id,
+            start: id as f64 * 10.0,
+            end: id as f64 * 10.0 + 9.0,
+            text: text.into(),
+            words: vec![],
+            original_text: None,
+            speaker,
+        };
+        let segs = [
+            seg(0, Some(1), "mine"),
+            seg(1, Some(2), "theirs"),
+            seg(2, None, "unknown"),
+        ];
+        let speakers = [
+            Speaker {
+                id: 1,
+                name: "Sara".into(),
+                talk_sec: 9.0,
+            },
+            Speaker {
+                id: 2,
+                name: String::new(),
+                talk_sec: 9.0,
+            },
+        ];
+        let note = |start: f64, body: &str| Note {
+            id: body.into(),
+            recording_id: "r".into(),
+            start,
+            end: start + 5.0,
+            body: body.into(),
+            color: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let notes = [note(1.0, "on mine"), note(11.0, "on theirs")];
+        let analysis = Analysis {
+            summary: "everything".into(),
+            chapters: vec![wwta_core::types::Chapter {
+                title: "Intro".into(),
+                summary: "about theirs".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut doc = Doc {
+            id: "d".into(),
+            recording_id: "r".into(),
+            title: String::new(),
+            prompt: String::new(),
+            html: String::new(),
+            model: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            speakers: vec![],
+        };
+        let all = bridge_data(&doc, None, &segs, Some(&analysis), &notes, &speakers);
+        assert_eq!(all["segments"].as_array().unwrap().len(), 3);
+        assert_eq!(all["segments"][0]["speaker"], "Sara");
+        assert_eq!(all["segments"][1]["speaker"], "Speaker 2");
+        assert!(all["segments"][2]["speaker"].is_null());
+        assert_eq!(all["analysis"]["summary"], "everything");
+        assert_eq!(all["notes"].as_array().unwrap().len(), 2);
+
+        doc.speakers = vec![1];
+        let mine = bridge_data(&doc, None, &segs, Some(&analysis), &notes, &speakers);
+        let text = mine.to_string();
+        assert_eq!(mine["segments"].as_array().unwrap().len(), 1);
+        assert!(
+            !text.contains("theirs") && !text.contains("everything") && !text.contains("unknown"),
+            "{text}"
+        );
+        assert_eq!(mine["analysis"]["chapters"][0]["title"], "Intro");
+        assert_eq!(mine["speakers"], json!([{ "id": 1, "name": "Sara" }]));
+        assert_eq!(mine["notes"][0]["body"], "on mine");
+    }
 
     #[test]
     fn injects_after_head_and_escapes_script_breakouts() {

@@ -21,6 +21,8 @@ pub enum ModelKind {
     SherpaNemoCtc,
     /// Hugging Face Whisper checkpoint converted locally to whisper.cpp GGML
     WhisperHf,
+    /// sherpa-onnx speaker diarization: pyannote segmentation + speaker embedding ONNX
+    SherpaDiarization,
 }
 
 #[derive(Debug, Clone)]
@@ -56,6 +58,16 @@ const TARANEH_REPO: &str = "areffarhadi/Taraneh-WLarge";
 const TARANEH_REV: &str = "876da71621f711fbd41e63310c166614caef0b31";
 const SHENAVA_REPO: &str = "Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx";
 const SHENAVA_REV: &str = "8ec923790853cc3e516cbca048dfb8a5b10592d5";
+const PYANNOTE_REPO: &str = "csukuangfj/sherpa-onnx-pyannote-segmentation-3-0";
+const PYANNOTE_REV: &str = "9403a6902bb58e3d5ae8c7e77c3422de279db2e0";
+const EMBEDDING_REPO: &str = "csukuangfj/speaker-embedding-models";
+const EMBEDDING_REV: &str = "a8055d6daef723a6a4ecf4de233708575bf4994f";
+
+/// Id of the speaker detection model (not a speech recognizer).
+pub const SPEAKERS_MODEL_ID: &str = "speaker-detection";
+/// Files of the speaker detection model on disk.
+pub const SEGMENTATION_FILE: &str = "pyannote-segmentation-3.0.onnx";
+pub const EMBEDDING_FILE: &str = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx";
 
 pub fn catalog() -> Vec<ModelSpec> {
     vec![
@@ -114,7 +126,62 @@ pub fn catalog() -> Vec<ModelSpec> {
             disk_bytes: 458_831_485,
             alignment_heads: &[],
         },
+        ModelSpec {
+            id: SPEAKERS_MODEL_ID,
+            name: "Speaker detection",
+            engine: EngineKind::Diarization,
+            kind: ModelKind::SherpaDiarization,
+            description: "Finds who speaks when, so the transcript shows a speaker on every \
+                sentence. Two small models run on the CPU: pyannote segmentation-3.0 (CNRS, MIT) \
+                spots voices in a sliding window, and 3D-Speaker CAM++ (Alibaba DAMO, Apache-2.0, \
+                trained on VoxCeleb's 7,000 speakers) tells them apart. 36 MB download.",
+            license: "MIT + Apache-2.0",
+            recommended_for: "Who said what · CPU",
+            homepage: "https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/index.html",
+            files: vec![
+                FileSpec {
+                    name: SEGMENTATION_FILE,
+                    url: hf(PYANNOTE_REPO, PYANNOTE_REV, "model.onnx"),
+                    size: 5_992_913,
+                    sha256: Some("220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"),
+                },
+                FileSpec {
+                    name: EMBEDDING_FILE,
+                    url: hf(EMBEDDING_REPO, EMBEDDING_REV, EMBEDDING_FILE),
+                    size: 29_596_979,
+                    sha256: Some("98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"),
+                },
+            ],
+            disk_bytes: 35_589_892,
+            alignment_heads: &[],
+        },
     ]
+}
+
+impl ModelSpec {
+    /// A speech recognizer (as opposed to the speaker detection model).
+    pub fn is_speech(&self) -> bool {
+        self.engine != EngineKind::Diarization
+    }
+}
+
+/// The installed speaker detection model: (segmentation, embedding) files.
+pub fn speaker_model_files(models_root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let m = read_manifest(models_root, SPEAKERS_MODEL_ID)?;
+    let dir = ModelPaths::new(models_root, SPEAKERS_MODEL_ID).dir;
+    let emb = m.extra_files.first()?;
+    Some((dir.join(&m.model_file), dir.join(emb)))
+}
+
+fn diarization_manifest(manual: bool) -> InstalledManifest {
+    InstalledManifest {
+        version: 1,
+        model_file: SEGMENTATION_FILE.into(),
+        extra_files: vec![EMBEDDING_FILE.into()],
+        format: "onnx".into(),
+        installed_at: crate::types::now_iso(),
+        manual,
+    }
 }
 
 pub fn spec(id: &str) -> Option<ModelSpec> {
@@ -178,6 +245,11 @@ fn manual_instructions(spec: &ModelSpec) -> String {
              both files. No internet connection is needed for the import.",
             spec.homepage.replace("Shenava-Koochik-v1.0", "Shenava-Koochik-v1.0-sherpa-onnx")
         ),
+        ModelKind::SherpaDiarization => "Download both files from the links below on any \
+             computer, then click **Import files…** and select them. The app recognizes them by \
+             their content, so the names don't matter. No internet connection is needed for the \
+             import."
+            .into(),
         ModelKind::WhisperHf => format!(
             "Download `config.json`, `vocab.json`, `model.safetensors.index.json` and both \
              `model-0000X-of-00002.safetensors` files from the links below (or the \
@@ -414,7 +486,7 @@ pub async fn install(
     let client = http_client()?;
     let total: u64 = spec.files.iter().map(|f| f.size).sum();
     let target_dir = match spec.kind {
-        ModelKind::SherpaNemoCtc => paths.dir.clone(),
+        ModelKind::SherpaNemoCtc | ModelKind::SherpaDiarization => paths.dir.clone(),
         ModelKind::WhisperHf => paths.source_dir(),
     };
     let mut done = 0u64;
@@ -446,6 +518,9 @@ pub async fn install(
                     manual: false,
                 },
             )?;
+        }
+        ModelKind::SherpaDiarization => {
+            write_manifest(models_root, spec.id, &diarization_manifest(false))?;
         }
         ModelKind::WhisperHf => {
             let src = paths.source_dir();
@@ -570,6 +645,36 @@ pub fn import_files(
                     manual: true,
                 },
             )?;
+            Ok(())
+        }
+        ModelKind::SherpaDiarization => {
+            // recognized by size and checksum, whatever the files are called
+            for f in &spec.files {
+                let found = paths_in
+                    .iter()
+                    .filter(|p| std::fs::metadata(p).map(|m| m.len()).ok() == Some(f.size))
+                    .find(|p| {
+                        progress(ModelProgress {
+                            model_id: spec.id.into(),
+                            stage: ModelProgressStage::Verifying,
+                            file: Some(f.name.into()),
+                            done_bytes: 0,
+                            total_bytes: f.size,
+                            message: Some("Checking file integrity…".into()),
+                        });
+                        f.sha256.is_none_or(|h| {
+                            sha256_file(p, cancel).is_ok_and(|got| got == h)
+                        })
+                    })
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "{} is missing from the selection, or the file is incomplete or corrupted",
+                            f.name
+                        )
+                    })?;
+                copy_into(found, &paths.dir.join(f.name))?;
+            }
+            write_manifest(models_root, spec.id, &diarization_manifest(true))?;
             Ok(())
         }
         ModelKind::WhisperHf => {
@@ -700,6 +805,9 @@ mod tests {
         assert!(c
             .iter()
             .any(|m| m.id == "shenava-koochik" && m.engine == EngineKind::Shenava));
+        assert!(c
+            .iter()
+            .any(|m| m.id == SPEAKERS_MODEL_ID && !m.is_speech()));
         for m in c {
             assert!(m
                 .files
@@ -739,6 +847,59 @@ mod tests {
             model_info(root.path(), &spec, None).status,
             ModelStatus::NotInstalled
         );
+    }
+
+    #[test]
+    fn manual_import_speaker_model_checks_files() {
+        let root = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        let mut spec = spec(SPEAKERS_MODEL_ID).unwrap();
+        // stand-in files with the right sizes and checksums
+        let bodies = [b"segmentation".to_vec(), b"embedding model".to_vec()];
+        let mut paths = vec![];
+        for (f, body) in spec.files.iter_mut().zip(&bodies) {
+            f.size = body.len() as u64;
+            let h = format!("{:x}", Sha256::digest(body));
+            f.sha256 = Some(Box::leak(h.into_boxed_str()));
+            // named differently from the catalog: found by content
+            let p = src.path().join(format!("download-{}", f.size));
+            std::fs::write(&p, body).unwrap();
+            paths.push(p);
+        }
+        let cancel = AtomicBool::new(false);
+        let err = import_files(
+            root.path(),
+            &spec,
+            &paths[..1],
+            ggml::OutType::Q8_0,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains(EMBEDDING_FILE), "{err}");
+        std::fs::write(&paths[1], b"embedding modeX").unwrap();
+        assert!(import_files(
+            root.path(),
+            &spec,
+            &paths,
+            ggml::OutType::Q8_0,
+            &cancel,
+            &mut |_| {}
+        )
+        .is_err());
+        std::fs::write(&paths[1], &bodies[1]).unwrap();
+        import_files(
+            root.path(),
+            &spec,
+            &paths,
+            ggml::OutType::Q8_0,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap();
+        let (seg, emb) = speaker_model_files(root.path()).unwrap();
+        assert_eq!(std::fs::read(seg).unwrap(), bodies[0]);
+        assert_eq!(std::fs::read(emb).unwrap(), bodies[1]);
     }
 
     #[test]

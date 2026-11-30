@@ -1,5 +1,5 @@
-//! Background transcription queue. One job runs at a time (ASR saturates the CPU/GPU);
-//! the loaded engine is cached between jobs so large models load once.
+//! Background transcription queue. One job runs at a time (ASR and speaker detection
+//! saturate the CPU/GPU); the loaded engine is cached between jobs so large models load once.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -9,19 +9,45 @@ use std::sync::{Arc, Mutex, TryLockError};
 
 use anyhow::{anyhow, bail, Result};
 use tauri::{AppHandle, Emitter, Manager};
+use wwta_core::asr::diarize::{DiarizeOptions, Diarizer};
 use wwta_core::asr::{self, Engine, TranscribeOptions};
 use wwta_core::audio::{self, DecodeError};
 use wwta_core::models::{self, ModelSpec};
 use wwta_core::types::{
-    EngineKind, RecordingStatus, Segment, Settings, TranscriptionProgress, TranscriptionStage,
+    EngineKind, RecordingStatus, Segment, Settings, SpeakerProgress, SpeakerStage,
+    TranscriptionProgress, TranscriptionStage,
 };
 
 use crate::events;
 use crate::state::AppState;
 
+pub enum JobKind {
+    Transcribe {
+        model_id: String,
+    },
+    /// Speaker detection on an already transcribed recording.
+    Speakers {
+        num_speakers: Option<u32>,
+    },
+}
+
 pub struct Job {
     pub recording_id: String,
-    pub model_id: String,
+    pub kind: JobKind,
+}
+
+/// Queue key of a recording's speaker detection (transcriptions use the recording id).
+pub fn speakers_key(id: &str) -> String {
+    format!("speakers:{id}")
+}
+
+impl Job {
+    fn key(&self) -> String {
+        match self.kind {
+            JobKind::Transcribe { .. } => self.recording_id.clone(),
+            JobKind::Speakers { .. } => speakers_key(&self.recording_id),
+        }
+    }
 }
 
 pub struct Worker {
@@ -45,10 +71,11 @@ impl Worker {
 
     pub fn enqueue(&self, job: Job) -> Result<()> {
         let mut q = self.queue.lock().unwrap();
-        if q.contains(&job.recording_id) {
+        let key = job.key();
+        if q.contains(&key) {
             return Ok(());
         }
-        q.push_back(job.recording_id.clone());
+        q.push_back(key);
         self.tx
             .lock()
             .unwrap()
@@ -56,7 +83,8 @@ impl Worker {
             .map_err(|_| anyhow!("transcription worker stopped"))
     }
 
-    /// Returns true if the job was queued or running and is now being cancelled.
+    /// Returns true if the job was queued or running and is now being cancelled. `id` is a
+    /// recording id (transcription) or a [`speakers_key`].
     pub fn cancel(&self, id: &str) -> bool {
         let mut q = self.queue.lock().unwrap();
         if let Some(pos) = q.iter().position(|x| x == id) {
@@ -227,6 +255,7 @@ pub fn transcribe_clip(
     let opts = transcribe_options(&settings);
     let installed: Vec<(ModelSpec, std::path::PathBuf)> = models::catalog()
         .into_iter()
+        .filter(|m| m.is_speech())
         .filter_map(|m| models::model_file(&state.paths.models, m.id).map(|f| (m, f)))
         .collect();
     let pick = |prefer_light: bool| -> Option<&(ModelSpec, std::path::PathBuf)> {
@@ -289,9 +318,10 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
         .spawn(move || {
             while let Ok(job) = rx.recv() {
                 let state = app.state::<AppState>();
+                let key = job.key();
                 {
                     let mut q = state.worker.queue.lock().unwrap();
-                    match q.iter().position(|x| x == &job.recording_id) {
+                    match q.iter().position(|x| x == &key) {
                         Some(pos) => {
                             q.remove(pos);
                         }
@@ -299,8 +329,16 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                     }
                 }
                 let cancel = Arc::new(AtomicBool::new(false));
-                *state.worker.current.lock().unwrap() =
-                    Some((job.recording_id.clone(), cancel.clone()));
+                *state.worker.current.lock().unwrap() = Some((key, cancel.clone()));
+                let model_id = match &job.kind {
+                    JobKind::Transcribe { model_id } => model_id.clone(),
+                    JobKind::Speakers { num_speakers } => {
+                        let r = detect_speakers(&app, &job.recording_id, *num_speakers, None, &cancel);
+                        *state.worker.current.lock().unwrap() = None;
+                        finish_speakers(&app, &job.recording_id, r, &cancel);
+                        continue;
+                    }
+                };
                 let format = state
                     .db
                     .lock()
@@ -313,7 +351,7 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                         Ok(g) => g,
                         Err(p) => p.into_inner(),
                     };
-                    run_job(&app, &job, &cancel, &mut cache)
+                    run_job(&app, &job.recording_id, &model_id, &cancel, &mut cache)
                 };
                 *state.worker.current.lock().unwrap() = None;
                 let id = &job.recording_id;
@@ -335,7 +373,7 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                         progress(&app, id, TranscriptionStage::Cancelled, 0.0, None, vec![]);
                         state.analytics.capture(
                             "transcription cancelled",
-                            serde_json::json!({ "model": job.model_id, "format": format }),
+                            serde_json::json!({ "model": model_id, "format": format }),
                         );
                     }
                     Err(e) => {
@@ -347,12 +385,12 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                         let kind = crate::telemetry::error_kind(&msg);
                         state.analytics.capture(
                             "transcription failed",
-                            serde_json::json!({ "model": job.model_id, "format": format, "error_kind": kind }),
+                            serde_json::json!({ "model": model_id, "format": format, "error_kind": kind }),
                         );
                         crate::telemetry::report_error(
                             "transcription",
                             &msg,
-                            &[("model", job.model_id.as_str()), ("format", format.as_str())],
+                            &[("model", model_id.as_str()), ("format", format.as_str())],
                         );
                         progress(&app, id, TranscriptionStage::Error, 0.0, Some(msg), vec![]);
                     }
@@ -364,12 +402,12 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
 
 fn run_job(
     app: &AppHandle,
-    job: &Job,
+    id: &str,
+    model_id: &str,
     cancel: &Arc<AtomicBool>,
     cache: &mut CachedEngine,
 ) -> Result<()> {
     let state = app.state::<AppState>();
-    let id = job.recording_id.as_str();
     {
         let db = state.db.lock().unwrap();
         db.set_status(id, RecordingStatus::Transcribing, None)?;
@@ -380,8 +418,7 @@ fn run_job(
         Prepared::NeedsDecode => return Ok(()),
     };
 
-    let spec =
-        models::spec(&job.model_id).ok_or_else(|| anyhow!("unknown model {}", job.model_id))?;
+    let spec = models::spec(model_id).ok_or_else(|| anyhow!("unknown model {model_id}"))?;
     let model_file = models::model_file(&state.paths.models, spec.id).ok_or_else(|| {
         anyhow!(
             "{} is not installed. Install it from the Models page.",
@@ -490,6 +527,19 @@ fn run_job(
         },
         vec![],
     );
+    // Speakers before the analysis, so it can attribute what was said and segments can
+    // still be split at speaker changes.
+    if settings.detect_speakers
+        && !segments.is_empty()
+        && models::speaker_model_files(&state.paths.models).is_some()
+    {
+        // its own cancel flag: cancelling it keeps the transcript
+        let cancel = Arc::new(AtomicBool::new(false));
+        *state.worker.current.lock().unwrap() = Some((speakers_key(id), cancel.clone()));
+        let r = detect_speakers(app, id, None, Some(&samples), &cancel);
+        *state.worker.current.lock().unwrap() = None;
+        finish_speakers(app, id, r, &cancel);
+    }
     if settings.auto_analyze
         && !settings.openrouter_api_key.trim().is_empty()
         && !segments.is_empty()
@@ -503,4 +553,131 @@ fn run_job(
         });
     }
     Ok(())
+}
+
+pub fn speaker_progress(
+    app: &AppHandle,
+    id: &str,
+    stage: SpeakerStage,
+    p: f32,
+    message: Option<String>,
+) {
+    let _ = app.emit(
+        events::SPEAKER_PROGRESS,
+        SpeakerProgress {
+            recording_id: id.into(),
+            stage,
+            progress: p,
+            message,
+        },
+    );
+}
+
+/// Find who speaks when in a recording and store it. `samples` is the recording's 16 kHz
+/// audio when the caller has it (right after transcribing), otherwise it is read from the
+/// cache. Returns the number of speakers found.
+fn detect_speakers(
+    app: &AppHandle,
+    id: &str,
+    num_speakers: Option<u32>,
+    samples: Option<&[f32]>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<usize> {
+    let state = app.state::<AppState>();
+    let (seg_model, emb_model) =
+        models::speaker_model_files(&state.paths.models).ok_or_else(|| {
+            anyhow!("Speaker detection isn't installed. Install it from the Models page.")
+        })?;
+    // right after transcribing nothing refers to segment ids yet
+    let fresh_transcript = samples.is_some();
+    let owned;
+    let samples = match samples {
+        Some(s) => s,
+        None => {
+            let pcm = state.paths.pcm_path(id);
+            if !pcm.is_file() {
+                speaker_progress(app, id, SpeakerStage::Decoding, 0.0, None);
+            }
+            owned = match prepare_audio(app, id, cancel)? {
+                Prepared::Samples(s) => s,
+                Prepared::NeedsDecode => {
+                    bail!("the audio has to be decoded first; transcribe the recording again")
+                }
+            };
+            &owned
+        }
+    };
+    let settings = state.settings();
+    let opts = DiarizeOptions {
+        threads: settings.threads as i32,
+        num_speakers,
+        ..Default::default()
+    };
+    speaker_progress(app, id, SpeakerStage::Loading, 0.0, None);
+    let mut diarizer = Diarizer::load(&seg_model, &emb_model, &opts)?;
+    speaker_progress(app, id, SpeakerStage::Detecting, 0.0, None);
+    let t0 = std::time::Instant::now();
+    let raw = diarizer.run(samples, &opts, cancel, &mut |p| {
+        speaker_progress(app, id, SpeakerStage::Detecting, p, None);
+    })?;
+    // a window that was running when cancel was pressed can't be stopped; drop its result
+    if cancel.load(Ordering::Relaxed) {
+        bail!("cancelled");
+    }
+    let turns = wwta_core::speakers::normalize_turns(&raw);
+    let found = wwta_core::speakers::talk_time(&turns).len();
+    let secs = audio::duration_secs(samples.len());
+    let took = t0.elapsed().as_secs_f64();
+    log::info!("found {found} speakers in {secs:.0}s of audio in {took:.1}s");
+    state.analytics.capture(
+        "speakers detected",
+        serde_json::json!({
+            "speakers": found,
+            "count_given": num_speakers.is_some(),
+            "audio_duration_sec": secs.round(),
+            "duration_bucket": crate::telemetry::duration_bucket(secs),
+            "processing_sec": (took * 10.0).round() / 10.0,
+            "realtime_factor": if took > 0.0 { (secs / took * 10.0).round() / 10.0 } else { 0.0 },
+        }),
+    );
+    speaker_progress(app, id, SpeakerStage::Saving, 1.0, None);
+    let mut db = state.db.lock().unwrap();
+    db.set_detected_speakers(id, &turns, fresh_transcript)?;
+    events::recording_updated(app, &db, id);
+    Ok(found)
+}
+
+/// Report how speaker detection ended.
+fn finish_speakers(app: &AppHandle, id: &str, result: Result<usize>, cancel: &AtomicBool) {
+    let state = app.state::<AppState>();
+    match result {
+        Ok(n) => speaker_progress(
+            app,
+            id,
+            SpeakerStage::Done,
+            1.0,
+            Some(match n {
+                0 => "No speech was found.".into(),
+                1 => "Found 1 speaker.".into(),
+                n => format!("Found {n} speakers."),
+            }),
+        ),
+        Err(e) if cancel.load(Ordering::Relaxed) || e.to_string() == "cancelled" => {
+            speaker_progress(app, id, SpeakerStage::Cancelled, 0.0, None);
+            state
+                .analytics
+                .capture("speaker detection cancelled", serde_json::json!({}));
+        }
+        Err(e) => {
+            let msg = format!("{e:#}");
+            log::error!("speaker detection of {id} failed: {msg}");
+            let kind = crate::telemetry::error_kind(&msg);
+            state.analytics.capture(
+                "speaker detection failed",
+                serde_json::json!({ "error_kind": kind }),
+            );
+            crate::telemetry::report_error("speakers", &msg, &[]);
+            speaker_progress(app, id, SpeakerStage::Error, 0.0, Some(msg));
+        }
+    }
 }

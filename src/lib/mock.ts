@@ -23,6 +23,9 @@ import type {
   SearchHit,
   Segment,
   Settings,
+  Speaker,
+  SpeakerEdit,
+  SpeakerProgress,
   TagSummary,
   TranscriptionProgress,
   UpdateStatus,
@@ -37,6 +40,7 @@ import {
   PODCAST_LINES,
   buildPeaks,
   buildSegments,
+  mockSpeakerTurns,
   docKindFromPrompt,
   docTitle,
   hafezAnalysis,
@@ -55,6 +59,7 @@ const EV = {
   transcription: "transcription://progress",
   llm: "llm://stream",
   fix: "transcript://fix-progress",
+  speakers: "speakers://progress",
   updated: "library://recording-updated",
   deleted: "library://recording-deleted",
 };
@@ -148,6 +153,8 @@ interface RecState {
   embeddingsIndexed: boolean;
   job: { cancelled: boolean } | null;
   audioUrl: string | null;
+  speakers: Speaker[];
+  speakerJob: { cancelled: boolean } | null;
 }
 
 const BANKS: Record<Bank, { lines: string[]; seed: number }> = {
@@ -206,6 +213,7 @@ let settings: Settings = {
   persianDigits: true,
   preciseWordTimings: false,
   autoAnalyze: true,
+  detectSpeakers: false,
   analyticsEnabled: true,
   crashReportsEnabled: true,
   autoUpdate: true,
@@ -302,6 +310,7 @@ function makeRecording(partial: Partial<Recording> & Pick<Recording, "id" | "tit
     hasAnalysis: false,
     tags: [],
     blurb: null,
+    speakerCount: 0,
     ...partial,
   };
 }
@@ -317,6 +326,56 @@ function syncSummary(s: RecState): void {
   s.rec.hasAnalysis = !!s.analysis;
   s.rec.tags = s.analysis ? s.analysis.tags.slice(0, 4).map((t) => t.name) : [];
   s.rec.blurb = blurbOf(s.analysis);
+  s.rec.speakerCount = s.speakers.length;
+}
+
+/** Talk time per speaker from the transcript. */
+function withTalk(s: RecState): void {
+  for (const sp of s.speakers) {
+    sp.talkSec = s.segments.filter((x) => x.speaker === sp.id).reduce((a, x) => a + x.end - x.start, 0);
+  }
+}
+
+/** Mock detection: speakers take turns; names given earlier are kept. */
+function assignSpeakers(s: RecState, count: number): void {
+  const ids = mockSpeakerTurns(s.segments, Math.max(1, count), s.segments.length + count);
+  const names = new Map(s.speakers.map((sp) => [sp.id, sp.name]));
+  s.segments = s.segments.map((x, i) => ({ ...x, speaker: ids[i] }));
+  s.speakers = [...new Set(ids)].sort((a, b) => a - b).map((id) => ({ id, name: names.get(id) ?? "", talkSec: 0 }));
+  withTalk(s);
+}
+
+function speakerEdit(s: RecState, before: Segment[]): SpeakerEdit {
+  withTalk(s);
+  s.speakers = s.speakers.filter((sp) => s.segments.some((x) => x.speaker === sp.id));
+  const changed = s.segments.filter((x, i) => x.speaker !== before[i]?.speaker).map((x) => ({ ...x }));
+  touch(s);
+  return { speakers: s.speakers.map((sp) => ({ ...sp })), changed };
+}
+
+async function runSpeakerDetection(s: RecState, count: number | null): Promise<void> {
+  const job = { cancelled: false };
+  s.speakerJob = job;
+  const id = s.rec.id;
+  const sp = (p: Omit<SpeakerProgress, "recordingId">) => emit(EV.speakers, { recordingId: id, ...p });
+  sp({ stage: "queued", progress: 0, message: null });
+  await sleep(300);
+  sp({ stage: "loading", progress: 0, message: null });
+  await sleep(400);
+  for (let i = 1; i <= 5; i++) {
+    if (job.cancelled) {
+      s.speakerJob = null;
+      sp({ stage: "cancelled", progress: 0, message: null });
+      return;
+    }
+    sp({ stage: "detecting", progress: i / 5, message: null });
+    await sleep(350);
+  }
+  s.speakerJob = null;
+  assignSpeakers(s, count ?? (s.bank === "meeting" ? 3 : 2));
+  touch(s);
+  const n = s.speakers.length;
+  sp({ stage: "done", progress: 1, message: n === 1 ? "Found 1 speaker." : `Found ${n} speakers.` });
 }
 
 /** Lazily attach a playable (silent) audio URL once the duration is known. */
@@ -357,7 +416,12 @@ function seed(): void {
     embeddingsIndexed: true,
     job: null,
     audioUrl: null,
+    speakers: [],
+    speakerJob: null,
   };
+  assignSpeakers(meeting, 3);
+  meeting.speakers[0].name = "سارا";
+  meeting.speakers[1].name = "Reza";
   meeting.docs.push({
     id: "doc-timeline",
     recordingId: meeting.rec.id,
@@ -367,6 +431,7 @@ function seed(): void {
     model: settings.llmModel,
     createdAt: ago(60 * 48),
     updatedAt: ago(60 * 48),
+    speakers: [],
   });
   addMockThread(meeting.rec.id, "What were the main findings from the user interviews?", [
     {
@@ -460,6 +525,8 @@ function seed(): void {
     embeddingsIndexed: false,
     job: null,
     audioUrl: null,
+    speakers: [],
+    speakerJob: null,
   };
 
   // 3. Imported but not transcribed yet.
@@ -483,6 +550,8 @@ function seed(): void {
     embeddingsIndexed: false,
     job: null,
     audioUrl: null,
+    speakers: [],
+    speakerJob: null,
   };
 
   // 4. A format the backend can't decode: exercises the in-browser decode path.
@@ -504,6 +573,8 @@ function seed(): void {
     embeddingsIndexed: false,
     job: null,
     audioUrl: null,
+    speakers: [],
+    speakerJob: null,
   };
 
   for (const s of [meeting, hafez, podcast, memo]) {
@@ -675,6 +746,9 @@ async function runTranscription(s: RecState, model: ModelInfo): Promise<void> {
   s.rec.status = "ready";
   tprogress({ recordingId: id, stage: "done", progress: 1, message: null, newSegments: [] });
   touch(s);
+  if (settings.detectSpeakers && models.some((m) => m.engine === "diarization" && m.status === "ready")) {
+    await runSpeakerDetection(s, null);
+  }
 
   if (settings.autoAnalyze && settings.openrouterApiKey.trim()) {
     await sleep(1600);
@@ -1014,6 +1088,7 @@ export const handlers: Record<string, Handler> = {
       notes: s.notes.map((n) => ({ ...n })).sort(compareNotes),
       analysis: s.analysis,
       docs: [...s.docs],
+      speakers: s.speakers.map((sp) => ({ ...sp })),
       threads: threadsOf(s.rec.id),
       embeddingsIndexed: s.embeddingsIndexed,
     };
@@ -1058,6 +1133,8 @@ export const handlers: Record<string, Handler> = {
         embeddingsIndexed: false,
         job: null,
         audioUrl: null,
+        speakers: [],
+        speakerJob: null,
       };
       recs.set(s.rec.id, s);
       const r = withAudio(s);
@@ -1162,6 +1239,57 @@ export const handlers: Record<string, Handler> = {
     if (!s.segments.length) throw new Error("There's no transcript to export yet.");
     if (!["txt", "srt", "vtt", "json", "md"].includes(format)) throw new Error(`Unknown format ${format}`);
     await sleep(250);
+  },
+
+  // ---- speakers
+  detect_speakers: async (args) => {
+    const s = getRec(str(args, "id"));
+    if (!models.some((m) => m.engine === "diarization" && m.status === "ready"))
+      throw new Error("Speaker detection isn't installed yet. Install it from the Models page.");
+    if (s.speakerJob) throw new Error("speakers are already being detected in this recording");
+    const n = typeof args.numSpeakers === "number" ? args.numSpeakers : null;
+    void runSpeakerDetection(s, n);
+  },
+  cancel_speaker_detection: async (args) => {
+    const s = getRec(str(args, "id"));
+    if (s.speakerJob) s.speakerJob.cancelled = true;
+  },
+  rename_speaker: async (args) => {
+    const s = getRec(str(args, "id"));
+    const sp = s.speakers.find((x) => x.id === args.speaker);
+    if (!sp) throw new Error("speaker not found");
+    sp.name = String(args.name ?? "").trim().slice(0, 60);
+    await sleep(120);
+    return s.speakers.map((x) => ({ ...x }));
+  },
+  merge_speakers: async (args) => {
+    const s = getRec(str(args, "id"));
+    const from = Number(args.from);
+    const into = Number(args.into);
+    if (from === into) throw new Error("pick two different speakers");
+    const before = s.segments;
+    s.segments = s.segments.map((x) => (x.speaker === from ? { ...x, speaker: into } : x));
+    await sleep(150);
+    return speakerEdit(s, before);
+  },
+  set_segment_speaker: async (args) => {
+    const s = getRec(str(args, "id"));
+    const segId = Number(args.segmentId);
+    let speaker = typeof args.speaker === "number" ? args.speaker : null;
+    if (speaker == null) {
+      speaker = Math.max(0, ...s.speakers.map((x) => x.id)) + 1;
+      s.speakers.push({ id: speaker, name: "", talkSec: 0 });
+    }
+    const before = s.segments;
+    s.segments = s.segments.map((x) => (x.id === segId ? { ...x, speaker } : x));
+    await sleep(120);
+    return speakerEdit(s, before);
+  },
+  clear_speakers: async (args) => {
+    const s = getRec(str(args, "id"));
+    s.speakers = [];
+    s.segments = s.segments.map((x) => ({ ...x, speaker: null }));
+    touch(s);
   },
 
   // ---- notes
@@ -1490,6 +1618,7 @@ export const handlers: Record<string, Handler> = {
       model: settings.llmModel,
       createdAt: nowIso(),
       updatedAt: nowIso(),
+      speakers: Array.isArray(args.speakers) ? (args.speakers as number[]) : [],
     };
     s.docs.unshift(doc);
     return doc;

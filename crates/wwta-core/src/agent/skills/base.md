@@ -23,11 +23,15 @@ audio player. You build it with write_draft and edit_draft and finish with finis
 ## The WWTA bridge (already defined; don't redefine it)
 ```js
 WWTA.recording   // { id, title, durationSec }
-WWTA.segments    // [{ id, start, end, text }]  the whole transcript, times in seconds
+WWTA.segments    // [{ id, start, end, text, speaker }]  the whole transcript, times in
+                 //   seconds; speaker is the speaker's name, or null when not detected
+WWTA.speakers    // [{ id, name }]  detected speakers, [] when detection hasn't run
 WWTA.notes       // [{ start, end, body, color }]  the user's notes (markdown text)
 WWTA.analysis    // null, or { title, summary, keyPoints[], chapters[{ title, startSegment,
                  //   endSegment, start, end, summary, tags[] }], tags[{ name, description,
                  //   segments[] }], actionItems[], questions[] }
+// A doc limited to some speakers gets only their segments (and notes on them), and
+// analysis then has chapter titles and ranges only.
 WWTA.seek(seconds)                        // jump the player there and play
 WWTA.play(); WWTA.pause();
 WWTA.onTime((seconds, isPlaying) => {})   // called again and again while the audio plays

@@ -4,7 +4,10 @@ import type { ModelInfo, ModelProgress } from "../lib/types";
 import { attempt, toast } from "./toasts";
 
 interface ModelsState {
+  /** Speech recognition models. */
   models: ModelInfo[];
+  /** The speaker detection model (installed and managed like the others). */
+  speakerModel: ModelInfo | null;
   loaded: boolean;
   progress: Record<string, ModelProgress>;
   refresh: () => Promise<void>;
@@ -15,16 +18,26 @@ interface ModelsState {
   importFiles: (id: string, paths: string[]) => Promise<void>;
 }
 
-const nameOf = (models: ModelInfo[], id: string) => models.find((m) => m.id === id)?.name ?? id;
+/** Split the catalog into speech models and the speaker detection model. */
+function split(all: ModelInfo[]): Pick<ModelsState, "models" | "speakerModel"> {
+  return {
+    models: all.filter((m) => m.engine !== "diarization"),
+    speakerModel: all.find((m) => m.engine === "diarization") ?? null,
+  };
+}
+const everyModel = (s: Pick<ModelsState, "models" | "speakerModel">): ModelInfo[] =>
+  s.speakerModel ? [...s.models, s.speakerModel] : s.models;
+const nameOf = (s: Pick<ModelsState, "models" | "speakerModel">, id: string) => everyModel(s).find((m) => m.id === id)?.name ?? id;
 
 export const useModels = create<ModelsState>((set, get) => ({
   models: [],
+  speakerModel: null,
   loaded: false,
   progress: {},
 
   refresh: async () => {
     const models = await attempt("Couldn't load speech models", () => api.listModels());
-    set({ models: models ?? get().models, loaded: true });
+    set({ ...(models ? split(models) : {}), loaded: true });
   },
 
   applyProgress: (p) => {
@@ -35,23 +48,22 @@ export const useModels = create<ModelsState>((set, get) => ({
       else progress[p.modelId] = p;
       const status: ModelInfo["status"] | null =
         p.stage === "downloading" ? "downloading" : p.stage === "converting" ? "converting" : null;
-      const models = status
-        ? s.models.map((m) => (m.id === p.modelId && m.status !== status ? { ...m, status } : m))
-        : s.models;
-      return { progress, models };
+      const all = everyModel(s);
+      const changed = status ? all.map((m) => (m.id === p.modelId && m.status !== status ? { ...m, status } : m)) : all;
+      return { progress, ...split(changed) };
     });
     if (!finished) return;
-    const name = nameOf(get().models, p.modelId);
-    if (p.stage === "done") toast.success(`${name} is ready`, "You can transcribe recordings with it now.");
+    const name = nameOf(get(), p.modelId);
+    const speakers = get().speakerModel?.id === p.modelId;
+    if (p.stage === "done")
+      toast.success(`${name} is ready`, speakers ? "You can detect speakers in transcribed recordings now." : "You can transcribe recordings with it now.");
     if (p.stage === "error") toast.error(`Couldn't install ${name}`, p.message ?? "Unknown error");
     void get().refresh();
   },
 
   install: async (id) => {
-    set((s) => ({
-      models: s.models.map((m) => (m.id === id ? { ...m, status: "downloading", error: null } : m)),
-    }));
-    const ok = await attempt(`Couldn't start installing ${nameOf(get().models, id)}`, async () => {
+    set((s) => split(everyModel(s).map((m) => (m.id === id ? { ...m, status: "downloading", error: null } : m))));
+    const ok = await attempt(`Couldn't start installing ${nameOf(get(), id)}`, async () => {
       await api.installModel(id);
       return true;
     });
@@ -67,7 +79,7 @@ export const useModels = create<ModelsState>((set, get) => ({
       await api.deleteModel(id);
       return true;
     });
-    if (ok) toast.success(`${nameOf(get().models, id)} removed`);
+    if (ok) toast.success(`${nameOf(get(), id)} removed`);
     await get().refresh();
   },
 

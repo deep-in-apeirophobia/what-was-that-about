@@ -54,6 +54,8 @@ export interface ScopeChat {
   drafts: DraftAttachment[];
   /** Bumped by every change to the thread list, so slower list fetches don't undo it. */
   rev: number;
+  /** A recording's questions only see what these speakers said (empty = everyone). */
+  speakers: number[];
 }
 
 export const EMPTY_CHAT: ScopeChat = {
@@ -65,6 +67,7 @@ export const EMPTY_CHAT: ScopeChat = {
   pending: null,
   drafts: [],
   rev: 0,
+  speakers: [],
 };
 
 interface ChatsState {
@@ -86,6 +89,7 @@ interface ChatsState {
   /** Attach a voice recording (mono samples at any rate). */
   attachVoice: (scope: ChatScope, samples: Float32Array, sampleRate: number) => Promise<void>;
   discardDraft: (scope: ChatScope, key: string) => void;
+  setSpeakers: (scope: ChatScope, speakers: number[]) => void;
 }
 
 let draftSeq = 0;
@@ -194,7 +198,8 @@ export const useChats = create<ChatsState>((set, get) => {
       // the sent files leave the composer (so they can't be removed mid-answer)
       patch(scope, () => ({ pending: { requestId, threadId, question: q, attachments, drafts }, drafts: [] }));
       try {
-        const r = await api.ask(scope, threadId, q, attachments.map((a) => a.id), requestId);
+        const speakers = scope ? c.speakers : [];
+        const r = await api.ask(scope, threadId, q, attachments.map((a) => a.id), requestId, speakers);
         const id = r.thread.id;
         let reload = false;
         patch(scope, (cur) => {
@@ -298,6 +303,8 @@ export const useChats = create<ChatsState>((set, get) => {
         return api.addChatAudio(at16k, TRANSCRIPTION_SAMPLE_RATE, "Voice message");
       });
     },
+
+    setSpeakers: (scope, speakers) => patch(scope, () => ({ speakers })),
 
     discardDraft: (scope, key) => {
       const d = chat(scope).drafts.find((x) => x.key === key);

@@ -10,26 +10,47 @@
 // - Data is embedded with `<`, U+2028 and U+2029 escaped so transcript text such as
 //   `</script>` cannot terminate the prelude script.
 
-import type { Analysis, Recording, Segment } from "./types";
+import { passesFilter, speakerLabel } from "./speakers";
+import type { Analysis, Recording, Segment, Speaker } from "./types";
 
 export const DOC_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
 
 export interface DocBridgeData {
   recording: { id: string; title: string; durationSec: number | null };
-  segments: { id: number; start: number; end: number; text: string }[];
+  segments: { id: number; start: number; end: number; text: string; speaker: string | null }[];
+  speakers: { id: number; name: string }[];
   analysis: Analysis | null;
 }
 
+/** What a doc reads. A doc limited to `scope` speakers gets only their sentences and the
+ *  chapter titles, like the backend's `wwta-doc:` bridge. */
 export function bridgeDataFrom(
   recording: Recording,
   segments: readonly Segment[],
   analysis: Analysis | null,
+  speakers: readonly Speaker[] = [],
+  scope: readonly number[] = [],
 ): DocBridgeData {
+  const names = new Map(speakers.map((s) => [s.id, speakerLabel(s)]));
   return {
     recording: { id: recording.id, title: recording.title, durationSec: recording.durationSec },
-    segments: segments.map((s) => ({ id: s.id, start: s.start, end: s.end, text: s.text })),
-    analysis,
+    segments: segments
+      .filter((s) => passesFilter(s, scope))
+      .map((s) => ({ id: s.id, start: s.start, end: s.end, text: s.text, speaker: (s.speaker != null && names.get(s.speaker)) || null })),
+    speakers: speakers.filter((s) => !scope.length || scope.includes(s.id)).map((s) => ({ id: s.id, name: speakerLabel(s) })),
+    analysis:
+      analysis && scope.length
+        ? {
+            ...analysis,
+            summary: "",
+            keyPoints: [],
+            tags: [],
+            actionItems: [],
+            questions: [],
+            chapters: analysis.chapters.map((c) => ({ ...c, summary: "", tags: [] })),
+          }
+        : analysis,
   };
 }
 
@@ -66,6 +87,7 @@ const BRIDGE_SCRIPT = `
   window.WWTA = Object.freeze({
     recording: data.recording,
     segments: data.segments,
+    speakers: data.speakers,
     analysis: data.analysis,
     seek: function (seconds) {
       var t = Number(seconds);

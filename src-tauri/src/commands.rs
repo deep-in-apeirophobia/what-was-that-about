@@ -10,7 +10,7 @@ use wwta_core::{audio, export, ggml, models, search};
 
 use crate::events;
 use crate::state::{store_settings, AppState};
-use crate::worker::{self, Job};
+use crate::worker::{self, Job, JobKind};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -374,6 +374,7 @@ pub fn get_recording(state: State<'_, AppState>, id: String) -> CmdResult<Record
         analysis: db.analysis(&id).map_err(anyhow_err)?,
         docs: db.docs(&id).map_err(anyhow_err)?,
         threads: db.threads(Some(&id)).map_err(anyhow_err)?,
+        speakers: db.speakers(&id).map_err(anyhow_err)?,
         embeddings_indexed: db
             .has_embeddings(&id, &settings.embedding_model)
             .unwrap_or(false),
@@ -388,6 +389,7 @@ fn default_model_ready(state: &AppState) -> Option<String> {
     }
     models::catalog()
         .into_iter()
+        .filter(|m| m.is_speech())
         .map(|m| m.id.to_string())
         .find(|id| ready(id))
 }
@@ -449,6 +451,7 @@ pub async fn import_files(app: AppHandle, paths: Vec<String>) -> CmdResult<Vec<R
             has_analysis: false,
             tags: vec![],
             blurb: None,
+            speaker_count: 0,
         };
         state
             .db
@@ -595,6 +598,7 @@ pub async fn import_link(app: AppHandle, url: String) -> CmdResult<Recording> {
         has_analysis: false,
         tags: vec![],
         blurb: None,
+        speaker_count: 0,
     };
     state
         .db
@@ -690,7 +694,7 @@ fn queue_transcription(app: &AppHandle, id: &str, model_id: String) -> anyhow::R
     worker::progress(app, id, TranscriptionStage::Queued, 0.0, None, vec![]);
     state.worker.enqueue(Job {
         recording_id: id.to_string(),
-        model_id,
+        kind: JobKind::Transcribe { model_id },
     })
 }
 
@@ -765,6 +769,7 @@ pub fn rename_recording(
 #[tauri::command]
 pub fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.worker.cancel(&id);
+    state.worker.cancel(&worker::speakers_key(&id));
     let attachments = {
         let db = state.db.lock().unwrap();
         let paths = db.recording_attachment_paths(&id).unwrap_or_default();
@@ -790,7 +795,9 @@ pub fn transcribe(app: AppHandle, id: String, model_id: Option<String>) -> CmdRe
         return Err("this recording is already being transcribed".into());
     }
     let model_id = model_id.unwrap_or_else(|| state.settings().default_model_id);
-    let spec = models::spec(&model_id).ok_or_else(|| format!("unknown model {model_id}"))?;
+    let spec = models::spec(&model_id)
+        .filter(|m| m.is_speech())
+        .ok_or_else(|| format!("unknown model {model_id}"))?;
     if models::read_manifest(&state.paths.models, spec.id).is_none() {
         return Err(format!(
             "{} is not installed yet. Install it from the Models page.",
@@ -821,6 +828,88 @@ pub fn cancel_transcription(app: AppHandle, state: State<'_, AppState>, id: Stri
         events::recording_updated(&app, &db, &id);
         worker::progress(&app, &id, TranscriptionStage::Cancelled, 0.0, None, vec![]);
     }
+}
+
+// ------------------------------------------------------------------ speakers
+
+/// Queue speaker detection for a transcribed recording. `num_speakers` None = estimate.
+#[tauri::command]
+pub fn detect_speakers(app: AppHandle, id: String, num_speakers: Option<u32>) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    if models::speaker_model_files(&state.paths.models).is_none() {
+        return Err(
+            "Speaker detection isn't installed yet. Install it from the Models page.".into(),
+        );
+    }
+    let key = worker::speakers_key(&id);
+    if state.worker.is_active(&key) {
+        return Err("speakers are already being detected in this recording".into());
+    }
+    if state.worker.is_active(&id) {
+        return Err("wait until the transcription has finished".into());
+    }
+    worker::speaker_progress(&app, &id, SpeakerStage::Queued, 0.0, None);
+    state
+        .worker
+        .enqueue(Job {
+            recording_id: id,
+            kind: JobKind::Speakers {
+                num_speakers: num_speakers.filter(|n| *n > 0),
+            },
+        })
+        .map_err(anyhow_err)
+}
+
+#[tauri::command]
+pub fn cancel_speaker_detection(app: AppHandle, state: State<'_, AppState>, id: String) {
+    let key = worker::speakers_key(&id);
+    let was_queued = state.worker.queue.lock().unwrap().contains(&key);
+    if state.worker.cancel(&key) && was_queued {
+        worker::speaker_progress(&app, &id, SpeakerStage::Cancelled, 0.0, None);
+    }
+}
+
+#[tauri::command]
+pub fn rename_speaker(
+    state: State<'_, AppState>,
+    id: String,
+    speaker: u32,
+    name: String,
+) -> CmdResult<Vec<Speaker>> {
+    let db = state.db.lock().unwrap();
+    db.rename_speaker(&id, speaker, &name).map_err(anyhow_err)
+}
+
+#[tauri::command]
+pub fn merge_speakers(
+    state: State<'_, AppState>,
+    id: String,
+    from: u32,
+    into: u32,
+) -> CmdResult<SpeakerEdit> {
+    let mut db = state.db.lock().unwrap();
+    db.merge_speakers(&id, from, into).map_err(anyhow_err)
+}
+
+/// Give a sentence to another speaker (`speaker` None = a new one).
+#[tauri::command]
+pub fn set_segment_speaker(
+    state: State<'_, AppState>,
+    id: String,
+    segment_id: u32,
+    speaker: Option<u32>,
+) -> CmdResult<SpeakerEdit> {
+    let mut db = state.db.lock().unwrap();
+    db.set_segment_speaker(&id, segment_id, speaker)
+        .map_err(anyhow_err)
+}
+
+#[tauri::command]
+pub fn clear_speakers(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let db = state.db.lock().unwrap();
+    db.clear_speakers(&id).map_err(anyhow_err)?;
+    events::recording_updated(&app, &db, &id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -929,8 +1018,16 @@ pub fn export_transcript(
     let segs = db.segments(&id).map_err(anyhow_err)?;
     let analysis = db.analysis(&id).map_err(anyhow_err)?;
     let notes = db.notes(&id).map_err(anyhow_err)?;
-    let body = export::render(&format, &rec.title, &segs, analysis.as_ref(), &notes)
-        .ok_or("unknown export format")?;
+    let speakers = db.speakers(&id).map_err(anyhow_err)?;
+    let body = export::render(
+        &format,
+        &rec.title,
+        &segs,
+        analysis.as_ref(),
+        &notes,
+        &speakers,
+    )
+    .ok_or("unknown export format")?;
     state.analytics.capture(
         "transcript exported",
         serde_json::json!({ "format": format, "segments": segs.len(), "with_notes": !notes.is_empty() }),
@@ -1140,6 +1237,7 @@ pub async fn ask(
     thread_id: Option<String>,
     question: String,
     attachment_ids: Option<Vec<String>>,
+    speakers: Option<Vec<u32>>,
     request_id: String,
 ) -> CmdResult<AskResult> {
     crate::ai::ask(
@@ -1148,6 +1246,7 @@ pub async fn ask(
         thread_id,
         question,
         attachment_ids.unwrap_or_default(),
+        speakers.unwrap_or_default(),
         request_id,
     )
     .await
@@ -1280,11 +1379,19 @@ pub async fn generate_doc(
     id: String,
     prompt: String,
     skill: Option<String>,
+    speakers: Option<Vec<u32>>,
     request_id: String,
 ) -> CmdResult<Doc> {
-    crate::ai::generate_doc(&app, id, prompt, skill, request_id)
-        .await
-        .map_err(anyhow_err)
+    crate::ai::generate_doc(
+        &app,
+        id,
+        prompt,
+        skill,
+        speakers.unwrap_or_default(),
+        request_id,
+    )
+    .await
+    .map_err(anyhow_err)
 }
 
 #[tauri::command]

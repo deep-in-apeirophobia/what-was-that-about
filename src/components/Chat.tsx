@@ -424,11 +424,13 @@ function Composer({
   chat,
   placeholder,
   blocked,
+  tools,
 }: {
   scope: ChatScope;
   chat: ScopeChat;
   placeholder: string;
   blocked?: ReactNode;
+  tools?: ReactNode;
 }) {
   const [draft, setDraft] = useState("");
   const [recorder, setRecorder] = useState<VoiceRecorder | null>(null);
@@ -502,6 +504,7 @@ function Composer({
 
   return (
     <div className="border-t border-line p-3">
+      {tools && <div className="mb-2 flex items-center gap-1.5">{tools}</div>}
       {chat.drafts.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1.5">
           {chat.drafts.map((d) => (
@@ -585,6 +588,8 @@ export interface ChatPanelProps {
   /** Replaces the composer (e.g. "add an API key"). */
   blocked?: ReactNode;
   empty?: ReactNode;
+  /** Controls above the composer (e.g. the speaker scope). */
+  tools?: ReactNode;
   className?: string;
 }
 
@@ -598,6 +603,7 @@ export function ChatPanel({
   placeholder = "Ask a question…",
   blocked,
   empty,
+  tools,
   className,
 }: ChatPanelProps) {
   const chat = useScopeChat(scope);
@@ -699,7 +705,7 @@ export function ChatPanel({
       {chat.pending && !pending && (
         <div className="px-4 pb-1 text-[11.5px] text-faint">Answering in another conversation…</div>
       )}
-      <Composer scope={scope} chat={chat} placeholder={placeholder} blocked={blocked} />
+      <Composer scope={scope} chat={chat} placeholder={placeholder} blocked={blocked} tools={tools} />
     </div>
   );
 }
