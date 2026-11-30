@@ -225,6 +225,9 @@ fn diarize(args: &[String]) -> Result<()> {
     if let Some(t) = parse("--threshold")? {
         opts.threshold = t;
     }
+    if let Some(t) = parse("--window-threshold")? {
+        opts.window_threshold = t;
+    }
     if let Some(w) = parse("--window")? {
         opts.window_secs = w;
     }

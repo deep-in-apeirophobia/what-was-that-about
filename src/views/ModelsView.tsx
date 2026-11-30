@@ -99,6 +99,7 @@ function SystemPanel() {
 
 export function ModelsView() {
   const models = useModels((s) => s.models);
+  const speakerModel = useModels((s) => s.speakerModel);
   const loaded = useModels((s) => s.loaded);
   const refresh = useModels((s) => s.refresh);
   const system = useSettings((s) => s.system);
@@ -121,13 +122,24 @@ export function ModelsView() {
               <Spinner />
             </div>
           ) : (
-            models.map((m) => (
-              <ModelCard
-                key={m.id}
-                model={m}
-                recommended={m.engine === recommendedEngine && !models.some((x) => x.status === "ready")}
-              />
-            ))
+            <>
+              {models.map((m) => (
+                <ModelCard
+                  key={m.id}
+                  model={m}
+                  recommended={m.engine === recommendedEngine && !models.some((x) => x.status === "ready")}
+                />
+              ))}
+              {speakerModel && (
+                <>
+                  <h2 className="pt-4 text-[14px] font-semibold">Speaker detection</h2>
+                  <p className="-mt-2 text-[12.5px] text-muted">
+                    Optional. Shows who said what in transcripts; runs locally like the speech models.
+                  </p>
+                  <ModelCard model={speakerModel} />
+                </>
+              )}
+            </>
           )}
           <SystemPanel />
         </div>

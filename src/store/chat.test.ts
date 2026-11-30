@@ -101,11 +101,15 @@ describe("chat threads", () => {
       answer: message("t3", "assistant", "Low [4]"),
     } satisfies AskResult);
     expect(await useChats.getState().ask("r1", " Budget? ")).toBe(true);
-    expect(mocked.ask).toHaveBeenCalledWith("r1", null, "Budget?", [], expect.any(String));
+    expect(mocked.ask).toHaveBeenCalledWith("r1", null, "Budget?", [], expect.any(String), []);
     expect(state().activeId).toBe("t3");
     expect(state().threads.map((t) => t.id)).toEqual(["t3", "t2", "t1"]);
     expect(state().messages.t3.map((m) => m.content)).toEqual(["Budget?", "Low [4]"]);
     expect(state().pending).toBeNull();
+    // a speaker scope goes with the next question
+    useChats.getState().setSpeakers("r1", [2]);
+    await useChats.getState().ask("r1", "And Sara?");
+    expect(mocked.ask).toHaveBeenLastCalledWith("r1", "t3", "And Sara?", [], expect.any(String), [2]);
   });
 
   it("doesn't pull the user back when they switched threads while waiting", async () => {
@@ -139,7 +143,7 @@ describe("chat threads", () => {
       answer: message("t2", "assistant", "a2"),
     });
     expect(await useChats.getState().ask("r1", "")).toBe(true);
-    expect(mocked.ask).toHaveBeenLastCalledWith("r1", "t2", "", ["att-1"], expect.any(String));
+    expect(mocked.ask).toHaveBeenLastCalledWith("r1", "t2", "", ["att-1"], expect.any(String), []);
     expect(state().drafts).toHaveLength(0);
     expect(state().messages.t2).toHaveLength(4);
   });

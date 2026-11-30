@@ -5,6 +5,7 @@ import { api } from "../../lib/api";
 import { formatTime, pluralize } from "../../lib/format";
 import { layoutNotes, spanOfSegments } from "../../lib/notes";
 import { findActiveIndex } from "../../lib/segments";
+import { nextAudibleTime, passesFilter } from "../../lib/speakers";
 import { segmentIdsInRange } from "../../lib/selection";
 import { detectDirection, findMatches } from "../../lib/text";
 import type { Chapter, Note, Segment } from "../../lib/types";
@@ -21,6 +22,7 @@ import { NoteCard } from "../notes/NoteCard";
 import { NO_RANGES, SegmentRow, type SegmentHandlers } from "./SegmentRow";
 import { cancelFixTranscript, copyMomentLink, fixTranscript, goToNote, revertTranscriptFixes, seekToSegment } from "./actions";
 import { DecodePanel, TranscribeCta, TranscriptionErrorCard, TranscriptionProgressCard } from "./StatusPanels";
+import { DetectSpeakers, SpeakerBar } from "./Speakers";
 
 function FindBar({
   query,
@@ -279,6 +281,8 @@ export function Transcript() {
   const noteReveal = useRecording((s) => s.noteReveal);
   const highlightFixes = useRecording((s) => s.highlightFixes);
   const setHighlightFixes = useRecording((s) => s.setHighlightFixes);
+  const speakerFilter = useRecording((s) => s.speakerFilter);
+  const playFiltered = useRecording((s) => s.playFiltered);
   const follow = usePlayer((s) => s.follow);
   const playing = usePlayer((s) => s.playing);
 
@@ -286,6 +290,7 @@ export function Transcript() {
   const segments = detail!.segments;
   const analysis = detail!.analysis;
   const notes = detail!.notes;
+  const speakers = detail!.speakers;
 
   const activeIndex = usePlayer((s) => findActiveIndex(segments, s.time));
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -314,11 +319,35 @@ export function Transcript() {
     [hasText],
   );
 
+  // the speaker filter hides other speakers' sentences (and find skips them)
+  const visible = useMemo(
+    () => (speakerFilter.length ? segments.filter((s) => passesFilter(s, speakerFilter)) : segments),
+    [segments, speakerFilter],
+  );
+
+  // a chapter heading goes before its first visible sentence
   const chapterById = useMemo(() => {
     const m = new Map<number, Chapter>();
-    for (const c of analysis?.chapters ?? []) m.set(c.startSegment, c);
+    for (const c of analysis?.chapters ?? []) {
+      const first = speakerFilter.length
+        ? visible.find((s) => s.id >= c.startSegment && s.id <= c.endSegment)?.id
+        : c.startSegment;
+      if (first != null && !m.has(first)) m.set(first, c);
+    }
     return m;
-  }, [analysis]);
+  }, [analysis, visible, speakerFilter]);
+
+  // "play only these speakers": jump over the others while playing
+  useEffect(() => {
+    if (!playFiltered || !speakerFilter.length) return;
+    return usePlayer.subscribe((p, prev) => {
+      if (!p.playing || p.time === prev.time) return;
+      const next = nextAudibleTime(segments, speakerFilter, p.time);
+      if (next == null) return;
+      if (Number.isFinite(next)) usePlayer.getState().seek(next);
+      else usePlayer.getState().pause();
+    });
+  }, [playFiltered, speakerFilter, segments]);
 
   const tag = analysis?.tags.find((t) => t.name === selectedTag) ?? null;
   const tagged = useMemo(() => new Set(tag?.segments ?? []), [tag]);
@@ -330,14 +359,14 @@ export function Transcript() {
     const perSeg = new Map<number, [number, number][]>();
     const flat: { segId: number; range: number }[] = [];
     if (!q) return { perSeg, flat };
-    for (const seg of segments) {
+    for (const seg of visible) {
       const m = findMatches(seg.text, q);
       if (!m.length) continue;
       perSeg.set(seg.id, m);
       m.forEach((_, range) => flat.push({ segId: seg.id, range }));
     }
     return { perSeg, flat };
-  }, [segments, q]);
+  }, [visible, q]);
 
   useEffect(() => setFindIdx(0), [q]);
   const current = matches.flat[Math.min(findIdx, matches.flat.length - 1)];
@@ -544,6 +573,7 @@ export function Transcript() {
           </span>
         )}
         <div className="ml-auto flex items-center gap-0.5">
+          {hasText && !speakers.length && <DetectSpeakers recording={recording} />}
           {hasText && <FixControls recordingId={recording.id} canFix={recording.status === "ready"} />}
           {fixedCount > 0 && (
             <IconButton
@@ -596,6 +626,7 @@ export function Transcript() {
         />
       )}
       {tag && <TagBar name={tag.name} ids={tagIds} onClose={() => selectTag(null)} />}
+      {hasText && speakers.length > 0 && <SpeakerBar recording={recording} speakers={speakers} />}
 
       <div
         ref={scrollRef}
@@ -621,7 +652,9 @@ export function Transcript() {
           >
             {noteLayout.before.map(renderNote)}
             {segments.map((seg, i) => {
+              if (speakerFilter.length && !passesFilter(seg, speakerFilter)) return null;
               const chapter = chapterById.get(seg.id);
+              const prev = i > 0 ? segments[i - 1] : null;
               const ranges = matches.perSeg.get(seg.id) ?? NO_RANGES;
               return (
                 <Fragment key={seg.id}>
@@ -640,6 +673,8 @@ export function Transcript() {
                     notes={noteLayout.bySegment.get(seg.id)}
                     noteBadge={noteLayout.badgeAt.has(seg.id)}
                     highlightFixes={highlightFixes}
+                    speakers={speakers.length ? speakers : undefined}
+                    newSpeaker={!prev || prev.speaker !== seg.speaker || !!chapter}
                   />
                   {noteLayout.after.get(seg.id)?.map(renderNote)}
                   {noteDraft?.anchorSegmentId === seg.id && draftComposer}

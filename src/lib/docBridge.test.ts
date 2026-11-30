@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DOC_CSP,
   buildDocPrelude,
+  bridgeDataFrom,
   buildDocSrcdoc,
   injectPrelude,
   parseBridgeMessage,
@@ -12,9 +13,10 @@ import {
 const data: DocBridgeData = {
   recording: { id: "r1", title: "Test </script><script>alert(1)</script>", durationSec: 120 },
   segments: [
-    { id: 0, start: 0, end: 2, text: "سلام </SCRIPT ><img src=x onerror=alert(1)>" },
-    { id: 1, start: 2, end: 4, text: "line\u2028sep\u2029para & <!-- -->" },
+    { id: 0, start: 0, end: 2, text: "سلام </SCRIPT ><img src=x onerror=alert(1)>", speaker: null },
+    { id: 1, start: 2, end: 4, text: "line\u2028sep\u2029para & <!-- -->", speaker: null },
   ],
+  speakers: [],
   analysis: null,
 };
 
@@ -156,5 +158,49 @@ describe("parseBridgeMessage", () => {
   it("uses a 24h bound when the duration is unknown", () => {
     expect(parseBridgeMessage({ type: "wwta:seek", time: 3600 }, null)).not.toBeNull();
     expect(parseBridgeMessage({ type: "wwta:seek", time: 90_000 }, null)).toBeNull();
+  });
+});
+
+describe("bridgeDataFrom", () => {
+  const rec = { id: "r", title: "t", durationSec: 10 } as Parameters<typeof bridgeDataFrom>[0];
+  const segs = [
+    { id: 0, start: 0, end: 1, text: "mine", words: [], speaker: 1 },
+    { id: 1, start: 1, end: 2, text: "theirs", words: [], speaker: 2 },
+  ];
+  const speakers = [
+    { id: 1, name: "Sara", talkSec: 1 },
+    { id: 2, name: "", talkSec: 1 },
+  ];
+  const analysis = {
+    title: null,
+    summary: "everything",
+    keyPoints: ["k"],
+    chapters: [{ title: "Intro", startSegment: 0, endSegment: 1, start: 0, end: 2, summary: "about theirs", tags: [] }],
+    tags: [],
+    actionItems: [],
+    questions: [],
+    model: "m",
+    language: "fa",
+    createdAt: "",
+  };
+
+  it("names the speakers of every sentence", () => {
+    const d = bridgeDataFrom(rec, segs, analysis, speakers);
+    expect(d.segments.map((s) => s.speaker)).toEqual(["Sara", "Speaker 2"]);
+    expect(d.speakers).toEqual([
+      { id: 1, name: "Sara" },
+      { id: 2, name: "Speaker 2" },
+    ]);
+    expect(d.analysis?.summary).toBe("everything");
+  });
+
+  it("gives a doc limited to some speakers only their sentences", () => {
+    const d = bridgeDataFrom(rec, segs, analysis, speakers, [1]);
+    const text = JSON.stringify(d);
+    expect(d.segments.map((s) => s.text)).toEqual(["mine"]);
+    expect(text).not.toContain("theirs");
+    expect(text).not.toContain("everything");
+    expect(d.analysis?.chapters[0].title).toBe("Intro");
+    expect(d.speakers).toEqual([{ id: 1, name: "Sara" }]);
   });
 });

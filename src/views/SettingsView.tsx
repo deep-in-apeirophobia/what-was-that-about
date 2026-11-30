@@ -319,6 +319,7 @@ export function SettingsView() {
   const system = useSettings((s) => s.system);
   const patch = useSettings((s) => s.patch);
   const models = useModels((s) => s.models);
+  const speakerReady = useModels((s) => s.speakerModel?.status === "ready");
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
@@ -438,6 +439,20 @@ export function SettingsView() {
                 ))}
                 {!models.some((m) => m.id === settings.defaultModelId) && <option value={settings.defaultModelId}>{settings.defaultModelId}</option>}
               </select>
+            </Row>
+            <Row
+              label="Detect speakers"
+              description={
+                speakerReady
+                  ? "Find who speaks when right after each transcription."
+                  : "Find who speaks when right after each transcription. Install Speaker detection on the Models page first."
+              }
+            >
+              <Switch
+                label="Detect speakers"
+                checked={settings.detectSpeakers}
+                onChange={(detectSpeakers) => void update({ detectSpeakers })}
+              />
             </Row>
             <Row
               label="Use GPU"

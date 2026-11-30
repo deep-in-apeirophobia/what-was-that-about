@@ -6,9 +6,11 @@ import { formatTime, pluralize } from "../../lib/format";
 import { noteColor } from "../../lib/notes";
 import { findContainingIndex } from "../../lib/segments";
 import { splitByRanges } from "../../lib/text";
-import type { Note, Segment } from "../../lib/types";
+import { speakerColor } from "../../lib/speakers";
+import type { Note, Segment, Speaker } from "../../lib/types";
 import { usePlayer } from "../../store/player";
 import { textareaClass } from "../ui/misc";
+import { SegmentSpeaker } from "./Speakers";
 
 export const NO_RANGES: [number, number][] = [];
 
@@ -176,6 +178,10 @@ export interface SegmentRowProps {
   noteBadge?: boolean;
   /** Mark the words an AI fix changed. */
   highlightFixes: boolean;
+  /** The recording's speakers, once detected. */
+  speakers?: Speaker[];
+  /** The speaker changes here: show the name (otherwise only on hover). */
+  newSpeaker?: boolean;
 }
 
 /** Colored bars in the margin, one per note (up to three). */
@@ -203,6 +209,8 @@ function SegmentRowImpl({
   notes,
   noteBadge,
   highlightFixes,
+  speakers,
+  newSpeaker,
 }: SegmentRowProps) {
   const hasWords = seg.words.length > 0;
   const fixed = seg.originalText != null;
@@ -226,10 +234,19 @@ function SegmentRowImpl({
         active ? "bg-active-row" : tagged ? "bg-ok-soft/50 hover:bg-ok-soft/80" : "hover:bg-hover/50",
         tagged && "shadow-[inset_3px_0_0_var(--ok)] rtl:shadow-[inset_-3px_0_0_var(--ok)]",
         flash && "ring-2 ring-accent/50",
+        speakers && newSpeaker && "mt-2",
       )}
     >
       {notes && <NoteMarkers notes={notes} />}
-      <div className="mt-[0.55em] flex h-fit w-11 shrink-0 flex-col items-start gap-1">
+      {speakers && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-1 start-0.5 w-[3px] rounded-full opacity-70"
+          style={{ background: speakerColor(seg.speaker) }}
+        />
+      )}
+      <div className={clsx("mt-[0.55em] flex h-fit shrink-0 flex-col items-start gap-1", speakers ? "w-16" : "w-11")}>
+        {speakers && <SegmentSpeaker seg={seg} speakers={speakers} showName={!!newSpeaker} />}
         <button
           type="button"
           onClick={() => handlers.play(seg)}

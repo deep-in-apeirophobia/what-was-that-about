@@ -29,8 +29,11 @@ pub struct DiarizeOptions {
     pub num_speakers: Option<u32>,
     /// Cosine-distance threshold for joining voices when the count is estimated.
     pub threshold: f32,
-    /// Length of one window in seconds; 0 runs the whole recording at once (can't be
-    /// cancelled midway).
+    /// Clustering threshold within one window (sherpa-onnx's complete linkage); low values
+    /// split voices, which linking the windows joins again.
+    pub window_threshold: f32,
+    /// Length of one window in seconds; 0 runs sherpa-onnx's own pipeline on the whole
+    /// recording at once (can't be cancelled midway).
     pub window_secs: f32,
     /// Step of pyannote's sliding 10 s window as a fraction of it. Larger is faster.
     pub step_ratio: f32,
@@ -42,6 +45,7 @@ impl Default for DiarizeOptions {
             threads: 0,
             num_speakers: None,
             threshold: 0.5,
+            window_threshold: 0.5,
             window_secs: 300.0,
             step_ratio: 0.1,
         }
@@ -140,18 +144,18 @@ impl Diarizer {
         progress: &mut dyn FnMut(f32),
     ) -> Result<Vec<RawTurn>> {
         let sr = TARGET_RATE as f64;
-        let windows = speakers::windows(samples, opts.window_secs as f64);
-        if windows.len() <= 1 {
-            // one pass does everything, including clustering with a known count
+        if opts.window_secs <= 0.0 {
+            // sherpa-onnx's own pipeline, including its clustering (for comparison)
             let n = opts.num_speakers.map_or(-1, |n| n as i32);
             self.set_clusters(n, opts.threshold);
             let turns = self.pass(samples);
             progress(1.0);
             return Ok(turns);
         }
+        let windows = speakers::windows(samples, opts.window_secs as f64);
         // Within a window the count isn't known (not everyone talks in every window), so
         // windows always estimate it; the known count applies when linking.
-        self.set_clusters(-1, opts.threshold);
+        self.set_clusters(-1, opts.window_threshold);
         let total = samples.len().max(1) as f32;
         let mut voices: Vec<WindowVoice> = Vec::new();
         for (w, &(a, b)) in windows.iter().enumerate() {

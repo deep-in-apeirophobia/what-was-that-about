@@ -460,15 +460,22 @@ fn cosine_distance(a: &[f32], b: &[f32]) -> f64 {
     1.0 - crate::search::cosine(a, b) as f64
 }
 
+/// A group of voices with less speech than this is a fragment, not a speaker of its own:
+/// it doesn't count towards a known speaker count and finally joins the nearest speaker.
+const MIN_SPEAKER_SECS: f64 = 8.0;
+
 /// Group the voices of all windows into speakers: average-linkage clustering on cosine
-/// distance, joining while the closest groups are nearer than `threshold` (or until
-/// `num_speakers` are left). Two voices of the same window never join: the window's own
-/// clustering already told them apart. Voices without an embedding are dropped (their
+/// distance, joining while the closest groups are nearer than `threshold`, or until
+/// `num_speakers` groups with real speech are left. Each window's clustering errs on the
+/// side of splitting one voice in two, so voices of the same window may join too. Small
+/// fragments then join the nearest speaker. Voices without an embedding are dropped (their
 /// stretches take the nearest speaker when segments are assigned).
 pub fn link_windows(voices: &[WindowVoice], num_speakers: Option<u32>, threshold: f32) -> Vec<RawTurn> {
     let usable: Vec<&WindowVoice> = voices.iter().filter(|v| v.embedding.is_some()).collect();
-    // clusters as lists of indexes into `usable`
-    let mut clusters: Vec<Vec<usize>> = (0..usable.len()).map(|i| vec![i]).collect();
+    let talk: Vec<f64> = usable
+        .iter()
+        .map(|v| v.turns.iter().map(|(s, e)| e - s).sum())
+        .collect();
     let dist: Vec<Vec<f64>> = usable
         .iter()
         .map(|a| {
@@ -478,40 +485,48 @@ pub fn link_windows(voices: &[WindowVoice], num_speakers: Option<u32>, threshold
                 .collect()
         })
         .collect();
+    let linkage = |a: &[usize], b: &[usize]| -> f64 {
+        let sum: f64 = a.iter().flat_map(|&i| b.iter().map(move |&j| (i, j))).map(|(i, j)| dist[i][j]).sum();
+        sum / (a.len() * b.len()) as f64
+    };
+    let secs = |c: &[usize]| -> f64 { c.iter().map(|&i| talk[i]).sum() };
+    // clusters as lists of indexes into `usable`
+    let mut clusters: Vec<Vec<usize>> = (0..usable.len()).map(|i| vec![i]).collect();
     let target = num_speakers.map(|n| n.max(1) as usize);
     loop {
-        if target.is_some_and(|t| clusters.len() <= t) {
+        let speakers = clusters.iter().filter(|c| secs(c) >= MIN_SPEAKER_SECS).count();
+        if target.is_some_and(|t| speakers <= t) || clusters.len() < 2 {
             break;
         }
-        let mut best: Option<(f64, usize, usize)> = None;
+        let mut best = (f64::MAX, 0, 0);
         for i in 0..clusters.len() {
             for j in i + 1..clusters.len() {
-                let same_window = clusters[i].iter().any(|&a| {
-                    clusters[j]
-                        .iter()
-                        .any(|&b| usable[a].window == usable[b].window)
-                });
-                if same_window {
-                    continue;
-                }
-                let mut sum = 0.0;
-                for &a in &clusters[i] {
-                    for &b in &clusters[j] {
-                        sum += dist[a][b];
-                    }
-                }
-                let d = sum / (clusters[i].len() * clusters[j].len()) as f64;
-                if best.is_none_or(|(bd, _, _)| d < bd) {
-                    best = Some((d, i, j));
+                let d = linkage(&clusters[i], &clusters[j]);
+                if d < best.0 {
+                    best = (d, i, j);
                 }
             }
         }
-        let Some((d, i, j)) = best else { break };
+        let (d, i, j) = best;
         if target.is_none() && d > threshold as f64 {
             break;
         }
         let merged = clusters.remove(j);
         clusters[i].extend(merged);
+    }
+    // fragments join the nearest speaker
+    let (big, small): (Vec<Vec<usize>>, Vec<Vec<usize>>) =
+        clusters.into_iter().partition(|c| secs(c) >= MIN_SPEAKER_SECS);
+    let mut clusters = big;
+    if clusters.is_empty() {
+        clusters = small;
+    } else {
+        for f in small {
+            let nearest = (0..clusters.len())
+                .min_by(|&a, &b| linkage(&f, &clusters[a]).total_cmp(&linkage(&f, &clusters[b])))
+                .unwrap();
+            clusters[nearest].extend(f);
+        }
     }
     let mut out: Vec<RawTurn> = Vec::new();
     for (c, members) in clusters.iter().enumerate() {
@@ -717,7 +732,7 @@ mod tests {
     fn voice(window: usize, at: f64, emb: Option<Vec<f32>>) -> WindowVoice {
         WindowVoice {
             window,
-            turns: vec![(at, at + 1.0)],
+            turns: vec![(at, at + 10.0)],
             embedding: emb,
         }
     }
@@ -729,10 +744,10 @@ mod tests {
         let a2 = || Some(vec![0.9, 0.1, 0.0]);
         let voices = vec![
             voice(0, 0.0, a()),
-            voice(0, 2.0, b()),
-            voice(1, 10.0, b()),
-            voice(1, 12.0, a2()),
-            voice(1, 14.0, None),
+            voice(0, 20.0, b()),
+            voice(1, 100.0, b()),
+            voice(1, 120.0, a2()),
+            voice(1, 140.0, None),
         ];
         let turns = link_windows(&voices, None, 0.5);
         let ids: Vec<i32> = turns.iter().map(|t| t.2).collect();
@@ -742,9 +757,22 @@ mod tests {
         assert_ne!(ids[0], ids[1]);
         // a strict threshold keeps every voice apart…
         let strict = link_windows(&voices, None, 0.001);
-        assert_eq!(local_ids(&strict).len(), 3);
-        // …but a known count joins down to it, never inside one window
-        let two = link_windows(&voices, Some(1), 0.001);
+        assert_eq!(local_ids(&strict).len(), 4);
+        // …but a known count joins down to it
+        let one = link_windows(&voices, Some(1), 0.001);
+        assert_eq!(local_ids(&one).len(), 1);
+        let two = link_windows(&voices, Some(2), 0.001);
+        assert_eq!(local_ids(&two), local_ids(&turns));
+        // a fragment with little speech doesn't count as a speaker and joins the nearest one
+        let mut with_blip = voices.clone();
+        with_blip.push(WindowVoice {
+            window: 1,
+            turns: vec![(200.0, 202.0)],
+            embedding: Some(vec![0.0, 0.0, 1.0]),
+        });
+        let two = link_windows(&with_blip, Some(2), 0.001);
         assert_eq!(local_ids(&two).len(), 2);
+        let auto = link_windows(&with_blip, None, 0.5);
+        assert_eq!(local_ids(&auto).len(), 2);
     }
 }
