@@ -130,7 +130,7 @@ pub fn track_ui(state: State<'_, AppState>, event: String, props: Option<serde_j
 
 fn model_infos(state: &AppState) -> Vec<ModelInfo> {
     let overrides = state.model_status.lock().unwrap().clone();
-    models::catalog()
+    models::all_models()
         .iter()
         .map(|spec| models::model_info(&state.paths.models, spec, overrides.get(spec.id).cloned()))
         .collect()
