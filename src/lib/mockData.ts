@@ -498,18 +498,18 @@ export function initialModels(dataDir: string): ModelInfo[] {
       name: "Speaker detection",
       engine: "diarization",
       description:
-        "Finds who speaks when, so the transcript shows a speaker on every sentence. Two small models run on the CPU: pyannote segmentation-3.0 (CNRS, MIT) and 3D-Speaker CAM++ (Alibaba DAMO, Apache-2.0). 34 MB download.",
+        "Finds who speaks when, so the transcript shows a speaker on every sentence. Two small models run on the CPU: pyannote segmentation-3.0 (CNRS, MIT) and 3D-Speaker CAM++ (Alibaba DAMO, Apache-2.0). 36 MB download.",
       license: "MIT + Apache-2.0",
       recommendedFor: "Who said what · CPU",
-      downloadBytes: 34_274_052,
-      diskBytes: 34_274_052,
+      downloadBytes: 35_589_892,
+      diskBytes: 35_589_892,
       homepage: "https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/index.html",
       status: "ready",
       error: null,
       installDir: `${dataDir}/models/speaker-detection`,
       manualFiles: [
         { name: "pyannote-segmentation-3.0.onnx", url: "https://huggingface.co/", sizeBytes: 5_992_913, required: true },
-        { name: "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx", url: "https://huggingface.co/", sizeBytes: 28_281_139, required: true },
+        { name: "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx", url: "https://huggingface.co/", sizeBytes: 29_596_979, required: true },
       ],
       manualInstructions:
         "Download both files from the links below on any computer, then click **Import files…** and select them. The app recognizes them by their content, so the names don't matter.",

@@ -67,7 +67,7 @@ const EMBEDDING_REV: &str = "a8055d6daef723a6a4ecf4de233708575bf4994f";
 pub const SPEAKERS_MODEL_ID: &str = "speaker-detection";
 /// Files of the speaker detection model on disk.
 pub const SEGMENTATION_FILE: &str = "pyannote-segmentation-3.0.onnx";
-pub const EMBEDDING_FILE: &str = "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx";
+pub const EMBEDDING_FILE: &str = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx";
 
 pub fn catalog() -> Vec<ModelSpec> {
     vec![
@@ -134,7 +134,7 @@ pub fn catalog() -> Vec<ModelSpec> {
             description: "Finds who speaks when, so the transcript shows a speaker on every \
                 sentence. Two small models run on the CPU: pyannote segmentation-3.0 (CNRS, MIT) \
                 spots voices in a sliding window, and 3D-Speaker CAM++ (Alibaba DAMO, Apache-2.0, \
-                trained on 200k speakers) tells them apart. 34 MB download.",
+                trained on VoxCeleb's 7,000 speakers) tells them apart. 36 MB download.",
             license: "MIT + Apache-2.0",
             recommended_for: "Who said what · CPU",
             homepage: "https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/index.html",
@@ -148,11 +148,11 @@ pub fn catalog() -> Vec<ModelSpec> {
                 FileSpec {
                     name: EMBEDDING_FILE,
                     url: hf(EMBEDDING_REPO, EMBEDDING_REV, EMBEDDING_FILE),
-                    size: 28_281_139,
-                    sha256: Some("e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25"),
+                    size: 29_596_979,
+                    sha256: Some("98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"),
                 },
             ],
-            disk_bytes: 34_274_052,
+            disk_bytes: 35_589_892,
             alignment_heads: &[],
         },
     ]
