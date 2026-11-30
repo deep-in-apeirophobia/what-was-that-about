@@ -525,6 +525,10 @@ pub struct Settings {
     pub analytics_enabled: bool,
     /// Crash and error reports (Sentry). On by default, opt-out.
     pub crash_reports_enabled: bool,
+    /// Download and install updates in the background.
+    pub auto_update: bool,
+    /// "stable" | "nightly"; empty follows the channel the installed build came from.
+    pub update_channel: String,
 }
 
 impl Default for Settings {
@@ -547,6 +551,8 @@ impl Default for Settings {
             detect_speakers: false,
             analytics_enabled: true,
             crash_reports_enabled: true,
+            auto_update: true,
+            update_channel: String::new(),
         }
     }
 }

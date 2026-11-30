@@ -25,6 +25,8 @@ const base: Settings = {
   detectSpeakers: false,
   analyticsEnabled: true,
   crashReportsEnabled: true,
+  autoUpdate: true,
+  updateChannel: "",
 };
 
 describe("useSettings.patch", () => {

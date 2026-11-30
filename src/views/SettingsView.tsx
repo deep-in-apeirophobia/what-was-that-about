@@ -5,10 +5,11 @@ import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatPrice } from "../lib/format";
 import { openExternal } from "../lib/platform";
-import type { AiLanguage, LlmModelInfo, Settings, Theme, WhisperQuant } from "../lib/types";
+import type { AiLanguage, LlmModelInfo, Settings, Theme, UpdateChannel, UpdateStatus, WhisperQuant } from "../lib/types";
 import { useModels } from "../store/models";
 import { useSettings } from "../store/settings";
 import { toast } from "../store/toasts";
+import { formatBytes, useUpdates } from "../store/updates";
 import { Button } from "../components/ui/Button";
 import { Badge, Segmented, Spinner, Switch, inputClass } from "../components/ui/misc";
 
@@ -314,6 +315,109 @@ function TextSetting({
   );
 }
 
+function updateLine(s: UpdateStatus): string {
+  const a = s.available;
+  switch (s.state) {
+    case "checking":
+      return "Checking for updates…";
+    case "downloading":
+      return `Downloading build ${a?.build ?? ""}: ${formatBytes(s.doneBytes)} of ${formatBytes(s.totalBytes)}`;
+    case "ready": {
+      if (!a) return "An update is ready.";
+      const ready = a.downloadBytes > 0 ? `Build ${a.build} is ready (${formatBytes(a.downloadBytes)} downloaded).` : `Build ${a.build} is ready.`;
+      return s.error ? `${ready} The last check failed: ${s.error}` : ready;
+    }
+    case "offline":
+      return "Offline.";
+    case "manual":
+      return `Build ${a?.build ?? ""} is available, but this installation can't update itself. Download the installer to update.`;
+    case "upToDate":
+      return "You're up to date.";
+    case "error":
+      return `Couldn't check for updates: ${s.error ?? "unknown error"}`;
+    default:
+      return s.lastChecked ? "" : "Not checked yet.";
+  }
+}
+
+function UpdatesSection({ settings, update }: { settings: Settings; update: (p: Partial<Settings>) => Promise<boolean> }) {
+  const status = useUpdates((s) => s.status);
+  const check = useUpdates((s) => s.check);
+  const install = useUpdates((s) => s.install);
+  const system = useSettings((s) => s.system);
+  if (!status) return null;
+  const version = system?.appVersion ?? "";
+  if (!status.supported) {
+    return (
+      <Section title="Updates">
+        <Row label={`Version ${version}`} description="This is a development build. It doesn't update itself." >
+          <span />
+        </Row>
+      </Section>
+    );
+  }
+  const busy = status.state === "checking" || status.state === "downloading";
+  // Only while it matters: a newer build in use means the rollback is history.
+  const rolledBack = status.rolledBack.filter((b) => b > (status.build ?? 0)).at(-1);
+  const channel = (settings.updateChannel || status.channel || "stable") as UpdateChannel;
+  const native = status.nativeBuild != null && status.nativeBuild !== status.build ? ` (app core ${status.nativeBuild})` : "";
+  return (
+    <Section title="Updates" description="Updates download in the background. Most only replace the interface, a few hundred KB.">
+      <Row
+        label={`Version ${version} · build ${status.build ?? "?"}${native}`}
+        description={
+          <span aria-live="polite">
+            {rolledBack != null && (
+              <span className="block text-warn">
+                Build {rolledBack} didn't start and was rolled back. It won't be offered again; a later build will be.
+              </span>
+            )}
+            {updateLine(status)}
+            {status.available && status.state !== "downloading" && (
+              <>
+                {" "}
+                <button type="button" className="text-accent hover:underline" onClick={() => void openExternal(status.available!.notesUrl)}>
+                  What's new
+                </button>
+              </>
+            )}
+          </span>
+        }
+      >
+        <div className="flex gap-2">
+          {status.state === "ready" && (
+            <Button variant="primary" onClick={() => void install()}>
+              {status.available?.restart ? "Restart to update" : "Reload to update"}
+            </Button>
+          )}
+          {status.state === "manual" && status.manualUrl && (
+            <Button variant="primary" onClick={() => void openExternal(status.manualUrl!)}>
+              Download
+            </Button>
+          )}
+          <Button icon={<RefreshCw className="size-3.5" />} loading={busy} disabled={busy} onClick={() => void check()}>
+            Check now
+          </Button>
+        </div>
+      </Row>
+      <Row label="Update automatically" description="Check every few hours and download updates. They install when you restart or reload.">
+        <Switch label="Update automatically" checked={settings.autoUpdate} onChange={(autoUpdate) => void update({ autoUpdate })} />
+      </Row>
+      <Row label="Channel" description="Nightly builds have the newest changes and may be less stable.">
+        <Segmented<UpdateChannel>
+          label="Update channel"
+          value={channel}
+          onChange={(updateChannel) => void update({ updateChannel })}
+          options={[
+            { value: "stable", label: "Stable" },
+            { value: "nightly", label: "Nightly" },
+          ]}
+        />
+      </Row>
+    </Section>
+  );
+}
+
 export function SettingsView() {
   const settings = useSettings((s) => s.settings);
   const system = useSettings((s) => s.system);
@@ -551,6 +655,8 @@ export function SettingsView() {
               />
             </Row>
           </Section>
+
+          <UpdatesSection settings={settings} update={update} />
 
           <Section title="Appearance">
             <Row label="Theme">
