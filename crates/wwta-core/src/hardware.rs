@@ -66,18 +66,24 @@ fn matmul(a: &[f32], b: &[f32], c: &mut [f32], n: usize) {
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn matmul_avx2(a: &[f32], b: &[f32], c: &mut [f32], n: usize) {
-    matmul_generic(a, b, c, n)
+    // fused multiply-add is a hardware instruction here
+    kernel::<true>(a, b, c, n)
+}
+
+fn matmul_generic(a: &[f32], b: &[f32], c: &mut [f32], n: usize) {
+    // without FMA, `mul_add` would be a slow software call: plain multiply and add instead
+    kernel::<false>(a, b, c, n)
 }
 
 #[inline(always)]
-fn matmul_generic(a: &[f32], b: &[f32], c: &mut [f32], n: usize) {
+fn kernel<const FMA: bool>(a: &[f32], b: &[f32], c: &mut [f32], n: usize) {
     for i in 0..n {
         let row = &mut c[i * n..(i + 1) * n];
         for k in 0..n {
             let x = a[i * n + k];
             let brow = &b[k * n..(k + 1) * n];
             for (r, y) in row.iter_mut().zip(brow) {
-                *r = x.mul_add(*y, *r);
+                *r = if FMA { x.mul_add(*y, *r) } else { *r + x * *y };
             }
         }
     }

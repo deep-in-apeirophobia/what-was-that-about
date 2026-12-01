@@ -179,7 +179,7 @@ impl Whisper {
         if !runtime_available() {
             bail!(
                 "Whisper models need a GPU driver with Vulkan support, which wasn't found on this computer. \
-                 Install or update your graphics driver, or use the Shenava model."
+                 Install or update your graphics driver, or use one of the CPU models on the Models page."
             );
         }
         whisper_rs::install_logging_hooks();
@@ -292,7 +292,8 @@ impl Engine for Whisper {
         // One detection on the first window (where most of it is speech) instead of whisper's
         // per-window detection, so a recording is decoded in one language throughout.
         self.detected = None;
-        if self.detect {
+        // Only when asked to ("auto"): detection costs an extra encoder pass.
+        if self.detect && opts.language == "auto" {
             let window = chunks
                 .iter()
                 .find(|(a, b)| b - a >= 5 * sr)
