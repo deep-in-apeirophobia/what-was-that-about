@@ -653,7 +653,16 @@ function mockExportPreview(s: RecState, format: ExportFormat, o: ExportOptions, 
   const a = o.analysis ? s.analysis : null;
   // **bold** Markdown becomes bold runs
   const md = (x: string): ExportRun[] => x.split(/\*\*(\S(?:.*?\S)?)\*\*/).map((t, i) => ({ text: t, style: i % 2 ? "bold" : "plain" }));
-  if (a?.summary) blocks.push({ kind: "heading", level: 2, text: "Summary" }, { kind: "para", runs: md(a.summary) });
+  if (a?.summary) {
+    blocks.push({ kind: "heading", level: 2, text: "Summary" });
+    // a paragraph, then bullets, as the AI writes it
+    for (const p of a.summary.split(/\n\s*\n/)) {
+      const lines = p.split("\n").map((l) => l.trim()).filter(Boolean);
+      const text = lines.filter((l) => !/^[-*•] /.test(l)).join(" ");
+      if (text) blocks.push({ kind: "para", runs: md(text) });
+      for (const l of lines.filter((l) => /^[-*•] /.test(l))) blocks.push({ kind: "item", task: false, runs: md(l.slice(2)) });
+    }
+  }
   if (a?.keyPoints.length) {
     blocks.push({ kind: "heading", level: 2, text: "Key points" });
     for (const k of a.keyPoints) blocks.push({ kind: "item", task: false, runs: md(k) });

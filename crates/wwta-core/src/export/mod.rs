@@ -468,6 +468,59 @@ fn inline_md(text: &str) -> Vec<Run> {
     out
 }
 
+/// A list item's text when `line` is one (`- x`, `* x`, `• x`, `1. x`, `1) x`).
+fn list_item(line: &str) -> Option<&str> {
+    if let Some(rest) = ["- ", "* ", "• "].iter().find_map(|m| line.strip_prefix(m)) {
+        return Some(rest);
+    }
+    let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let rest = &line[digits..];
+    (digits > 0)
+        .then(|| rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")))
+        .flatten()
+}
+
+impl Source<'_> {
+    /// Blocks of multi-line Markdown (the AI summary asks for a paragraph, then bullets):
+    /// list lines become items, `#` headings bold paragraphs, other lines join into paragraphs.
+    fn md_blocks(&self, text: &str, o: &ExportOptions) -> Vec<Block> {
+        let mut blocks = vec![];
+        let mut para: Vec<&str> = vec![];
+        let flush = |para: &mut Vec<&str>, blocks: &mut Vec<Block>| {
+            if !para.is_empty() {
+                blocks.push(Block::Para {
+                    runs: self.md_runs(&para.join(" "), o),
+                });
+                para.clear();
+            }
+        };
+        for line in text.lines().map(str::trim) {
+            if line.is_empty() {
+                flush(&mut para, &mut blocks);
+            } else if let Some(item) = list_item(line) {
+                flush(&mut para, &mut blocks);
+                blocks.push(Block::Item {
+                    runs: self.md_runs(item.trim(), o),
+                    task: false,
+                });
+            } else if line.starts_with('#') {
+                flush(&mut para, &mut blocks);
+                let heading = line.trim_start_matches('#').trim();
+                blocks.push(Block::Para {
+                    runs: vec![Run {
+                        text: heading.to_string(),
+                        style: Style::Bold,
+                    }],
+                });
+            } else {
+                para.push(line);
+            }
+        }
+        flush(&mut para, &mut blocks);
+        blocks
+    }
+}
+
 pub fn build_doc(src: &Source, o: &ExportOptions) -> Doc {
     let mut meta = vec![];
     if let Some(d) = src.duration_sec.filter(|d| *d > 0.0) {
@@ -486,16 +539,7 @@ pub fn build_doc(src: &Source, o: &ExportOptions) -> Doc {
     if let Some(a) = analysis {
         if !a.summary.trim().is_empty() {
             blocks.push(h2("Summary"));
-            for p in a
-                .summary
-                .split("\n\n")
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-            {
-                blocks.push(Block::Para {
-                    runs: src.md_runs(&p.replace('\n', " "), o),
-                });
-            }
+            blocks.extend(src.md_blocks(&a.summary, o));
         }
         for (title, items, task) in [
             ("Key points", &a.key_points, false),
@@ -881,6 +925,44 @@ mod tests {
             ..Default::default()
         };
         assert!(text("md", &s, o).contains("see [2] and [0-1]"));
+    }
+
+    #[test]
+    fn summary_lists_stay_lists() {
+        let segs = vec![seg(0, None, "یک")];
+        let mut a = analysis();
+        a.summary = "Intro with **bold**\nand a second line.\n\n- First\n- Second [0]\n2) Third\n## Next\nAfter".into();
+        a.key_points.clear();
+        a.action_items.clear();
+        let s = src(&segs, Some(&a), &[], &[]);
+        let doc = build_doc(&s, &ExportOptions::default());
+        let kinds: Vec<String> = doc.blocks[1..7]
+            .iter()
+            .map(|b| match b {
+                Block::Para { runs } => format!(
+                    "p:{}",
+                    runs.iter().map(|r| r.text.as_str()).collect::<String>()
+                ),
+                Block::Item { runs, .. } => format!(
+                    "i:{}",
+                    runs.iter().map(|r| r.text.as_str()).collect::<String>()
+                ),
+                b => format!("{b:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "p:Intro with bold and a second line.",
+                "i:First",
+                "i:Second [0:01]",
+                "i:Third",
+                "p:Next",
+                "p:After",
+            ]
+        );
+        let md = text("md", &s, ExportOptions::default());
+        assert!(md.contains("Intro with **bold** and a second line.\n\n- First\n- Second [0:01]\n- Third\n\n**Next**\n\nAfter"), "{md}");
     }
 
     #[test]
