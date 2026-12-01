@@ -81,9 +81,13 @@ static HARDWARE: OnceLock<wwta_core::hardware::Hardware> = OnceLock::new();
 
 /// This computer's hardware for speed estimates. The CPU benchmark (about half a second at
 /// full load) runs once per app version and CPU, the first time something needs estimates;
-/// the result is kept in `hardware.json`, unless `busy` (a transcription competing for the
-/// CPU): then the score serves this session only and the next launch measures again.
-pub fn hardware(data_dir: &std::path::Path, busy: bool) -> wwta_core::hardware::Hardware {
+/// the result is kept in `hardware.json`, unless `busy()` (a transcription competing for the
+/// CPU) before or after the benchmark: then the score serves this session only and the next
+/// launch measures again.
+pub fn hardware(
+    data_dir: &std::path::Path,
+    busy: impl Fn() -> bool,
+) -> wwta_core::hardware::Hardware {
     use wwta_core::hardware::{self, Hardware};
     HARDWARE
         .get_or_init(|| {
@@ -98,6 +102,7 @@ pub fn hardware(data_dir: &std::path::Path, busy: bool) -> wwta_core::hardware::
                 .and_then(|v| v["cpuScore"].as_f64())
                 .map(|s| s as f32);
             let cpu_score = cached.unwrap_or_else(|| {
+                let busy_before = busy();
                 // Best of three short runs, so a moment of other load (the UI starting, a
                 // decode) doesn't get cached as this computer's speed.
                 let s = (0..3)
@@ -108,7 +113,7 @@ pub fn hardware(data_dir: &std::path::Path, busy: bool) -> wwta_core::hardware::
                         )
                     })
                     .fold(0f32, f32::max);
-                if !busy {
+                if !busy_before && !busy() {
                     let _ = std::fs::write(
                         &path,
                         serde_json::json!({ "key": key, "cpuScore": s }).to_string(),

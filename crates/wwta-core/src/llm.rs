@@ -688,7 +688,46 @@ pub fn language_instruction(ai_language: &str) -> &'static str {
     match ai_language {
         "en" => "Write every piece of prose you produce (titles, summaries, tags, answers) in English, even though the transcript is in another language.",
         "fa" => "Write every piece of prose you produce (titles, summaries, tags, answers) in Persian (فارسی).",
-        _ => "Write every piece of prose you produce in the same language as the transcript (usually Persian/فارسی), unless the user writes to you in another language.",
+        _ => "Write every piece of prose you produce in the same language as the transcript, unless the user writes to you in another language.",
+    }
+}
+
+/// The language a recording was transcribed in, for prompts. Recordings from builds before
+/// languages have none and were all Persian.
+pub fn transcript_language(language: Option<&str>) -> &str {
+    language
+        .filter(|l| !l.is_empty() && *l != "auto")
+        .unwrap_or("fa")
+}
+
+/// English name of a transcript language, if the prompts know it.
+fn language_name(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "en" => "English",
+        "zh" => "Chinese",
+        "yue" => "Cantonese",
+        "ar" => "Arabic",
+        "de" => "German",
+        "nl" => "Dutch",
+        "ja" => "Japanese",
+        "fa" => "Persian",
+        "fr" => "French",
+        "es" => "Spanish",
+        "it" => "Italian",
+        "pt" => "Portuguese",
+        "ru" => "Russian",
+        "ko" => "Korean",
+        "tr" => "Turkish",
+        _ => return None,
+    })
+}
+
+/// "a Persian audio recording", "an English audio recording", or "an audio recording".
+fn audio_recording(language: &str) -> String {
+    match language_name(language) {
+        Some(n) if n.starts_with(['A', 'E', 'I', 'O', 'U']) => format!("an {n} audio recording"),
+        Some(n) => format!("a {n} audio recording"),
+        None => "an audio recording".into(),
     }
 }
 
@@ -777,11 +816,13 @@ fn nameable_line(nameable: &[String]) -> String {
 }
 
 /// `nameable`: labels of the speakers the analysis may name (unnamed or AI-named ones).
+/// `language`: what the transcript is in (see `transcript_language`).
 pub fn analysis_messages(
     title: &str,
     segs: &[Segment],
     transcript: &TranscriptText,
     ai_language: &str,
+    language: &str,
     nameable: &[String],
 ) -> Vec<Msg> {
     let last = segs.last().map(|s| s.id).unwrap_or(0);
@@ -792,7 +833,7 @@ pub fn analysis_messages(
     };
     let system = format!(
         "You are an expert editor who turns raw speech-recognition transcripts into navigable notes. \
-         The transcript comes from automatic speech recognition of a Persian audio recording, so expect \
+         The transcript comes from automatic speech recognition of {audio}, so expect \
          recognition errors, missing punctuation and spoken-style language; infer intended meaning. \
          {lang}\n\n\
          Respond with ONE JSON object and nothing else, with exactly these keys:\n\
@@ -810,6 +851,7 @@ pub fn analysis_messages(
          Segment ids are the numbers in square brackets. Use only ids that exist. Tag names should be short (1-3 words) \
          and reusable across recordings (prefer general topics over one-off phrases).{condensed}",
         lang = language_instruction(ai_language),
+        audio = audio_recording(language),
         condensed = if transcript.condensed {
             format!("\n\n{CONDENSED_NOTE} Use those ids for chapters and tags.")
         } else {
@@ -829,13 +871,15 @@ pub fn speaker_naming_messages(
     title: &str,
     transcript: &TranscriptText,
     ai_language: &str,
+    language: &str,
     nameable: &[String],
 ) -> Vec<Msg> {
     let system = format!(
-        "You identify who is speaking in a transcript made by automatic speech recognition of a Persian audio \
-         recording, so expect recognition errors. Each line is `[segment id] (time) speaker label: text`. {lang}\n\n\
+        "You identify who is speaking in a transcript made by automatic speech recognition of {audio}, so \
+         expect recognition errors. Each line is `[segment id] (time) speaker label: text`. {lang}\n\n\
          Respond with ONE JSON object and nothing else: {{\"speakers\": {SPEAKER_NAMING}}}{condensed}",
         lang = language_instruction(ai_language),
+        audio = audio_recording(language),
         condensed = if transcript.condensed {
             format!("\n\n{CONDENSED_NOTE}")
         } else {
@@ -1109,10 +1153,14 @@ impl CitationRewriter {
 
 /// Ask the model to condense one transcript section (`level` 0) or a group of section
 /// notes (`level` ≥ 1) into shorter notes that keep segment ids.
-pub fn condense_messages(title: &str, input: &str, level: u32) -> Vec<Msg> {
-    let system = "You condense automatic speech-recognition transcripts of Persian audio into dense notes. The \
-                  notes stand in for the transcript later, when someone asks questions about the recording or \
-                  wants a summary, so nothing important may be lost.";
+pub fn condense_messages(title: &str, input: &str, level: u32, language: &str) -> Vec<Msg> {
+    let system = format!(
+        "You condense automatic speech-recognition transcripts of {} into dense notes. The notes stand in \
+         for the transcript later, when someone asks questions about the recording or wants a summary, so \
+         nothing important may be lost.",
+        audio_recording(language)
+    );
+    let system = system.as_str();
     let user = if level == 0 {
         format!(
             "Condense this part of the transcript of \"{title}\". Keep every fact, name, number, date, claim, \
@@ -1245,16 +1293,39 @@ pub fn fix_batches(segs: &[Segment]) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-const FIX_SYSTEM: &str = "You proofread automatic speech recognition (ASR) transcripts of Persian (Farsi) audio. \
+/// The system prompt for fixing a transcript in `language`. Script-specific rules (Persian
+/// half-spaces and letter forms, spacing in Chinese and Japanese) apply only to their language:
+/// applied elsewhere they would damage the text (Arabic uses ي ك, which Persian rewrites).
+fn fix_system(language: &str) -> String {
+    let specific = match language {
+        "fa" => "    - words wrongly split or joined, missing or wrong half-spaces (ZWNJ, e.g. می\u{200c}شود), spelling mistakes\n\
+                 - Arabic letter forms (ي ك) instead of Persian (ی ک)\n\
+                 - missing or wrong punctuation (، . ؟ !)\n"
+            .to_string(),
+        "zh" | "ja" | "yue" => "    - wrong characters that sound alike, spelling mistakes\n\
+                 - missing or wrong punctuation (full-width: ，。？！); never add spaces between words\n"
+            .to_string(),
+        "ar" => "    - words wrongly split or joined, spelling mistakes; keep Arabic letter forms (ي ك ة) and \
+                 don't add diacritics the transcript doesn't have\n\
+                 - missing or wrong punctuation (، . ؟ !)\n"
+            .to_string(),
+        _ => "    - words wrongly split or joined, spelling mistakes\n\
+                 - missing or wrong punctuation and capitalization\n"
+            .to_string(),
+    };
+    let colloquial = if language == "fa" {
+        " (می\u{200c}خوام must not become می\u{200c}خواهم)"
+    } else {
+        ""
+    };
+    format!(
+        "You proofread automatic speech recognition (ASR) transcripts of {audio}. \
     Each line is one segment: `[id] text`. Fix recognition errors so each segment says what the speaker \
     actually said:\n\
     - misheard words: use the context to pick the word that was meant (usually one that sounds similar)\n\
-    - words wrongly split or joined, missing or wrong half-spaces (ZWNJ, e.g. می\u{200c}شود), spelling mistakes\n\
-    - Arabic letter forms (ي ك) instead of Persian (ی ک)\n\
-    - missing or wrong punctuation (، . ؟ !)\n\
+{specific}\
     Rules:\n\
-    - Keep the speaker's words, word order and spoken style. Colloquial forms stay colloquial \
-    (می\u{200c}خوام must not become می\u{200c}خواهم). \
+    - Keep the speaker's words, word order and spoken style. Colloquial forms stay colloquial{colloquial}. \
     Never paraphrase, summarize, translate, censor, complete or reorder.\n\
     - Keep words from other languages, filler words and repetitions; keep numbers in the form they have \
     (digits stay digits, words stay words).\n\
@@ -1262,8 +1333,11 @@ const FIX_SYSTEM: &str = "You proofread automatic speech recognition (ASR) trans
     - Only change what is clearly a recognition error; when unsure, leave the text as it is.\n\
     - Correct only the segments under \"Segments to correct\". Context lines are there to help you \
     understand; never return them.\n\
-    Respond with ONE JSON object and nothing else: {\"fixes\": [{\"id\": 12, \"text\": \"the complete corrected \
-    text of segment 12\"}]}. List only the segments you changed; reply {\"fixes\": []} if none need changes.";
+    Respond with ONE JSON object and nothing else: {{\"fixes\": [{{\"id\": 12, \"text\": \"the complete corrected \
+    text of segment 12\"}}]}}. List only the segments you changed; reply {{\"fixes\": []}} if none need changes.",
+        audio = audio_recording(language),
+    )
+}
 
 fn id_lines(segs: &[Segment]) -> String {
     segs.iter()
@@ -1278,6 +1352,7 @@ pub fn fix_messages(
     summary: Option<&str>,
     segs: &[Segment],
     batch: std::ops::Range<usize>,
+    language: &str,
 ) -> Vec<Msg> {
     let mut user = format!("Recording: {title}\n");
     if let Some(s) = summary.map(str::trim).filter(|s| !s.is_empty()) {
@@ -1303,7 +1378,7 @@ pub fn fix_messages(
             id_lines(after)
         ));
     }
-    vec![Msg::system(FIX_SYSTEM), Msg::user(user)]
+    vec![Msg::system(fix_system(language)), Msg::user(user)]
 }
 
 /// A correction is a small edit of the segment, not a rewrite or a dropped sentence.
@@ -1594,14 +1669,16 @@ mod tests {
             Content::Text(t) => t.clone(),
             Content::Parts(_) => panic!("fix prompts are plain text"),
         };
-        let user = text(&fix_messages("t", Some("خلاصه"), &s, b[1].clone())[1]);
+        let user = text(&fix_messages("t", Some("خلاصه"), &s, b[1].clone(), "fa")[1]);
         assert!(user.contains("خلاصه"));
         assert!(user.contains(
             "Context before (don't correct):\n[77] جمله 77\n[78] جمله 78\n[79] جمله 79\n"
         ));
         assert!(user.contains("Segments to correct:\n[80] جمله 80\n"));
         assert!(user.contains("Context after (don't correct):\n[160] جمله 160\n"));
-        assert!(!text(&fix_messages("t", None, &s, b[0].clone())[1]).contains("Context before"));
+        assert!(
+            !text(&fix_messages("t", None, &s, b[0].clone(), "fa")[1]).contains("Context before")
+        );
     }
 
     #[test]
@@ -1638,7 +1715,7 @@ mod tests {
     #[test]
     fn analysis_asks_for_speaker_names_only_when_some_are_open() {
         let t = TranscriptText::full(&segs(3), &SpeakerNames::new());
-        let plain = analysis_messages("r", &segs(3), &t, "auto", &[]);
+        let plain = analysis_messages("r", &segs(3), &t, "auto", "fa", &[]);
         assert!(!plain[0].content.text().contains("\"speakers\""));
         assert!(!plain[1].content.text().contains("Speakers to name"));
         let named = analysis_messages(
@@ -1646,6 +1723,7 @@ mod tests {
             &segs(3),
             &t,
             "auto",
+            "fa",
             &["Speaker 1".into(), "Speaker 3".into()],
         );
         assert!(named[0].content.text().contains("\"speakers\": array of"));
@@ -1691,5 +1769,23 @@ mod tests {
             parse_speaker_names(&json!({ "title": "x" }), &nameable),
             None
         );
+    }
+
+    #[test]
+    fn fix_rules_follow_the_transcript_language() {
+        let fa = fix_system("fa");
+        assert!(
+            fa.contains("a Persian audio recording") && fa.contains("instead of Persian (ی ک)")
+        );
+        // Arabic must keep its own letter forms; Chinese gets no spaces
+        let ar = fix_system("ar");
+        assert!(ar.contains("an Arabic audio recording") && !ar.contains("instead of Persian"));
+        assert!(ar.contains("keep Arabic letter forms"));
+        assert!(fix_system("zh").contains("never add spaces"));
+        let en = fix_system("en");
+        assert!(en.contains("an English audio recording") && !en.contains("ZWNJ"));
+        // recordings from before languages were Persian
+        assert_eq!(transcript_language(None), "fa");
+        assert_eq!(transcript_language(Some("de")), "de");
     }
 }

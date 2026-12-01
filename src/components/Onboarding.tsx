@@ -347,7 +347,7 @@ export function Onboarding() {
           </div>
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-semibold">Welcome to What Was That About</h2>
-            <p className="text-[12.5px] text-muted">Transcribe Persian audio, then search it, skim it and ask it questions.</p>
+            <p className="text-[12.5px] text-muted">Transcribe recordings on this computer, then search them, skim them and ask them questions.</p>
           </div>
           <Button variant="ghost" size="sm" onClick={close}>
             Skip setup

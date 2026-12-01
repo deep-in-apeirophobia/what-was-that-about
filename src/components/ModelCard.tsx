@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import type { ModelEstimate, ModelInfo, ModelLanguage, ModelProgress } from "../lib/types";
-import { formatPerHour, formatSpeed, type RankedModel } from "../lib/modelRanking";
+import { ESTIMATE_MARGIN, formatPerHour, formatSpeed, type RankedModel } from "../lib/modelRanking";
 import { languageName } from "../lib/languages";
 import { formatByteProgress, formatBytes } from "../lib/format";
 import { openExternal, pickModelFiles } from "../lib/platform";
@@ -94,6 +94,9 @@ export function ManualInstall({ model }: { model: ModelInfo }) {
 
 const FIT_TONE = { fast: "ok", good: "ok", slow: "warn", tooBig: "danger", unavailable: "danger" } as const;
 
+/** An estimate just above real time: too close to count on (see `ESTIMATE_MARGIN`). */
+const borderline = (e: ModelEstimate) => !e.measured && e.fit === "good" && e.speed < ESTIMATE_MARGIN;
+
 /** How fast the model runs on this computer, in words. */
 export function estimateText(e: ModelEstimate): string {
   switch (e.fit) {
@@ -103,7 +106,14 @@ export function estimateText(e: ModelEstimate): string {
       return e.note ?? "Needs more memory than this computer has";
     default: {
       const where = e.device === "gpu" ? "on the GPU" : "on the CPU";
-      const verdict = e.fit === "slow" ? "Slower than real time" : e.fit === "fast" ? "Fast" : "Faster than real time";
+      const verdict =
+        e.fit === "slow"
+          ? "Slower than real time"
+          : borderline(e)
+            ? "About real time, may be slower"
+            : e.fit === "fast"
+              ? "Fast"
+              : "Faster than real time";
       return `${verdict} ${where}: ${formatPerHour(e.speed)} (${formatSpeed(e.speed)})`;
     }
   }
@@ -111,7 +121,7 @@ export function estimateText(e: ModelEstimate): string {
 
 export function EstimateLine({ estimate }: { estimate: ModelEstimate | null }) {
   if (!estimate) return null;
-  const tone = FIT_TONE[estimate.fit];
+  const tone = borderline(estimate) ? "warn" : FIT_TONE[estimate.fit];
   return (
     <div className={clsx("flex items-start gap-1.5 text-[12.5px]", { ok: "text-ok", warn: "text-warn", danger: "text-danger" }[tone])}>
       <Gauge className="mt-0.5 size-3.5 shrink-0" />

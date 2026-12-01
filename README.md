@@ -173,8 +173,9 @@ Official builds send **anonymous** usage statistics (PostHog) and crash reports 
 are on by default and can be turned off in **Settings → Privacy** (or on the first-run screen).
 
 - **Sent:** a random install id, app version, OS, CPU/RAM/GPU model, a CPU benchmark score, GPU
-  memory and how fast each speech model would run on the computer (once per app version, and
-  only after the first-run screen, where statistics can be turned off), app
+  memory and how fast each speech model would run on the computer (once per app version; only
+  after the statistics notice was shown in an earlier session, or after you set the switch in
+  Settings yourself), app
   opens, the transcription language, which speech and AI models are used, file formats, recording lengths (bucketed), transcription speed,
   AI request latency/token counts/cost, and counts (searches, notes, exports, images and voice
   messages attached to questions).

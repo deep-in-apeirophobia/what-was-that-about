@@ -1155,21 +1155,42 @@ pub fn import_files(
     std::fs::create_dir_all(&paths.dir)?;
     match spec.kind {
         ModelKind::WhisperGgml => {
+            let file = &spec.files[0];
             let src = paths_in
                 .iter()
                 .find(|p| ggml::looks_like_ggml(p))
-                .ok_or_else(|| {
-                    anyhow!(
-                        "select the model's whisper.cpp file ({})",
-                        spec.files[0].name
-                    )
-                })?;
+                .ok_or_else(|| anyhow!("select the model's whisper.cpp file ({})", file.name))?;
+            // another model's or a truncated file would get this model's settings and estimates
+            let len = std::fs::metadata(src)?.len();
+            if len != file.size {
+                bail!(
+                    "{} isn't {} (wrong size); select the file from the link below",
+                    file_name_lower(src),
+                    file.name
+                );
+            }
+            if let Some(expected) = file.sha256 {
+                progress(ModelProgress {
+                    model_id: spec.id.into(),
+                    stage: ModelProgressStage::Verifying,
+                    file: Some(file.name.into()),
+                    done_bytes: 0,
+                    total_bytes: len,
+                    message: Some("Checking file integrity…".into()),
+                });
+                if sha256_file(src, cancel)? != expected {
+                    bail!(
+                        "{} is corrupted (checksum mismatch); please download it again",
+                        file.name
+                    );
+                }
+            }
             progress(ModelProgress {
                 model_id: spec.id.into(),
                 stage: ModelProgressStage::Verifying,
-                file: Some(spec.files[0].name.into()),
+                file: Some(file.name.into()),
                 done_bytes: 0,
-                total_bytes: std::fs::metadata(src)?.len(),
+                total_bytes: len,
                 message: Some("Copying the model file…".into()),
             });
             copy_into(src, &paths.dir.join(spec.files[0].name))?;
@@ -1631,6 +1652,28 @@ mod tests {
             .join("tokenizer/vocab.json")
             .is_file());
         assert!(read_manifest(root.path(), spec.id).is_some());
+    }
+
+    #[test]
+    fn whisper_file_import_checks_the_file() {
+        let root = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        let ggml = src.path().join("ggml-large-v3-q5_0.bin");
+        // a GGML header, but not the catalog's file (wrong size)
+        std::fs::write(&ggml, b"lmgg\x00\x00\x00\x00").unwrap();
+        let spec = spec("whisper-large-v3").unwrap();
+        let cancel = AtomicBool::new(false);
+        let err = import_files(
+            root.path(),
+            &spec,
+            &[ggml],
+            ggml::OutType::Q8_0,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("wrong size"), "{err}");
+        assert!(model_file(root.path(), spec.id).is_none());
     }
 
     #[test]

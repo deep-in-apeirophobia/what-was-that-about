@@ -101,17 +101,31 @@ export function useInitialLoad(): void {
 }
 
 /**
- * Share the hardware profile with usage statistics only once the user has seen the statistics
- * switch (the first-run notice or Settings → Privacy; skipping setup doesn't count) and
- * statistics are on, including when they turn them on later. The backend sends it once per app
- * version and computer.
+ * Share the hardware profile with usage statistics, with consent: statistics are on, and the
+ * user either set the switch in Settings themselves or was shown the notice in an earlier
+ * session (first-run screen, or a one-time toast for people who set the app up before hardware
+ * was part of the statistics), so they had a chance to turn it off. Skipping setup doesn't
+ * count. The backend sends it once per app version and computer.
  */
 export function useHardwareProfile(): void {
+  const dismissed = useApp((s) => s.onboardingDismissed);
   const seen = useApp((s) => s.statsNoticeSeen);
+  const seenBefore = useApp((s) => s.statsNoticeSeenBefore);
+  const choice = useApp((s) => s.statsChoiceMade);
   const analytics = useSettings((s) => s.settings?.analyticsEnabled);
   useEffect(() => {
-    if (seen && analytics) void api.sendHardwareProfile().catch((e) => console.warn("hardware profile", e));
-  }, [seen, analytics]);
+    if (!analytics) return;
+    if (seenBefore || choice) {
+      void api.sendHardwareProfile().catch((e) => console.warn("hardware profile", e));
+    } else if (dismissed && !seen) {
+      toast.info(
+        "Usage statistics now include this computer's hardware",
+        "CPU, memory and GPU, and how fast each speech model runs here, so we know which models people can use. Nothing about your recordings. You can turn statistics off in Settings → Privacy.",
+        { label: "Settings", onClick: () => useApp.getState().navigate({ name: "settings" }) },
+      );
+      useApp.getState().markStatsNoticeSeen();
+    }
+  }, [analytics, seenBefore, choice, dismissed, seen]);
 }
 
 /** Apply settings.theme ("system" follows the OS) to <html>. */
