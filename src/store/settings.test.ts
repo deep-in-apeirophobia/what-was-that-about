@@ -12,6 +12,7 @@ const base: Settings = {
   llmModel: "deepseek/deepseek-v4-flash",
   embeddingModel: "baai/bge-m3",
   aiLanguage: "auto",
+  transcriptionLanguage: "en",
   defaultModelId: "taraneh-wlarge",
   useGpu: true,
   threads: 0,

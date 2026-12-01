@@ -15,6 +15,7 @@ import type {
   ExportFormat,
   FixProgress,
   FixSummary,
+  HardwareReport,
   LlmModelInfo,
   LlmStreamEvent,
   ModelInfo,
@@ -107,6 +108,8 @@ export const api = {
 
   // ---- speech models
   listModels: () => invoke<ModelInfo[]>("list_models"),
+  /** Hardware summary and per-model speed estimates (runs a short CPU benchmark once). */
+  getHardwareReport: () => invoke<HardwareReport>("get_hardware_report"),
   /** Starts a background install (download + conversion). Progress via `model://progress`. */
   installModel: (modelId: string) => invoke<void>("install_model", { modelId }),
   cancelModelInstall: (modelId: string) => invoke<void>("cancel_model_install", { modelId }),

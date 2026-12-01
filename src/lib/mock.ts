@@ -43,8 +43,10 @@ import {
   initialModels,
   meetingAnalysis,
   mockDocHtml,
+  mockHardwareReport,
   podcastAnalysis,
 } from "./mockData";
+import { resolveDefaultModel } from "./modelRanking";
 import { containsPersian, findMatches, normalizeForMatch } from "./text";
 import { formatTime } from "./format";
 import { compareNotes } from "./notes";
@@ -196,7 +198,8 @@ let settings: Settings = {
   llmModel: "deepseek/deepseek-v4-flash",
   embeddingModel: "baai/bge-m3",
   aiLanguage: "auto",
-  defaultModelId: "taraneh-wlarge",
+  transcriptionLanguage: "en",
+  defaultModelId: "",
   useGpu: true,
   threads: 0,
   copyIntoLibrary: true,
@@ -593,7 +596,7 @@ async function runInstall(model: ModelInfo, files: { name: string; size: number 
       }
       done += f.size;
     }
-    if (model.engine === "whisper") {
+    if (model.id === "taraneh-wlarge") {
       model.status = "converting";
       for (let i = 1; i <= 16; i++) {
         await sleep(150);
@@ -942,6 +945,10 @@ export const handlers: Record<string, Handler> = {
     await sleep(120);
     return { ...MOCK_SYSTEM };
   },
+  get_hardware_report: async () => {
+    await sleep(400);
+    return mockHardwareReport(settings.useGpu);
+  },
   get_settings: async () => ({ ...settings }),
   save_settings: async (args) => {
     const next = args.settings as Settings;
@@ -1095,7 +1102,7 @@ export const handlers: Record<string, Handler> = {
   },
   transcribe: async (args) => {
     const s = getRec(str(args, "id"));
-    const modelId = optStr(args, "modelId") ?? settings.defaultModelId;
+    const modelId = optStr(args, "modelId") ?? resolveDefaultModel(models, settings)?.id ?? "";
     if (!models.some((m) => m.status === "ready")) {
       throw new Error("No speech model is installed yet. Install one from the Models page.");
     }

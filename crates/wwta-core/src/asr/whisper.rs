@@ -1,4 +1,4 @@
-//! Whisper (Taraneh-WLarge) through whisper.cpp. Audio is fed in VAD-aligned chunks of
+//! Whisper models (Taraneh-WLarge, large-v3-turbo and fine-tunes) through whisper.cpp. Audio is fed in VAD-aligned chunks of
 //! up to ~28 s so every timestamp (segments and tokens) maps exactly to the original audio.
 
 use std::path::Path;
@@ -136,10 +136,46 @@ pub struct Whisper {
     gpu: bool,
     dtw: bool,
     device: String,
+    /// Detect the spoken language (multilingual models only).
+    detect: bool,
+    detected: Option<String>,
+    /// Prompt with a punctuated sentence in the decode language (stock Whisper models).
+    style_prompt: bool,
+}
+
+/// A short, punctuated sentence in `lang`. Whisper copies the style of its prompt: without one,
+/// stock models often write a whole recording in lowercase without punctuation.
+pub fn style_prompt(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        "en" => "Hello, and welcome. Let's begin.",
+        "de" => "Hallo und herzlich willkommen. Fangen wir an.",
+        "nl" => "Hallo en welkom. Laten we beginnen.",
+        "zh" => "你好，欢迎大家。我们开始吧。",
+        "ja" => "こんにちは。それでは、始めましょう。",
+        "ar" => "مرحبًا، وأهلًا بكم. لنبدأ.",
+        "fa" => "سلام، خوش آمدید. شروع کنیم.",
+        "fr" => "Bonjour et bienvenue. Commençons.",
+        "es" => "Hola, bienvenidos. Empecemos.",
+        "it" => "Ciao e benvenuti. Cominciamo.",
+        "pt" => "Olá, sejam bem-vindos. Vamos começar.",
+        "ru" => "Здравствуйте, добро пожаловать. Начнём.",
+        "uk" => "Вітаю, ласкаво просимо. Почнімо.",
+        "pl" => "Dzień dobry, witamy. Zaczynajmy.",
+        "tr" => "Merhaba, hoş geldiniz. Başlayalım.",
+        "ko" => "안녕하세요, 환영합니다. 시작하겠습니다.",
+        "hi" => "नमस्ते, आपका स्वागत है। चलिए शुरू करते हैं।",
+        _ => return None,
+    })
 }
 
 impl Whisper {
-    pub fn load(path: &Path, use_gpu: bool, alignment_heads: &[(i32, i32)]) -> Result<Self> {
+    pub fn load(
+        path: &Path,
+        use_gpu: bool,
+        alignment_heads: &[(i32, i32)],
+        multilingual: bool,
+        style_prompt: bool,
+    ) -> Result<Self> {
         if !runtime_available() {
             bail!(
                 "Whisper models need a GPU driver with Vulkan support, which wasn't found on this computer. \
@@ -190,13 +226,34 @@ impl Whisper {
             gpu,
             dtw,
             device,
+            detect: multilingual,
+            detected: None,
+            style_prompt,
         })
+    }
+}
+
+impl Whisper {
+    /// Most likely spoken language of `pcm` (up to 30 s of 16 kHz audio).
+    fn detect_language(
+        &self,
+        state: &mut whisper_rs::WhisperState,
+        pcm: &[f32],
+        threads: usize,
+    ) -> Option<String> {
+        state.pcm_to_mel(pcm, threads).ok()?;
+        let (id, _) = state.lang_detect(0, threads).ok()?;
+        whisper_rs::get_lang_str(id).map(String::from)
     }
 }
 
 impl Engine for Whisper {
     fn device(&self) -> String {
         self.device.clone()
+    }
+
+    fn detected_language(&self) -> Option<String> {
+        self.detected.clone()
     }
 
     fn transcribe(
@@ -217,6 +274,24 @@ impl Engine for Whisper {
             .map_err(|e| anyhow!("failed to create Whisper state: {e:?}"))?;
         let eot = self.ctx.token_eot();
         let threads = effective_threads(opts.threads);
+        // One detection on the first window (where most of it is speech) instead of whisper's
+        // per-window detection, so a recording is decoded in one language throughout.
+        self.detected = None;
+        if self.detect {
+            let window = chunks
+                .iter()
+                .find(|(a, b)| b - a >= 5 * sr)
+                .or_else(|| chunks.iter().max_by_key(|(a, b)| b - a));
+            if let Some(&(a, b)) = window {
+                let pcm = &samples[a..b.min(a + 30 * sr)];
+                self.detected = self.detect_language(&mut state, pcm, threads as usize);
+            }
+        }
+        let language = match (opts.language.as_str(), &self.detected) {
+            ("auto", Some(d)) => d.clone(),
+            ("auto", None) => "en".to_string(),
+            (l, _) => l.to_string(),
+        };
         let mut out = Vec::new();
         let speech_total: usize = chunks.iter().map(|(a, b)| b - a).sum::<usize>().max(1);
         let mut speech_done = 0usize;
@@ -235,10 +310,13 @@ impl Engine for Whisper {
                 SamplingStrategy::Greedy { best_of: 2 }
             };
             let mut params = FullParams::new(strategy);
-            params.set_language(Some(&opts.language));
+            params.set_language(Some(&language));
             params.set_translate(false);
             params.set_n_threads(threads);
             params.set_no_context(true);
+            if let Some(p) = style_prompt(&language).filter(|_| self.style_prompt) {
+                params.set_initial_prompt(p);
+            }
             // Taraneh was fine-tuned with <|notimestamps|> (see its config.json); decoding with
             // timestamp tokens produces stray tokens like " 1" or "we" at window starts. Timing
             // comes from DTW word alignment instead, and sentences are split afterwards.

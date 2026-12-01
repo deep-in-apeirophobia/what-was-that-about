@@ -21,7 +21,10 @@ use crate::state::AppState;
 
 pub struct Job {
     pub recording_id: String,
-    pub model_id: String,
+    /// None: the default model when the job starts (so changing it applies to queued jobs).
+    pub model_id: Option<String>,
+    /// None: the transcription language from the settings when the job starts.
+    pub language: Option<String>,
 }
 
 pub struct Worker {
@@ -172,25 +175,41 @@ pub struct LoadedEngine {
 
 pub type CachedEngine = Option<LoadedEngine>;
 
-fn transcribe_options(settings: &Settings) -> TranscribeOptions {
+/// Options for transcribing with `spec` in `language` (as requested; the model may only
+/// support its own language).
+fn transcribe_options(settings: &Settings, spec: &ModelSpec, language: &str) -> TranscribeOptions {
     TranscribeOptions {
         threads: settings.threads as i32,
         use_gpu: settings.use_gpu,
         persian_digits: settings.persian_digits,
         precise_word_timings: settings.precise_word_timings,
-        language: "fa".into(),
+        language: spec.decode_language(language).to_string(),
     }
 }
 
 fn engine_key(spec: &ModelSpec, file: &Path, opts: &TranscribeOptions) -> String {
     format!(
-        "{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}",
         spec.id,
         file.display(),
         opts.use_gpu,
         opts.precise_word_timings,
-        opts.threads
+        opts.threads,
+        if asr::language_bound(spec) {
+            opts.language.as_str()
+        } else {
+            ""
+        }
     )
+}
+
+/// The model a job without an explicit one uses: the default model when installed, else the
+/// most accurate installed model for the transcription language.
+pub fn default_model(state: &AppState) -> Option<&'static str> {
+    let s = state.settings();
+    models::resolve_default(&s.default_model_id, &s.transcription_language, |id| {
+        models::read_manifest(&state.paths.models, id).is_some()
+    })
 }
 
 fn load(spec: &ModelSpec, file: &Path, opts: &TranscribeOptions) -> Result<LoadedEngine> {
@@ -213,6 +232,15 @@ fn max_region_secs(kind: EngineKind) -> f32 {
     }
 }
 
+/// Key for measured speeds: "gpu" or "cpu".
+fn device_kind(device: &str) -> &'static str {
+    if device.starts_with("CPU") {
+        "cpu"
+    } else {
+        "gpu"
+    }
+}
+
 /// Transcribe a voice message (16 kHz mono) with an installed speech model and return the
 /// text with the model id. Reuses the worker's loaded engine while it's idle; during a
 /// recording's transcription it loads a separate one for the clip (Shenava when installed,
@@ -224,44 +252,42 @@ pub fn transcribe_clip(
 ) -> Result<(String, &'static str)> {
     let state = app.state::<AppState>();
     let settings = state.settings();
-    let opts = transcribe_options(&settings);
+    let language = settings.transcription_language.clone();
     let installed: Vec<(ModelSpec, std::path::PathBuf)> = models::catalog()
         .into_iter()
         .filter_map(|m| models::model_file(&state.paths.models, m.id).map(|f| (m, f)))
         .collect();
+    let default_id = default_model(&state);
+    // While a recording is being transcribed, a separate engine is loaded for the clip:
+    // prefer a small CPU model for the language then.
     let pick = |prefer_light: bool| -> Option<&(ModelSpec, std::path::PathBuf)> {
-        let light = installed
-            .iter()
-            .find(|(m, _)| prefer_light && m.engine == EngineKind::Shenava);
+        let light = installed.iter().find(|(m, _)| {
+            prefer_light
+                && m.engine == EngineKind::Onnx
+                && m.supports(&language)
+                && m.perf.mem_bytes < 2_000_000_000
+        });
         light
-            .or_else(|| {
-                installed
-                    .iter()
-                    .find(|(m, _)| m.id == settings.default_model_id)
-            })
+            .or_else(|| installed.iter().find(|(m, _)| Some(m.id) == default_id))
             .or(installed.first())
     };
-    let run = |loaded: &mut LoadedEngine| -> Result<(String, &'static str)> {
-        let segs = asr::transcribe(
-            loaded.engine.as_mut(),
-            samples,
-            &state.paths.vad_model,
-            max_region_secs(loaded.kind),
-            &opts,
-            cancel,
-            &mut |_, _| {},
-        )?;
-        let text = segs
-            .iter()
-            .map(|s| s.text.trim())
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        if text.is_empty() {
-            bail!("no speech was recognized in the voice message");
-        }
-        Ok((text, loaded.model_id))
-    };
+    let run =
+        |loaded: &mut LoadedEngine, opts: &TranscribeOptions| -> Result<(String, &'static str)> {
+            let segs = asr::transcribe(
+                loaded.engine.as_mut(),
+                samples,
+                &state.paths.vad_model,
+                max_region_secs(loaded.kind),
+                opts,
+                cancel,
+                &mut |_, _| {},
+            )?;
+            let text = wwta_core::text::join_words(segs.iter().map(|s| s.text.as_str()));
+            if text.is_empty() {
+                bail!("no speech was recognized in the voice message");
+            }
+            Ok((text, loaded.model_id))
+        };
     let no_model = || {
         anyhow!(
             "To send voice messages to this AI model, install a speech model on the Models page \
@@ -273,14 +299,20 @@ pub fn transcribe_clip(
         Err(TryLockError::Poisoned(p)) => p.into_inner(),
         Err(TryLockError::WouldBlock) => {
             let (spec, file) = pick(true).ok_or_else(no_model)?;
-            return run(&mut load(spec, file, &opts)?);
+            let opts = transcribe_options(&settings, spec, &language);
+            return run(&mut load(spec, file, &opts)?, &opts);
         }
     };
-    if cache.is_none() {
-        let (spec, file) = pick(false).ok_or_else(no_model)?;
+    // Use the current default model, reloading if the cached engine is a different one (the
+    // default may have changed since it was loaded).
+    let (spec, file) = pick(false).ok_or_else(no_model)?;
+    let opts = transcribe_options(&settings, spec, &language);
+    let key = engine_key(spec, file, &opts);
+    if cache.as_ref().map(|c| c.key != key).unwrap_or(true) {
+        *cache = None;
         *cache = Some(load(spec, file, &opts)?);
     }
-    run(cache.as_mut().unwrap())
+    run(cache.as_mut().unwrap(), &opts)
 }
 
 pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
@@ -308,12 +340,17 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                     .recording(&job.recording_id)
                     .map(|r| crate::telemetry::format_of(Path::new(&r.source_path)))
                     .unwrap_or_default();
+                let model_id = job
+                    .model_id
+                    .clone()
+                    .or_else(|| default_model(&state).map(String::from))
+                    .unwrap_or_default();
                 let result = {
                     let mut cache = match state.engine.lock() {
                         Ok(g) => g,
                         Err(p) => p.into_inner(),
                     };
-                    run_job(&app, &job, &cancel, &mut cache)
+                    run_job(&app, &job, &model_id, &cancel, &mut cache)
                 };
                 *state.worker.current.lock().unwrap() = None;
                 let id = &job.recording_id;
@@ -335,7 +372,7 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                         progress(&app, id, TranscriptionStage::Cancelled, 0.0, None, vec![]);
                         state.analytics.capture(
                             "transcription cancelled",
-                            serde_json::json!({ "model": job.model_id, "format": format }),
+                            serde_json::json!({ "model": model_id, "format": format }),
                         );
                     }
                     Err(e) => {
@@ -347,12 +384,12 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                         let kind = crate::telemetry::error_kind(&msg);
                         state.analytics.capture(
                             "transcription failed",
-                            serde_json::json!({ "model": job.model_id, "format": format, "error_kind": kind }),
+                            serde_json::json!({ "model": model_id, "format": format, "error_kind": kind }),
                         );
                         crate::telemetry::report_error(
                             "transcription",
                             &msg,
-                            &[("model", job.model_id.as_str()), ("format", format.as_str())],
+                            &[("model", model_id.as_str()), ("format", format.as_str())],
                         );
                         progress(&app, id, TranscriptionStage::Error, 0.0, Some(msg), vec![]);
                     }
@@ -365,6 +402,7 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
 fn run_job(
     app: &AppHandle,
     job: &Job,
+    model_id: &str,
     cancel: &Arc<AtomicBool>,
     cache: &mut CachedEngine,
 ) -> Result<()> {
@@ -380,8 +418,10 @@ fn run_job(
         Prepared::NeedsDecode => return Ok(()),
     };
 
-    let spec =
-        models::spec(&job.model_id).ok_or_else(|| anyhow!("unknown model {}", job.model_id))?;
+    if model_id.is_empty() {
+        bail!("No speech model is installed. Install one from the Models page.");
+    }
+    let spec = models::spec(model_id).ok_or_else(|| anyhow!("unknown model {model_id}"))?;
     let model_file = models::model_file(&state.paths.models, spec.id).ok_or_else(|| {
         anyhow!(
             "{} is not installed. Install it from the Models page.",
@@ -389,7 +429,11 @@ fn run_job(
         )
     })?;
     let settings = state.settings();
-    let opts = transcribe_options(&settings);
+    let requested = job
+        .language
+        .clone()
+        .unwrap_or_else(|| settings.transcription_language.clone());
+    let opts = transcribe_options(&settings, &spec, &requested);
     let key = engine_key(&spec, &model_file, &opts);
     let mut model_load_ms: Option<u64> = None;
     if cache.as_ref().map(|c| c.key != key).unwrap_or(true) {
@@ -408,6 +452,10 @@ fn run_job(
     }
     let engine = &mut cache.as_mut().unwrap().engine;
     let device = engine.device();
+    let hardware = crate::sysinfo::hardware(&state.paths.data);
+    let estimate = wwta_core::hardware::estimate(&spec, &hardware, opts.use_gpu, |d| {
+        crate::sysinfo::measured_speed(&state.paths.data, spec.id, d)
+    });
     progress(
         app,
         id,
@@ -436,16 +484,33 @@ fn run_job(
             progress(&app2, id, TranscriptionStage::Transcribing, p, None, new);
         },
     )?;
+    let detected = engine.detected_language();
+    // The language the transcript is in: what the model decoded, or what it detected.
+    let language = match opts.language.as_str() {
+        "auto" => detected.clone(),
+        l => Some(l.to_string()),
+    };
     log::info!(
-        "transcribed {:.0}s of audio in {:.1}s with {}",
+        "transcribed {:.0}s of audio in {:.1}s with {} ({}, detected {:?})",
         audio::duration_secs(samples.len()),
         t0.elapsed().as_secs_f32(),
-        spec.name
+        spec.name,
+        opts.language,
+        detected
     );
     {
         let secs = audio::duration_secs(samples.len());
         let took = t0.elapsed().as_secs_f64();
         let on_gpu = !device.starts_with("CPU");
+        // Short clips are dominated by fixed costs; only longer ones say how fast a model is.
+        if secs >= 60.0 && took > 0.0 {
+            crate::sysinfo::record_speed(
+                &state.paths.data,
+                spec.id,
+                device_kind(&device),
+                (secs / took) as f32,
+            );
+        }
         let source = state
             .db
             .lock()
@@ -469,13 +534,18 @@ fn run_job(
                 "model_load_ms": model_load_ms,
                 "precise_word_timings": opts.precise_word_timings,
                 "persian_digits": opts.persian_digits,
+                "language": opts.language,
+                "requested_language": requested,
+                "detected_language": detected,
+                "estimated_realtime_factor": estimate.speed,
+                "estimate_was_measured": estimate.measured,
             }),
         );
     }
     progress(app, id, TranscriptionStage::Saving, 1.0, None, vec![]);
     {
         let mut db = state.db.lock().unwrap();
-        db.replace_segments(id, spec.id, &segments)?;
+        db.replace_segments(id, spec.id, language.as_deref(), &segments)?;
         events::recording_updated(app, &db, id);
     }
     progress(

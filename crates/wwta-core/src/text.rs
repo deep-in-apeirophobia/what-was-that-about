@@ -1,4 +1,5 @@
-//! Persian text helpers: search normalization, spoken-number ITN, segment splitting.
+//! Text helpers: search normalization, Persian spoken-number ITN, word joining for scripts
+//! written without spaces (Chinese, Japanese, Thai), segment splitting.
 
 use crate::types::{Segment, Word};
 
@@ -96,6 +97,85 @@ pub fn search_terms(query: &str) -> Vec<String> {
         .filter(|t| !t.is_empty())
         .map(String::from)
         .collect()
+}
+
+// ---- scripts without spaces between words
+
+/// Characters of scripts that don't put spaces between words (Han, kana, Thai, Lao, Khmer,
+/// Myanmar), including their punctuation and full-width forms.
+pub fn is_unspaced(c: char) -> bool {
+    matches!(c as u32,
+        0x0E00..=0x0EFF // Thai, Lao
+        | 0x1000..=0x109F // Myanmar
+        | 0x1780..=0x17FF // Khmer
+        | 0x3000..=0x30FF // CJK punctuation, hiragana, katakana
+        | 0x31F0..=0x31FF // katakana extension
+        | 0x3400..=0x4DBF // Han extension A
+        | 0x4E00..=0x9FFF // Han
+        | 0xF900..=0xFAFF // Han compatibility
+        | 0xFF00..=0xFFEF // full-width and half-width forms
+        | 0x20000..=0x3134F // Han extensions B–G
+    )
+}
+
+/// Punctuation that attaches to the previous word, in any script.
+fn is_attached_punct(c: char) -> bool {
+    matches!(
+        c,
+        ',' | '.' | '!' | '?' | ';' | ':' | ')' | ']' | '}' | '%' | '،' | '؛' | '؟' | '…' | '۔'
+    ) || matches!(
+        c as u32,
+        0x3001
+            ..=0x3003
+                | 0x3009
+                | 0x300B
+                | 0x300D
+                | 0x300F
+                | 0x3011
+                | 0xFF01
+                | 0xFF09
+                | 0xFF0C
+                | 0xFF0E
+                | 0xFF1A
+                | 0xFF1B
+                | 0xFF1F
+                | 0xFF61
+                | 0xFF64
+    )
+}
+
+/// Whether `piece` (a token glued to the previous text, without a leading space) starts a new
+/// word after `prev`. In unspaced scripts every character is its own word, so karaoke
+/// highlighting and sentence splitting work character by character.
+pub fn starts_new_word(prev: &str, piece: &str) -> bool {
+    let Some(first) = piece.chars().next() else {
+        return false;
+    };
+    if is_attached_punct(first) {
+        return false;
+    }
+    is_unspaced(first) || prev.chars().last().is_some_and(is_unspaced)
+}
+
+/// Join words with spaces, except next to characters of unspaced scripts.
+pub fn join_words<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for w in words {
+        let w = w.trim();
+        if w.is_empty() {
+            continue;
+        }
+        let glue = match (out.chars().last(), w.chars().next()) {
+            (None, _) => false,
+            (Some(a), Some(b)) => is_unspaced(a) || is_unspaced(b) || is_attached_punct(b),
+            _ => false,
+        };
+        if !out.is_empty() && !glue {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    out
 }
 
 // ---- Persian inverse text normalization (port of Shenava's persian_itn.py)
@@ -235,16 +315,12 @@ pub fn itn_segment(seg: &mut Segment) {
             text: t,
         })
         .collect();
-    seg.text = words
-        .iter()
-        .map(|w| w.text.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
+    seg.text = join_words(words.iter().map(|w| w.text.as_str()));
     seg.words = words;
 }
 
 fn ends_sentence(word: &str) -> bool {
-    word.ends_with(['.', '!', '?', '؟', '…', '۔'])
+    word.ends_with(['.', '!', '?', '؟', '…', '۔', '。', '！', '？', '｡'])
 }
 
 /// Split long segments into sentence-sized pieces using punctuation, falling back to
@@ -316,11 +392,7 @@ pub fn split_segments(segments: Vec<Segment>, max_secs: f64) -> Vec<Segment> {
                 id: 0,
                 start,
                 end,
-                text: p
-                    .iter()
-                    .map(|w| w.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" "),
+                text: join_words(p.iter().map(|w| w.text.as_str())),
                 words: p,
                 original_text: None,
             });
@@ -463,6 +535,42 @@ mod tests {
         let out = split_segments(vec![long], 8.0);
         assert!(out.len() >= 3);
         assert!(out.iter().all(|s| s.end - s.start <= 10.5));
+    }
+
+    #[test]
+    fn joins_unspaced_scripts_without_spaces() {
+        assert_eq!(join_words(["今天", "天气", "很好", "。"]), "今天天气很好。");
+        assert_eq!(
+            join_words(["我", "用", "iPhone", "拍", "的"]),
+            "我用iPhone拍的"
+        );
+        assert_eq!(join_words(["Hello", "world", ","]), "Hello world,");
+        assert_eq!(join_words(["سلام", "دنیا", "؟"]), "سلام دنیا؟");
+        assert!(starts_new_word("今", "天"));
+        assert!(starts_new_word("用", "iPhone"));
+        assert!(!starts_new_word("天", "。"));
+        assert!(!starts_new_word("hel", "lo"));
+    }
+
+    #[test]
+    fn splits_chinese_sentences() {
+        let words: Vec<Word> = "今天天气很好。我们去公园吧！"
+            .chars()
+            .enumerate()
+            .map(|(i, c)| w(i as f64 * 0.25, i as f64 * 0.25 + 0.2, &c.to_string()))
+            .collect();
+        let seg = Segment {
+            id: 0,
+            start: 0.0,
+            end: 4.0,
+            text: String::new(),
+            words,
+            original_text: None,
+        };
+        let out = split_segments(vec![seg], 30.0);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].text, "今天天气很好。");
+        assert_eq!(out[1].text, "我们去公园吧！");
     }
 
     #[test]

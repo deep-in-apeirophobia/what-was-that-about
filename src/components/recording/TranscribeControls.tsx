@@ -2,6 +2,8 @@ import { useState } from "react";
 import { AudioLines, ChevronDown, RefreshCw } from "lucide-react";
 import type { ModelInfo, Recording } from "../../lib/types";
 import { useApp } from "../../store/app";
+import { resolveDefaultModel, supports } from "../../lib/modelRanking";
+import { languageName } from "../../lib/languages";
 import { useModels } from "../../store/models";
 import { useSettings } from "../../store/settings";
 import { Button } from "../ui/Button";
@@ -12,12 +14,14 @@ export function readyModels(models: ModelInfo[]): ModelInfo[] {
   return models.filter((m) => m.status === "ready");
 }
 
-/** Model id to use by default: settings.defaultModelId when ready, else the first ready model. */
+/**
+ * Model id to use by default (the same rule as the backend): the default model when installed,
+ * else the most accurate installed model for the transcription language.
+ */
 export function useDefaultModelId(): string | null {
   const models = useModels((s) => s.models);
-  const def = useSettings((s) => s.settings?.defaultModelId);
-  const ready = readyModels(models);
-  return ready.find((m) => m.id === def)?.id ?? ready[0]?.id ?? null;
+  const settings = useSettings((s) => s.settings);
+  return resolveDefaultModel(models, settings)?.id ?? null;
 }
 
 /** "Transcribe" button with an attached model picker (only ready models). */
@@ -33,9 +37,12 @@ export function TranscribeButton({
   const models = useModels((s) => s.models);
   const navigate = useApp((s) => s.navigate);
   const defaultId = useDefaultModelId();
-  const [chosen, setChosen] = useState<string | null>(null);
+  const language = useSettings((s) => s.settings?.transcriptionLanguage ?? "en");
+  // A pick from the menu applies until the default model changes; then the new default wins.
+  const [choice, setChoice] = useState<{ id: string; whenDefault: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const ready = readyModels(models);
+  const chosen = choice && choice.whenDefault === defaultId ? choice.id : null;
   const modelId = chosen && ready.some((m) => m.id === chosen) ? chosen : defaultId;
   const model = ready.find((m) => m.id === modelId);
   const again = recording.status === "ready" || recording.status === "error";
@@ -51,16 +58,17 @@ export function TranscribeButton({
 
   const run = async () => {
     setBusy(true);
-    await startTranscription(recording.id, modelId);
+    // null = the default model when the job starts, so changing the default applies to queued jobs
+    await startTranscription(recording.id, chosen && modelId !== defaultId ? modelId : null);
     setBusy(false);
   };
 
   const items: MenuItem[] = ready.map((m) => ({
     key: m.id,
     label: m.name,
-    hint: m.recommendedFor,
+    hint: supports(m, language) ? m.recommendedFor : `doesn't do ${languageName(language)}`,
     checked: m.id === modelId,
-    onSelect: () => setChosen(m.id),
+    onSelect: () => setChoice({ id: m.id, whenDefault: defaultId }),
   }));
 
   return (

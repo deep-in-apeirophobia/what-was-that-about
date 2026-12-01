@@ -1,0 +1,109 @@
+import { describe, expect, it } from "vitest";
+import type { ModelEstimate, ModelInfo } from "./types";
+import { defaultForLanguage, formatPerHour, formatSpeed, rankModels, resolveDefaultModel } from "./modelRanking";
+import { availableLanguages, languageLabel } from "./languages";
+
+function model(id: string, langs: [string, number | null][], status: ModelInfo["status"] = "notInstalled"): ModelInfo {
+  return {
+    id,
+    name: id,
+    engine: "onnx",
+    description: "",
+    license: "MIT",
+    licenseNote: null,
+    recommendedFor: "",
+    params: "",
+    languages: langs.map(([code, errorRate]) => ({ code, errorRate, benchmark: errorRate == null ? null : "bench" })),
+    gpu: false,
+    downloadBytes: 0,
+    diskBytes: 0,
+    homepage: "",
+    status,
+    error: null,
+    installDir: "",
+    manualFiles: [],
+    manualInstructions: "",
+  };
+}
+
+const est = (modelId: string, speed: number, fit: ModelEstimate["fit"] = speed >= 3 ? "fast" : speed >= 1 ? "good" : "slow"): ModelEstimate => ({
+  modelId,
+  speed,
+  device: "cpu",
+  measured: false,
+  fit,
+  note: null,
+});
+
+const MODELS = [
+  model("accurate-slow", [["en", 5], ["de", 3]]),
+  model("good-fast", [["en", 7]]),
+  model("unscored", [["en", null]]),
+  model("german-only", [["de", 4]]),
+  model("huge", [["en", 4]]),
+];
+
+describe("rankModels", () => {
+  it("lists only models for the language, recommended first, then by accuracy", () => {
+    const estimates = [est("accurate-slow", 0.5), est("good-fast", 20), est("unscored", 50), est("huge", 1, "tooBig")];
+    const ranked = rankModels(MODELS, "en", estimates);
+    expect(ranked.map((r) => r.model.id)).toEqual(["good-fast", "accurate-slow", "unscored", "huge"]);
+    expect(ranked[0].recommended).toBe(true);
+    expect(ranked.filter((r) => r.recommended)).toHaveLength(1);
+    expect(ranked[1].realtime).toBe(false);
+    expect(ranked[3].realtime).toBe(false);
+  });
+
+  it("recommends the most accurate model that keeps up with real time", () => {
+    const ranked = rankModels(MODELS, "en", [est("accurate-slow", 2), est("good-fast", 20), est("unscored", 50), est("huge", 1.5)]);
+    expect(ranked[0].model.id).toBe("huge");
+  });
+
+  it("falls back to the fastest usable model when nothing is real time", () => {
+    const ranked = rankModels(MODELS, "en", [est("accurate-slow", 0.2), est("good-fast", 0.6), est("unscored", 0.3), est("huge", 0, "unavailable")]);
+    expect(ranked[0].model.id).toBe("good-fast");
+    expect(ranked[ranked.length - 1].model.id).toBe("huge");
+  });
+
+  it("ranks by accuracy without estimates and recommends nothing", () => {
+    const ranked = rankModels(MODELS, "de", null);
+    expect(ranked.map((r) => r.model.id)).toEqual(["accurate-slow", "german-only"]);
+    expect(ranked.some((r) => r.recommended)).toBe(false);
+  });
+});
+
+describe("default model", () => {
+  const installed = [model("en-a", [["en", 8]], "ready"), model("en-b", [["en", 6]], "ready"), model("de-a", [["de", 4]], "ready"), model("de-b", [["de", 3]])];
+
+  it("uses the chosen default when installed, else the best installed for the language", () => {
+    expect(resolveDefaultModel(installed, { defaultModelId: "en-a", transcriptionLanguage: "de" })?.id).toBe("en-a");
+    expect(resolveDefaultModel(installed, { defaultModelId: "", transcriptionLanguage: "en" })?.id).toBe("en-b");
+    expect(resolveDefaultModel(installed, { defaultModelId: "de-b", transcriptionLanguage: "de" })?.id).toBe("de-a");
+    expect(resolveDefaultModel([], { defaultModelId: "", transcriptionLanguage: "en" })).toBeNull();
+  });
+
+  it("switches the default when the language changes and the model doesn't handle it", () => {
+    expect(defaultForLanguage(installed, "en-a", "en")).toBe("en-a");
+    expect(defaultForLanguage(installed, "en-a", "de")).toBe("de-a");
+    expect(defaultForLanguage(installed, "en-a", "ja")).toBe("");
+  });
+});
+
+describe("formatting", () => {
+  it("describes speeds", () => {
+    expect(formatSpeed(32)).toBe("32× real time");
+    expect(formatSpeed(0.45)).toBe("0.5× real time");
+    expect(formatPerHour(12)).toBe("about 5 min per hour of audio");
+    expect(formatPerHour(0.5)).toBe("about 2.0 h per hour of audio");
+    expect(formatPerHour(100)).toBe("under a minute per hour of audio");
+    expect(formatPerHour(0)).toBe("");
+  });
+
+  it("lists main languages first", () => {
+    const langs = availableLanguages([model("a", [["fr", null], ["en", 5], ["zh", 3], ["af", null]])]);
+    expect(langs.main).toEqual(["en", "zh"]);
+    expect(langs.other).toEqual(["af", "fr"]);
+    expect(languageLabel("de")).toBe("German · Deutsch");
+    expect(languageLabel("en")).toBe("English");
+  });
+});

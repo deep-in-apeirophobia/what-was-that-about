@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS recordings (
     error TEXT,
     tags_json TEXT NOT NULL DEFAULT '[]',
     blurb TEXT,
-    title_custom INTEGER NOT NULL DEFAULT 0
+    title_custom INTEGER NOT NULL DEFAULT 0,
+    language TEXT
 );
 CREATE TABLE IF NOT EXISTS segments (
     recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
@@ -159,6 +160,7 @@ fn recording_from_row(r: &Row) -> rusqlite::Result<Recording> {
         updated_at: r.get("updated_at")?,
         status: RecordingStatus::parse(&r.get::<_, String>("status")?),
         model_id: r.get("model_id")?,
+        language: r.get("language")?,
         error: r.get("error")?,
         segment_count: r.get::<_, i64>("segment_count")? as u32,
         has_analysis: r.get::<_, i64>("has_analysis")? != 0,
@@ -199,6 +201,12 @@ impl Db {
             conn.execute_batch(
                 "ALTER TABLE recordings ADD COLUMN title_custom INTEGER NOT NULL DEFAULT 0",
             )?;
+        }
+        let has_language: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('recordings') WHERE name = 'language'")?
+            .exists([])?;
+        if !has_language {
+            conn.execute_batch("ALTER TABLE recordings ADD COLUMN language TEXT")?;
         }
         let has_original_text: bool = conn
             .prepare("SELECT 1 FROM pragma_table_info('segments') WHERE name = 'original_text'")?
@@ -365,7 +373,14 @@ impl Db {
 
     // ---- segments
 
-    pub fn replace_segments(&mut self, id: &str, model_id: &str, segs: &[Segment]) -> Result<()> {
+    /// Store a new transcript made by `model_id` in `language` (ISO 639-1, if known).
+    pub fn replace_segments(
+        &mut self,
+        id: &str,
+        model_id: &str,
+        language: Option<&str>,
+        segs: &[Segment],
+    ) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM segments WHERE recording_id = ?1", [id])?;
         tx.execute("DELETE FROM embeddings WHERE recording_id = ?1", [id])?;
@@ -398,8 +413,8 @@ impl Db {
             }
         }
         tx.execute(
-            "UPDATE recordings SET model_id = ?2, status = 'ready', error = NULL, updated_at = ?3 WHERE id = ?1",
-            params![id, model_id, now_iso()],
+            "UPDATE recordings SET model_id = ?2, language = ?4, status = 'ready', error = NULL, updated_at = ?3 WHERE id = ?1",
+            params![id, model_id, now_iso(), language],
         )?;
         tx.commit()?;
         Ok(())
@@ -1172,6 +1187,7 @@ mod tests {
             updated_at: now_iso(),
             status: RecordingStatus::New,
             model_id: None,
+            language: None,
             error: None,
             segment_count: 0,
             has_analysis: false,
@@ -1202,7 +1218,8 @@ mod tests {
                 original_text: None,
             },
         ];
-        db.replace_segments("r1", "shenava-koochik", &segs).unwrap();
+        db.replace_segments("r1", "shenava-koochik", Some("fa"), &segs)
+            .unwrap();
         let r = db.recording("r1").unwrap();
         assert_eq!(r.segment_count, 2);
         assert_eq!(r.status, RecordingStatus::Ready);
@@ -1234,7 +1251,8 @@ mod tests {
         assert_eq!(s.text, "بدرود");
 
         // re-transcribing drops the analysis that referenced the old segment ids
-        db.replace_segments("r1", "taraneh-wlarge", &segs).unwrap();
+        db.replace_segments("r1", "taraneh-wlarge", None, &segs)
+            .unwrap();
         let r = db.recording("r1").unwrap();
         assert!(!r.has_analysis);
         assert!(r.tags.is_empty());
@@ -1265,6 +1283,7 @@ mod tests {
         db.replace_segments(
             "r1",
             "m",
+            None,
             &[seg(0, "سلام"), seg(1, "خداحافز"), seg(2, "متن")],
         )
         .unwrap();
@@ -1345,7 +1364,8 @@ mod tests {
         // re-transcribing starts over
         db.apply_fixes("r1", &[(2, "متن".into(), "متن.".into())])
             .unwrap();
-        db.replace_segments("r1", "m", &[seg(0, "سلام")]).unwrap();
+        db.replace_segments("r1", "m", None, &[seg(0, "سلام")])
+            .unwrap();
         assert_eq!(db.segments("r1").unwrap()[0].original_text, None);
     }
 
@@ -1540,7 +1560,7 @@ mod tests {
                 original_text: None,
             })
             .collect();
-        db.replace_segments("r1", "m", &segs).unwrap();
+        db.replace_segments("r1", "m", None, &segs).unwrap();
         db.save_digest("r1", 0, 0, 1, "fp", "notes [0]", "model")
             .unwrap();
         db.save_digest("r1", 0, 2, 2, "fp2", "notes [2]", "model")
@@ -1565,7 +1585,7 @@ mod tests {
         db.revert_fixes("r1", None).unwrap();
         assert!(db.digest("r1", 0, 0, 1, "fp").unwrap().is_none());
         assert!(db.digest("r1", 0, 2, 2, "fp2").unwrap().is_some());
-        db.replace_segments("r1", "m", &segs).unwrap();
+        db.replace_segments("r1", "m", None, &segs).unwrap();
         assert!(db.digest("r1", 0, 2, 2, "fp2").unwrap().is_none());
     }
 

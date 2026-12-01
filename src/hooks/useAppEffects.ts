@@ -13,6 +13,7 @@ import {
 import { listenFileDrop, isTypingTarget } from "../lib/platform";
 import { useApp } from "../store/app";
 import { useChats } from "../store/chat";
+import { useHardware } from "../store/hardware";
 import { useLibrary } from "../store/library";
 import { useModels } from "../store/models";
 import { useRecording } from "../store/recording";
@@ -67,6 +68,8 @@ export function useBackendEvents(): void {
     onTranscriptionProgress((p) => {
       useLibrary.getState().applyProgress(p);
       if (p.newSegments?.length) useRecording.getState().appendSegments(p.recordingId, p.newSegments);
+      // a finished transcription measured how fast the model runs here
+      if (p.stage === "done" && useHardware.getState().report) void useHardware.getState().load();
     }),
     onFixProgress((p) => {
       useLibrary.getState().applyFixProgress(p);
@@ -84,6 +87,7 @@ export function useInitialLoad(): void {
     void useSettings.getState().load();
     void useSettings.getState().loadSystem();
     void useModels.getState().refresh();
+    void useHardware.getState().load();
     void useLibrary.getState().refresh();
     void useUpdates.getState().load();
     // The UI is up, so a just-installed update works (it is rolled back otherwise).

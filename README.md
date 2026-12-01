@@ -1,7 +1,8 @@
 # What Was That About
 
-A desktop app for Windows, Linux and macOS that transcribes **Persian (Farsi)** audio and video
-**on your own computer**, then helps you find out what was said: read along while it plays,
+A desktop app for Windows, Linux and macOS that transcribes audio and video **on your own
+computer** (English, Chinese, Arabic, German, Dutch, Japanese and Persian, plus the 99 languages
+Whisper knows), then helps you find out what was said: read along while it plays,
 click any sentence to hear it, search across all your recordings, and (optionally, with an
 OpenRouter key) get summaries, chapters, tags, answers with clickable citations, and small
 interactive HTML docs generated from the transcript.
@@ -11,24 +12,67 @@ the app downloads them on first use, or you can import files you downloaded your
 
 ## Speech models
 
-| Model | Best for | License | Download | Notes |
+Pick the language you transcribe in (**Models**, **Settings** or the first-run screen; English
+by default). The app then lists the models for that language, ranked by accuracy and by what
+runs well on your computer, and marks the one it recommends: the most accurate model that
+transcribes faster than real time here (an hour of audio in under an hour). Each model shows
+its accuracy for your language and how long an hour of audio takes on this computer, at first
+estimated (see below), then measured from your own transcriptions.
+
+| Model | Languages | Runs on | Download | License |
 |---|---|---|---|---|
-| [Taraneh-WLarge](https://huggingface.co/areffarhadi/Taraneh-WLarge) | Best accuracy with a GPU | MIT | 6.2 GB → 1.7 GB on disk | Whisper large-v3 fine-tuned on ~1,560 h of Persian (3.9% WER on FLEURS). Runs on whisper.cpp with **Vulkan** (Windows/Linux, any modern GPU) or **Metal** (macOS). Works on CPU, slowly. |
-| [Shenava Koochik v1.0](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0) | CPU, laptops, long files | Apache-2.0 | 459 MB | 114M FastConformer CTC (10.6% WER on FLEURS). ~30× faster than real time on an 8-core CPU. |
+| [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (NVIDIA) | English | CPU | 661 MB | CC-BY-4.0 |
+| [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) (Moondream, from NVIDIA Parakeet v3) | 25 European languages incl. German, Dutch | CPU | 671 MB | CC-BY-4.0 |
+| [Cohere Transcribe](https://huggingface.co/CohereLabs/cohere-transcribe-03-2026) | 14 languages incl. English, German, Dutch, Chinese, Japanese, Arabic | CPU | 2.9 GB | Apache-2.0 |
+| [Qwen3-ASR 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) | 30 languages + 22 Chinese dialects | CPU | 987 MB | Apache-2.0 |
+| [X-ASR Zipformer](https://huggingface.co/csukuangfj2/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03) | Mandarin, English | CPU | 176 MB | Apache-2.0 |
+| [FireRedASR2](https://github.com/FireRedTeam/FireRedASR2S) | Mandarin, Chinese dialects, English | CPU | 1.2 GB | Apache-2.0 |
+| [FastConformer Arabic](https://huggingface.co/nvidia/stt_ar_fastconformer_hybrid_large_pc_v1.0) (NVIDIA) | Arabic (MSA) | CPU | 136 MB | CC-BY-4.0 |
+| [Parakeet Japanese](https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja) (NVIDIA) | Japanese | CPU | 656 MB | CC-BY-4.0 |
+| [Kotoba-Whisper v2.0](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0) | Japanese | GPU (or CPU, slowly) | 538 MB | Apache-2.0 |
+| [Whisper large-v3 turbo](https://huggingface.co/openai/whisper-large-v3-turbo) (OpenAI) | 99 languages | GPU (or CPU, slowly) | 874 MB | MIT |
+| [Whisper large-v3](https://huggingface.co/openai/whisper-large-v3) (OpenAI) | 99 languages | GPU (or CPU, slowly) | 1.1 GB | MIT |
+| [Taraneh-WLarge](https://huggingface.co/areffarhadi/Taraneh-WLarge) | Persian | GPU (or CPU, slowly) | 6.2 GB → 1.7 GB on disk | MIT |
+| [Shenava Koochik v1.0](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0) | Persian | CPU | 459 MB | Apache-2.0 |
 
-Measured speeds: Shenava transcribed a 34-minute podcast in 63 s on an 8-core CPU (~32× real
-time). Taraneh ran at 5–7× real time on a laptop RTX 3070 (Vulkan) and ~0.5× on the same 8-core
-CPU.
+All of them may be used commercially. CPU models run through
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) as int8 ONNX exports made by the sherpa-onnx
+project (the FastConformer Arabic export is a community one); GPU models run through whisper.cpp
+with **Vulkan** (Windows/Linux, any modern GPU) or **Metal** (macOS). CC-BY-4.0 models are
+NVIDIA's (or Moondream's) work, converted to ONNX and quantized; the model cards in the app say
+so, and neither NVIDIA nor Moondream endorses this app. Every file is downloaded from a pinned
+Hugging Face commit and checked against its SHA-256.
 
-Install them from **Models** in the app. Taraneh is published as PyTorch safetensors; the app
-converts it on your machine into a whisper.cpp model (Q8_0 by default, or F16). The converter is
-a Rust port of whisper.cpp's `convert-h5-to-ggml.py` + `quantize` and produces byte-identical
-files, so no Python is needed.
+Models considered and left out: Moonshine for non-English languages (its Community License
+requires registration and a "Powered by Moonshine AI" notice for commercial use),
+Belle-whisper (research-only), Haas-ja (needs a newer sherpa-onnx than the app uses), Canary-1B,
+Granite Speech, Voxtral and Kyutai STT (no export for the app's runtimes).
+
+**How accuracy is compared.** Error rates only compare within a language, each from one public
+benchmark: English, German and Dutch from the [Open ASR
+Leaderboard](https://huggingface.co/spaces/hf-audio/open_asr_leaderboard) (2026 method), Chinese
+from WenetSpeech test_meeting (CER), Arabic from the [Open Universal Arabic ASR
+Leaderboard](https://huggingface.co/spaces/elmresearchcenter/open_universal_arabic_asr_leaderboard),
+Japanese from asr-ja-bench (weighted CER) and Persian from FLEURS. Models without a published
+number for a language are listed after those with one.
+
+**How speed is estimated.** CPU speeds in the catalog were measured on an 8-vCPU AMD EPYC cloud
+server; the app runs a half-second CPU benchmark once per version and scales them by your CPU's
+score. GPU speeds were measured on an RTX 3070 Laptop GPU and scaled by a rough class of your GPU
+(name and memory). A model whose memory needs exceed your RAM or GPU memory is marked. After a
+model transcribes a recording longer than a minute, its measured speed replaces the estimate.
+Measured on the reference CPU (multiples of real time, VAD included): Shenava 30×, X-ASR 26×,
+FastConformer Arabic 23×, Parakeet Japanese 13×, Parakeet v2 and Ultra 10×, Cohere 4×, Qwen3-ASR
+3×, FireRedASR2 2×, Whisper models 0.4–0.6× (they need a GPU). On the RTX 3070 Laptop GPU, with
+word timings: Whisper turbo 8×, large-v3 and Taraneh 5–7×.
+
+Taraneh is published as PyTorch safetensors; the app converts it on your machine into a
+whisper.cpp model (Q8_0 by default, or F16). The converter is a Rust port of whisper.cpp's
+`convert-h5-to-ggml.py` + `quantize` and produces byte-identical files, so no Python is needed.
 
 **Offline / manual install:** every model card lists the exact file URLs. Download them on any
 computer, copy them over, and use **Import files…**. For Taraneh you can also import a
-ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions and are verified with
-SHA-256.
+ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
 
 ## Features
 
@@ -36,7 +80,8 @@ SHA-256.
   mkv, flv…), or Adobe Connect recordings (see below). Formats the native decoder can't read
   are decoded through the web view as a fallback.
 - Local transcription with sentence-level segments and word timings (Silero VAD + DTW alignment
-  for Whisper), Persian digits for spoken numbers (Shenava), editable segments.
+  for Whisper), Persian digits for spoken numbers, Chinese and Japanese transcripts without
+  stray spaces, editable segments.
 - Player with waveform, chapters, speed control and karaoke-style highlighting; click a sentence
   to play it. Keyboard: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> ±5 s,
   <kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> previous/next sentence, <kbd>Ctrl/⌘ K</kbd> search,
@@ -120,8 +165,9 @@ your computer). Your recordings' audio never leaves your computer.
 Official builds send **anonymous** usage statistics (PostHog) and crash reports (Sentry). Both
 are on by default and can be turned off in **Settings → Privacy** (or on the first-run screen).
 
-- **Sent:** a random install id, app version, OS, CPU/RAM/GPU model, app opens, which speech
-  and AI models are used, file formats, recording lengths (bucketed), transcription speed,
+- **Sent:** a random install id, app version, OS, CPU/RAM/GPU model, a CPU benchmark score, GPU
+  memory and how fast each speech model would run on the computer (once per app version), app
+  opens, the transcription language, which speech and AI models are used, file formats, recording lengths (bucketed), transcription speed,
   AI request latency/token counts/cost, and counts (searches, notes, exports, images and voice
   messages attached to questions).
 - **Never sent:** audio, transcripts, notes, chat, attachments, generated docs, recording titles,

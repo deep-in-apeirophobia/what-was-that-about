@@ -46,9 +46,24 @@ pub fn get_system_info(state: State<'_, AppState>) -> SystemInfo {
         data_dir: state.paths.data.to_string_lossy().into_owned(),
         engines: Engines {
             whisper: whisper::runtime_available(),
-            shenava: true,
+            onnx: true,
         },
     }
+}
+
+/// Hardware summary and how fast each model would transcribe here. The first call runs a
+/// short CPU benchmark (cached per app version).
+#[tauri::command]
+pub async fn get_hardware_report(app: AppHandle) -> CmdResult<wwta_core::hardware::HardwareReport> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let hw = crate::sysinfo::hardware(&state.paths.data);
+        wwta_core::hardware::report(&hw, state.settings().use_gpu, |model, device| {
+            crate::sysinfo::measured_speed(&state.paths.data, model, device)
+        })
+    })
+    .await
+    .map_err(err)
 }
 
 #[tauri::command]
@@ -64,6 +79,15 @@ pub fn save_settings(
 ) -> CmdResult<Settings> {
     store_settings(&state.paths.settings, &settings).map_err(anyhow_err)?;
     let old = std::mem::replace(&mut *state.settings.write().unwrap(), settings.clone());
+    // A new default model takes effect for the next transcription (queued ones included) and
+    // voice message; free the old model's memory now if the engine is idle.
+    if old.default_model_id != settings.default_model_id
+        || old.transcription_language != settings.transcription_language
+    {
+        if let Ok(mut cache) = state.engine.try_lock() {
+            *cache = None;
+        }
+    }
     state.analytics.set_enabled(settings.analytics_enabled);
     crate::telemetry::set_crash_reports(settings.crash_reports_enabled);
     // With automatic updates off, nothing downloads until the user checks.
@@ -91,6 +115,7 @@ pub fn save_settings(
                 "llm_model": settings.llm_model,
                 "embedding_model": settings.embedding_model,
                 "default_model": settings.default_model_id,
+                "transcription_language": settings.transcription_language,
                 "ai_language": settings.ai_language,
                 "use_gpu": settings.use_gpu,
                 "whisper_quant": settings.whisper_quant,
@@ -381,15 +406,7 @@ pub fn get_recording(state: State<'_, AppState>, id: String) -> CmdResult<Record
 }
 
 fn default_model_ready(state: &AppState) -> Option<String> {
-    let s = state.settings();
-    let ready = |id: &str| models::read_manifest(&state.paths.models, id).is_some();
-    if ready(&s.default_model_id) {
-        return Some(s.default_model_id);
-    }
-    models::catalog()
-        .into_iter()
-        .map(|m| m.id.to_string())
-        .find(|id| ready(id))
+    worker::default_model(state).map(String::from)
 }
 
 fn allow_asset(app: &AppHandle, path: &str) {
@@ -444,6 +461,7 @@ pub async fn import_files(app: AppHandle, paths: Vec<String>) -> CmdResult<Vec<R
             updated_at: now,
             status: RecordingStatus::New,
             model_id: None,
+            language: None,
             error: None,
             segment_count: 0,
             has_analysis: false,
@@ -523,8 +541,8 @@ fn prepare_and_queue(app: &AppHandle, id: String, source: &'static str) {
         match outcome {
             Ok(Ok(worker::Prepared::Samples(_))) => {
                 track_import(&app2, &id, source, false);
-                if let Some(model_id) = default_model_ready(&state) {
-                    let _ = queue_transcription(&app2, &id, model_id);
+                if default_model_ready(&state).is_some() {
+                    let _ = queue_transcription(&app2, &id, None, None);
                 } else {
                     let db = state.db.lock().unwrap();
                     let _ = db.set_status(&id, RecordingStatus::New, None);
@@ -590,6 +608,7 @@ pub async fn import_link(app: AppHandle, url: String) -> CmdResult<Recording> {
         updated_at: now,
         status: RecordingStatus::Transcribing,
         model_id: None,
+        language: None,
         error: None,
         segment_count: 0,
         has_analysis: false,
@@ -671,7 +690,13 @@ pub async fn import_link(app: AppHandle, url: String) -> CmdResult<Recording> {
     Ok(rec)
 }
 
-fn queue_transcription(app: &AppHandle, id: &str, model_id: String) -> anyhow::Result<()> {
+/// Queue a transcription. `model_id`/`language` None: the defaults when the job starts.
+fn queue_transcription(
+    app: &AppHandle,
+    id: &str,
+    model_id: Option<String>,
+    language: Option<String>,
+) -> anyhow::Result<()> {
     let state = app.state::<AppState>();
     // A fix still running would write corrections meant for the old transcript.
     if let Some(c) = state
@@ -691,6 +716,7 @@ fn queue_transcription(app: &AppHandle, id: &str, model_id: String) -> anyhow::R
     state.worker.enqueue(Job {
         recording_id: id.to_string(),
         model_id,
+        language,
     })
 }
 
@@ -738,8 +764,8 @@ pub fn submit_decoded_audio(
     }
     allow_asset(&app, &pcm);
     track_import(&app, &id, "file", true);
-    if let Some(model_id) = default_model_ready(&state) {
-        queue_transcription(&app, &id, model_id).map_err(anyhow_err)?;
+    if default_model_ready(&state).is_some() {
+        queue_transcription(&app, &id, None, None).map_err(anyhow_err)?;
     }
     let rec = state.db.lock().unwrap().recording(&id);
     rec.map_err(anyhow_err)
@@ -784,20 +810,34 @@ pub fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) 
 }
 
 #[tauri::command]
-pub fn transcribe(app: AppHandle, id: String, model_id: Option<String>) -> CmdResult<()> {
+pub fn transcribe(
+    app: AppHandle,
+    id: String,
+    model_id: Option<String>,
+    language: Option<String>,
+) -> CmdResult<()> {
     let state = app.state::<AppState>();
     if state.worker.is_active(&id) {
         return Err("this recording is already being transcribed".into());
     }
-    let model_id = model_id.unwrap_or_else(|| state.settings().default_model_id);
-    let spec = models::spec(&model_id).ok_or_else(|| format!("unknown model {model_id}"))?;
-    if models::read_manifest(&state.paths.models, spec.id).is_none() {
-        return Err(format!(
-            "{} is not installed yet. Install it from the Models page.",
-            spec.name
-        ));
+    match &model_id {
+        Some(m) => {
+            let spec = models::spec(m).ok_or_else(|| format!("unknown model {m}"))?;
+            if models::read_manifest(&state.paths.models, spec.id).is_none() {
+                return Err(format!(
+                    "{} is not installed yet. Install it from the Models page.",
+                    spec.name
+                ));
+            }
+        }
+        None if default_model_ready(&state).is_none() => {
+            return Err(
+                "No speech model is installed yet. Install one from the Models page.".into(),
+            )
+        }
+        None => {}
     }
-    queue_transcription(&app, &id, model_id).map_err(anyhow_err)
+    queue_transcription(&app, &id, model_id, language).map_err(anyhow_err)
 }
 
 #[tauri::command]

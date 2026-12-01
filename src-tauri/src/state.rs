@@ -105,10 +105,22 @@ pub struct AppState {
 }
 
 pub fn load_settings(path: &Path) -> Settings {
-    std::fs::read(path)
+    let Some(json) = std::fs::read(path)
         .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    else {
+        return Settings::default();
+    };
+    let mut s: Settings = serde_json::from_value(json.clone()).unwrap_or_default();
+    // Settings from builds that only transcribed Persian: keep those users on Persian, and
+    // keep the model that was the implicit default then.
+    if json.get("transcriptionLanguage").is_none() {
+        s.transcription_language = "fa".into();
+        if json.get("defaultModelId").is_none() {
+            s.default_model_id = "shenava-koochik".into();
+        }
+    }
+    s
 }
 
 pub fn store_settings(path: &Path, s: &Settings) -> Result<()> {

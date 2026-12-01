@@ -3,7 +3,8 @@
 //! wwta info
 //! wwta decode <audio|video|flv|adobe-connect.zip|folder> <out.wav>
 //! wwta convert <hf-model-dir> <out.bin> [--f16]
-//! wwta transcribe <audio> --model-file <path> --kind whisper|shenava [--cpu] [--json] [--no-dtw]
+//! wwta transcribe <audio> --model <id> --model-file <path> [--language xx|auto] [--cpu] [--json] [--no-dtw]
+//! wwta bench                 CPU benchmark score and the speed estimates for this computer
 //! wwta install <model-id> --models-dir <dir> [--f16]
 
 use std::path::PathBuf;
@@ -26,7 +27,8 @@ fn has(args: &[String], flag: &str) -> bool {
 fn usage() -> ! {
     eprintln!(
         "usage:\n  wwta info\n  wwta decode <input> <out.wav>\n  wwta convert <hf-model-dir> <out.bin> [--f16]\n  \
-         wwta transcribe <audio> --model-file <path> --kind whisper|shenava [--cpu] [--json] [--no-dtw] [--no-digits]\n  \
+         wwta transcribe <audio> --model <id> --model-file <path> [--language xx|auto] [--cpu] [--json] [--no-dtw] [--no-digits]\n  \
+         wwta bench\n  \
          wwta install <model-id> --models-dir <dir> [--f16]"
     );
     std::process::exit(2)
@@ -38,6 +40,7 @@ async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("info") => info(),
+        Some("bench") => bench(),
         Some("convert") => {
             let (Some(src), Some(out)) = (args.get(1), args.get(2)) else {
                 usage()
@@ -121,24 +124,47 @@ fn info() -> Result<()> {
     Ok(())
 }
 
+fn bench() -> Result<()> {
+    use wwta_core::hardware;
+    let threads = {
+        #[cfg(feature = "asr")]
+        {
+            wwta_core::asr::effective_threads(0) as usize
+        }
+        #[cfg(not(feature = "asr"))]
+        {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+        }
+    };
+    println!(
+        "cpu: {}",
+        hardware::cpu_name().unwrap_or_else(|| "unknown".into())
+    );
+    for _ in 0..3 {
+        let s = hardware::cpu_benchmark(threads, std::time::Duration::from_millis(400));
+        println!(
+            "score: {s:.1} GFLOP/s with {threads} threads (reference {})",
+            hardware::REFERENCE_CPU_SCORE
+        );
+    }
+    Ok(())
+}
+
 #[cfg(feature = "asr")]
 async fn transcribe(args: &[String]) -> Result<()> {
     use wwta_core::asr::{self, TranscribeOptions};
     let Some(audio) = args.get(1) else { usage() };
     let model_file = PathBuf::from(arg_value(args, "--model-file").unwrap_or_else(|| usage()));
-    let kind = arg_value(args, "--kind").unwrap_or_else(|| usage());
-    let spec = models::catalog()
-        .into_iter()
-        .find(|m| match kind.as_str() {
-            "whisper" => m.kind == models::ModelKind::WhisperHf,
-            "shenava" => m.kind == models::ModelKind::SherpaNemoCtc,
-            _ => false,
-        })
-        .unwrap_or_else(|| usage());
+    let id = arg_value(args, "--model").unwrap_or_else(|| usage());
+    let spec = models::spec(&id).with_context(|| format!("unknown model {id}"))?;
+    let requested = arg_value(args, "--language").unwrap_or_else(|| spec.main_language().into());
     let opts = TranscribeOptions {
         use_gpu: !has(args, "--cpu"),
         precise_word_timings: !has(args, "--no-dtw"),
         persian_digits: !has(args, "--no-digits"),
+        language: spec.decode_language(&requested).to_string(),
         ..Default::default()
     };
     let cancel = Arc::new(AtomicBool::new(false));
@@ -160,7 +186,7 @@ async fn transcribe(args: &[String]) -> Result<()> {
     );
     let vad = asr::ensure_vad_model(&std::env::temp_dir().join("wwta-vad"))?;
     let t = std::time::Instant::now();
-    let max_region = if kind == "whisper" { 25.0 } else { 20.0 };
+    let max_region = if spec.kind.is_whisper() { 25.0 } else { 20.0 };
     let segs = asr::transcribe(
         engine.as_mut(),
         &samples,
@@ -182,9 +208,13 @@ async fn transcribe(args: &[String]) -> Result<()> {
     )?;
     let el = t.elapsed().as_secs_f32();
     eprintln!(
-        "transcribed in {el:.2}s ({:.1}x realtime), {} segments",
+        "transcribed in {el:.2}s ({:.1}x realtime), {} segments{}",
         secs as f32 / el.max(1e-3),
-        segs.len()
+        segs.len(),
+        engine
+            .detected_language()
+            .map(|l| format!(", detected language {l}"))
+            .unwrap_or_default()
     );
     if has(args, "--json") {
         println!("{}", serde_json::to_string_pretty(&segs)?);

@@ -5,8 +5,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EngineKind {
+    /// whisper.cpp (GPU through Vulkan/Metal, or CPU)
     Whisper,
-    Shenava,
+    /// sherpa-onnx (CPU)
+    #[serde(alias = "shenava")]
+    Onnx,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,7 +39,15 @@ pub struct ModelInfo {
     pub engine: EngineKind,
     pub description: String,
     pub license: String,
+    /// Attribution or terms worth knowing (e.g. CC-BY credit).
+    pub license_note: Option<String>,
     pub recommended_for: String,
+    /// Parameter count, e.g. "600M".
+    pub params: String,
+    /// Supported languages; ones with a published error rate first.
+    pub languages: Vec<ModelLanguage>,
+    /// Can run on a GPU (whisper.cpp); otherwise CPU only.
+    pub gpu: bool,
     pub download_bytes: u64,
     pub disk_bytes: u64,
     pub homepage: String,
@@ -45,6 +56,17 @@ pub struct ModelInfo {
     pub install_dir: String,
     pub manual_files: Vec<ManualFile>,
     pub manual_instructions: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelLanguage {
+    /// ISO 639-1 code ("yue" for Cantonese).
+    pub code: String,
+    /// Word error rate in percent (character error rate for Chinese and Japanese).
+    pub error_rate: Option<f32>,
+    /// Test set the error rate comes from, e.g. "FLEURS".
+    pub benchmark: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +139,9 @@ pub struct Recording {
     pub updated_at: String,
     pub status: RecordingStatus,
     pub model_id: Option<String>,
+    /// Language the transcript was made in (ISO 639-1), when known.
+    #[serde(default)]
+    pub language: Option<String>,
     pub error: Option<String>,
     pub segment_count: u32,
     pub has_analysis: bool,
@@ -425,6 +450,9 @@ pub struct Settings {
     pub embedding_model: String,
     /// "auto" | "en" | "fa"
     pub ai_language: String,
+    /// Language the user transcribes in (ISO 639-1, or "auto"); filters and ranks models.
+    pub transcription_language: String,
+    /// Empty: the best installed model for `transcription_language`.
     pub default_model_id: String,
     pub use_gpu: bool,
     pub threads: u32,
@@ -454,7 +482,8 @@ impl Default for Settings {
             llm_model: "deepseek/deepseek-v4-flash".into(),
             embedding_model: "baai/bge-m3".into(),
             ai_language: "auto".into(),
-            default_model_id: "shenava-koochik".into(),
+            transcription_language: "en".into(),
+            default_model_id: String::new(),
             use_gpu: true,
             threads: 0,
             copy_into_library: true,
@@ -484,7 +513,7 @@ pub struct GpuDevice {
 #[serde(rename_all = "camelCase")]
 pub struct Engines {
     pub whisper: bool,
-    pub shenava: bool,
+    pub onnx: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

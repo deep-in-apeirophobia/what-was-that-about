@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { ArrowRight, AudioLines, CheckCircle2, Cpu, Download, Gpu, KeyRound, Sparkles } from "lucide-react";
-import type { ModelInfo } from "../lib/types";
+import type { RankedModel } from "../lib/modelRanking";
+import { rankModels } from "../lib/modelRanking";
+import { languageName } from "../lib/languages";
+import { useHardware } from "../store/hardware";
+import { LanguageSelect } from "./LanguageSelect";
+import { AccuracyLine, EstimateLine } from "./ModelCard";
 import { formatBytes } from "../lib/format";
 import { api } from "../lib/api";
 import { openExternal } from "../lib/platform";
@@ -19,16 +24,17 @@ import { importViaDialog } from "./Sidebar";
 type Step = "model" | "ai" | "done";
 
 function ModelChoice({
-  model,
+  ranked,
+  language,
   selected,
-  recommended,
   onSelect,
 }: {
-  model: ModelInfo;
+  ranked: RankedModel;
+  language: string;
   selected: boolean;
-  recommended: boolean;
   onSelect: () => void;
 }) {
+  const model = ranked.model;
   const progress = useModels((s) => s.progress[model.id]);
   const installing = model.status === "downloading" || model.status === "converting" || !!progress;
   return (
@@ -43,21 +49,19 @@ function ModelChoice({
       )}
     >
       <div className="flex items-center gap-2.5">
-        <div
-          className={clsx(
-            "flex size-8 items-center justify-center rounded-lg",
-            model.engine === "whisper" ? "bg-accent-soft text-accent" : "bg-ok-soft text-ok",
-          )}
-        >
-          {model.engine === "whisper" ? <Gpu className="size-4" /> : <Cpu className="size-4" />}
+        <div className={clsx("flex size-8 items-center justify-center rounded-lg", model.gpu ? "bg-accent-soft text-accent" : "bg-ok-soft text-ok")}>
+          {model.gpu ? <Gpu className="size-4" /> : <Cpu className="size-4" />}
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-[14px] font-semibold">{model.name}</div>
           <div className="text-[12px] text-muted">{model.recommendedFor}</div>
         </div>
-        {recommended && <Badge tone="warn">Recommended</Badge>}
+        {ranked.recommended && <Badge tone="warn">Recommended</Badge>}
       </div>
-      <p className="mt-2.5 text-[12.5px] leading-relaxed text-muted">{model.description}</p>
+      <div className="mt-2.5 space-y-1">
+        <AccuracyLine score={ranked.score} language={language} />
+        <EstimateLine estimate={ranked.estimate} />
+      </div>
       <div className="mt-3 flex items-center gap-3 text-[12px] text-faint">
         <span>{formatBytes(model.downloadBytes)} download</span>
         {model.status === "ready" && (
@@ -79,13 +83,15 @@ function ModelStep({ onNext }: { onNext: () => void }) {
   const system = useSettings((s) => s.system);
   const settings = useSettings((s) => s.settings);
   const patch = useSettings((s) => s.patch);
-  const recommendedId = useMemo(() => {
-    const engine = system?.gpuAvailable ? "whisper" : "shenava";
-    return models.find((m) => m.engine === engine)?.id ?? models[0]?.id;
-  }, [models, system]);
+  const report = useHardware((s) => s.report);
+  const language = settings?.transcriptionLanguage ?? "en";
+  const [showAll, setShowAll] = useState(false);
+  const ranked = useMemo(() => rankModels(models, language, report?.estimates ?? null), [models, language, report]);
+  const recommendedId = ranked[0]?.model.id;
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   const [manual, setManual] = useState(false);
-  const selected = models.find((m) => m.id === (selectedId ?? recommendedId));
+  const selected = ranked.find((r) => r.model.id === selectedId)?.model ?? models.find((m) => m.id === recommendedId);
+  const visible = showAll ? ranked : ranked.slice(0, 4);
   const selProgress = selected ? progress[selected.id] : undefined;
   const installing = !!selected && (selected.status === "downloading" || selected.status === "converting" || !!selProgress);
   const anyReady = hasReadyModel(models);
@@ -98,36 +104,34 @@ function ModelStep({ onNext }: { onNext: () => void }) {
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <label htmlFor="onboarding-language" className="text-[13px] font-medium">
+          Which language are your recordings in?
+        </label>
+        <LanguageSelect id="onboarding-language" />
+      </div>
       <p className="text-[13px] leading-relaxed text-muted">
-        Transcription runs entirely on this computer. Pick a speech model to download — you can add the other one later from{" "}
+        Transcription runs entirely on this computer. These models handle {languageName(language)}, ranked by accuracy and by what
+        runs well here{system?.gpuAvailable && system.gpuDevices[0] ? ` (we found a GPU: ${system.gpuDevices[0].name})` : system ? " (no usable GPU was found, so CPU models fit best)" : ""}. You can add others later from{" "}
         <b className="font-medium text-fg">Models</b>.
-        {system && (
-          <>
-            {" "}
-            {system.gpuAvailable ? (
-              <>We found a GPU ({system.gpuDevices[0]?.name ?? system.gpuBackend}), so Taraneh will be fast.</>
-            ) : (
-              <>No usable GPU was found, so the CPU model is the better fit.</>
-            )}
-          </>
-        )}
       </p>
-      {!models.length ? (
-        <div className="flex justify-center py-6">
-          <Spinner />
+      {!models.length || !report ? (
+        <div className="flex items-center justify-center gap-2 py-6 text-[12.5px] text-muted">
+          <Spinner /> {models.length ? "Checking what this computer can run…" : null}
         </div>
       ) : (
-        <div role="radiogroup" aria-label="Speech model" className="grid gap-3 sm:grid-cols-2">
-          {models.map((m) => (
-            <ModelChoice
-              key={m.id}
-              model={m}
-              recommended={m.id === recommendedId}
-              selected={m.id === selected?.id}
-              onSelect={() => setSelectedId(m.id)}
-            />
-          ))}
-        </div>
+        <>
+          <div role="radiogroup" aria-label="Speech model" className="grid gap-3 sm:grid-cols-2">
+            {visible.map((r) => (
+              <ModelChoice key={r.model.id} ranked={r} language={language} selected={r.model.id === selected?.id} onSelect={() => setSelectedId(r.model.id)} />
+            ))}
+          </div>
+          {ranked.length > visible.length && (
+            <button type="button" onClick={() => setShowAll(true)} className="text-[12.5px] font-medium text-accent hover:underline">
+              Show all {ranked.length} models for {languageName(language)}
+            </button>
+          )}
+        </>
       )}
 
       {selected && installing && <ModelProgressView progress={selProgress} />}

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "../lib/api";
 import type { Settings, SystemInfo } from "../lib/types";
+import { useHardware } from "./hardware";
 import { attempt } from "./toasts";
 
 interface SettingsState {
@@ -42,6 +43,8 @@ export const useSettings = create<SettingsState>((set, get) => ({
       if (saved) {
         // Only adopt the server copy if nothing changed locally in the meantime.
         if (get().settings === toSave) set({ settings: saved });
+        // Estimates depend on whether the GPU may be used.
+        if ("useGpu" in partial) void useHardware.getState().load();
         return true;
       }
       const revert: Partial<Settings> = {};

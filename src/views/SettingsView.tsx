@@ -6,8 +6,12 @@ import { errorMessage } from "../lib/errors";
 import { formatPrice } from "../lib/format";
 import { openExternal } from "../lib/platform";
 import type { AiLanguage, LlmModelInfo, Settings, Theme, UpdateChannel, UpdateStatus, WhisperQuant } from "../lib/types";
+import { languageName } from "../lib/languages";
+import { rankModels, resolveDefaultModel } from "../lib/modelRanking";
+import { useApp } from "../store/app";
 import { useModels } from "../store/models";
 import { useSettings } from "../store/settings";
+import { LanguageSelect } from "../components/LanguageSelect";
 import { toast } from "../store/toasts";
 import { formatBytes, useUpdates } from "../store/updates";
 import { Button } from "../components/ui/Button";
@@ -423,6 +427,7 @@ export function SettingsView() {
   const system = useSettings((s) => s.system);
   const patch = useSettings((s) => s.patch);
   const models = useModels((s) => s.models);
+  const navigate = useApp((s) => s.navigate);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
@@ -443,6 +448,10 @@ export function SettingsView() {
   };
 
   const gpuUsable = !system || (system.gpuBackend !== "none" && system.gpuAvailable);
+  const installed = models.filter((m) => m.status === "ready");
+  const installedForLanguage = rankModels(installed, settings.transcriptionLanguage, null).map((r) => r.model);
+  const otherInstalled = installed.filter((m) => !installedForLanguage.includes(m));
+  const autoModel = resolveDefaultModel(models, { ...settings, defaultModelId: "" });
 
   return (
     <div className="flex h-full flex-col">
@@ -527,27 +536,53 @@ export function SettingsView() {
           </Section>
 
           <Section title="Transcription">
-            <Row label="Default speech model" htmlFor="default-model">
+            <Row label="Language" htmlFor="settings-language" description="The language your recordings are in. Models are ranked for it.">
+              <LanguageSelect id="settings-language" />
+            </Row>
+            <Row
+              label="Default speech model"
+              htmlFor="default-model"
+              description={
+                <>
+                  Used for new transcriptions and voice messages.{" "}
+                  <button type="button" className="text-accent hover:underline" onClick={() => navigate({ name: "models" })}>
+                    Compare models
+                  </button>
+                </>
+              }
+            >
               <select
                 id="default-model"
-                value={settings.defaultModelId}
+                value={installedForLanguage.some((m) => m.id === settings.defaultModelId) || otherInstalled.some((m) => m.id === settings.defaultModelId) ? settings.defaultModelId : ""}
                 onChange={(e) => void update({ defaultModelId: e.target.value })}
                 className={clsx(inputClass, "w-60")}
               >
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                    {m.status === "ready" ? "" : " (not installed)"}
-                  </option>
-                ))}
-                {!models.some((m) => m.id === settings.defaultModelId) && <option value={settings.defaultModelId}>{settings.defaultModelId}</option>}
+                <option value="">Automatic{autoModel ? ` (${autoModel.name})` : " (none installed)"}</option>
+                {installedForLanguage.length > 0 && (
+                  <optgroup label={`Installed · ${languageName(settings.transcriptionLanguage)}`}>
+                    {installedForLanguage.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {otherInstalled.length > 0 && (
+                  <optgroup label="Installed · other languages">
+                    {otherInstalled.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </Row>
             <Row
               label="Use GPU"
               description={
                 gpuUsable ? (
-                  "Much faster for Taraneh-WLarge."
+                  "Much faster for Whisper models (Taraneh, large-v3, turbo, kotoba)."
                 ) : (
                   <span className="flex items-center gap-1.5">
                     <Badge tone="warn">No usable GPU</Badge> Transcription runs on the CPU.
@@ -593,7 +628,7 @@ export function SettingsView() {
                 onChange={(keepSourceWeights) => void update({ keepSourceWeights })}
               />
             </Row>
-            <Row label="Persian digits" description="Write spoken numbers as digits (Shenava).">
+            <Row label="Persian digits" description="Write spoken numbers as digits in Persian transcripts.">
               <Switch label="Persian digits" checked={settings.persianDigits} onChange={(persianDigits) => void update({ persianDigits })} />
             </Row>
             <Row label="Precise word timings" description="More accurate karaoke highlighting with Whisper; transcription is slower.">
@@ -621,7 +656,7 @@ export function SettingsView() {
           >
             <Row
               label="Share anonymous usage statistics"
-              description="Counts of app opens, which models and file formats are used, recording lengths and speeds. Helps decide what to improve."
+              description="Counts of app opens, which models, languages and file formats are used, recording lengths and speeds, and this computer's CPU, memory and GPU (so we know which models people can run). Helps decide what to improve."
             >
               <Switch
                 label="Share anonymous usage statistics"

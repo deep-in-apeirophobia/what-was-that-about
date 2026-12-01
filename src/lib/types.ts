@@ -2,7 +2,8 @@
 // Field names are camelCase on the wire (serde `rename_all = "camelCase"`).
 // Keep this file in sync with `crates/wwta-core/src/types.rs`.
 
-export type EngineKind = "whisper" | "shenava";
+/** whisper.cpp (GPU or CPU) or sherpa-onnx (CPU). */
+export type EngineKind = "whisper" | "onnx";
 
 export type ModelStatus =
   | "notInstalled"
@@ -18,8 +19,16 @@ export interface ModelInfo {
   engine: EngineKind;
   description: string;
   license: string;
+  /** Attribution or terms worth knowing (e.g. CC-BY credit). */
+  licenseNote: string | null;
   /** Short hint shown as a badge, e.g. "Best accuracy, GPU" */
   recommendedFor: string;
+  /** Parameter count, e.g. "600M". */
+  params: string;
+  /** Supported languages; ones with a published error rate first. */
+  languages: ModelLanguage[];
+  /** Can run on a GPU (whisper.cpp); otherwise CPU only. */
+  gpu: boolean;
   /** Approximate bytes downloaded when installing. */
   downloadBytes: number;
   /** Approximate bytes on disk once installed. */
@@ -34,6 +43,47 @@ export interface ModelInfo {
   manualFiles: ManualFile[];
   /** Human-readable instructions for manual install (markdown). */
   manualInstructions: string;
+}
+
+export interface ModelLanguage {
+  /** ISO 639-1 code ("yue" for Cantonese). */
+  code: string;
+  /** Word error rate in percent (character error rate for Chinese and Japanese). */
+  errorRate: number | null;
+  /** Test set the error rate comes from, e.g. "FLEURS". */
+  benchmark: string | null;
+}
+
+export type Fit = "fast" | "good" | "slow" | "tooBig" | "unavailable";
+
+/** How fast a model transcribes on this computer. */
+export interface ModelEstimate {
+  modelId: string;
+  /** Multiples of real time (2 = an hour of audio in 30 minutes). 0 when unavailable. */
+  speed: number;
+  device: "gpu" | "cpu";
+  /** Measured on this computer (true) or estimated from the hardware (false). */
+  measured: boolean;
+  fit: Fit;
+  note: string | null;
+}
+
+export interface Hardware {
+  cpuName: string | null;
+  cpuThreads: number;
+  /** CPU benchmark score (GFLOP/s). */
+  cpuScore: number;
+  ramBytes: number;
+  /** GPUs whisper.cpp can use, the one it picks first. */
+  gpus: GpuDevice[];
+  whisperRuntime: boolean;
+}
+
+export interface HardwareReport {
+  hardware: Hardware;
+  estimates: ModelEstimate[];
+  /** The computer catalog speeds were measured on. */
+  reference: string;
 }
 
 export interface ManualFile {
@@ -84,6 +134,8 @@ export interface Recording {
   updatedAt: string; // ISO 8601
   status: RecordingStatus;
   modelId: string | null;
+  /** Language the transcript was made in (ISO 639-1), when known. */
+  language?: string | null;
   error: string | null;
   segmentCount: number;
   hasAnalysis: boolean;
@@ -327,6 +379,9 @@ export interface Settings {
   llmModel: string;
   embeddingModel: string;
   aiLanguage: AiLanguage;
+  /** Language the user transcribes in (ISO 639-1, or "auto"); filters and ranks models. */
+  transcriptionLanguage: string;
+  /** "" = the best installed model for `transcriptionLanguage`. */
   defaultModelId: string;
   useGpu: boolean;
   /** 0 = automatic */
@@ -336,7 +391,7 @@ export interface Settings {
   whisperQuant: WhisperQuant;
   /** Keep the original safetensors after converting Whisper models. */
   keepSourceWeights: boolean;
-  /** Convert spoken numbers to digits in Shenava output. */
+  /** Write spoken Persian numbers as digits. */
   persianDigits: boolean;
   /** Use Whisper DTW for precise word timings (slower). */
   preciseWordTimings: boolean;
@@ -399,7 +454,7 @@ export interface SystemInfo {
   gpuAvailable: boolean;
   gpuDevices: GpuDevice[];
   dataDir: string;
-  engines: { whisper: boolean; shenava: boolean };
+  engines: { whisper: boolean; onnx: boolean };
 }
 
 export interface LlmModelInfo {

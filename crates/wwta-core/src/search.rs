@@ -538,6 +538,7 @@ mod tests {
                 updated_at: now_iso(),
                 status: RecordingStatus::New,
                 model_id: None,
+                language: None,
                 error: None,
                 segment_count: 0,
                 has_analysis: false,
@@ -557,6 +558,7 @@ mod tests {
         db.replace_segments(
             "a",
             "m",
+            None,
             &[
                 seg(0, "امروز درباره هوش مصنوعی صحبت می‌کنیم"),
                 seg(1, "بودجه پروژه کم است"),
@@ -567,6 +569,7 @@ mod tests {
         db.replace_segments(
             "b",
             "m",
+            None,
             &[seg(0, "مدل‌های هوش مصنوعی فارسی"), seg(1, "موسیقی سنتی")],
         )
         .unwrap();

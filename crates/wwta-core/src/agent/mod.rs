@@ -935,6 +935,7 @@ mod tests {
             updated_at: now_iso(),
             status: RecordingStatus::Ready,
             model_id: None,
+            language: None,
             error: None,
             segment_count: 0,
             has_analysis: false,
@@ -955,7 +956,7 @@ mod tests {
                 original_text: None,
             })
             .collect();
-        db.replace_segments("uuid-a", "m", &segs).unwrap();
+        db.replace_segments("uuid-a", "m", None, &segs).unwrap();
         TestHost {
             db,
             tools: ToolBox::new(scope, false),
@@ -987,7 +988,8 @@ mod tests {
         let mut h = host(Scope::Recording("uuid-a".into()));
         let mut segments = h.db.segments("uuid-a").unwrap();
         segments[1].text.push_str(&" حرف".repeat(120));
-        h.db.replace_segments("uuid-a", "m", &segments).unwrap();
+        h.db.replace_segments("uuid-a", "m", None, &segments)
+            .unwrap();
         h.tools = ToolBox::new(Scope::Recording("uuid-a".into()), true);
         h
     }
