@@ -5,6 +5,8 @@
 //! wwta convert <hf-model-dir> <out.bin> [--f16]
 //! wwta transcribe <audio> --model-file <path> --kind whisper|shenava [--cpu] [--json] [--no-dtw]
 //! wwta install <model-id> --models-dir <dir> [--f16]
+//! wwta speakers <audio> --speaker-model <onnx> (--segments <json> | --model-file <path> --kind whisper|shenava)
+//!      [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -27,7 +29,9 @@ fn usage() -> ! {
     eprintln!(
         "usage:\n  wwta info\n  wwta decode <input> <out.wav>\n  wwta convert <hf-model-dir> <out.bin> [--f16]\n  \
          wwta transcribe <audio> --model-file <path> --kind whisper|shenava [--cpu] [--json] [--no-dtw] [--no-digits]\n  \
-         wwta install <model-id> --models-dir <dir> [--f16]"
+         wwta install <model-id> --models-dir <dir> [--f16]\n  \
+         wwta speakers <audio> --speaker-model <onnx> (--segments <json> | --model-file <path> --kind whisper|shenava) \
+         [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]"
     );
     std::process::exit(2)
 }
@@ -103,6 +107,8 @@ async fn main() -> Result<()> {
         }
         #[cfg(feature = "asr")]
         Some("transcribe") => transcribe(&args).await,
+        #[cfg(feature = "asr")]
+        Some("speakers") => speakers(&args),
         _ => usage(),
     }
 }
@@ -118,6 +124,153 @@ fn info() -> Result<()> {
             println!("gpu device: {} ({:?} bytes)", d.name, d.memory_bytes);
         }
     }
+    Ok(())
+}
+
+/// Transcribe 16 kHz samples with the model given by `--model-file` and `--kind`.
+#[cfg(feature = "asr")]
+fn transcribe_samples(args: &[String], samples: &[f32]) -> Result<Vec<wwta_core::types::Segment>> {
+    use wwta_core::asr::{self, TranscribeOptions};
+    let model_file = PathBuf::from(arg_value(args, "--model-file").unwrap_or_else(|| usage()));
+    let kind = arg_value(args, "--kind").unwrap_or_else(|| usage());
+    let spec = models::catalog()
+        .into_iter()
+        .find(|m| match kind.as_str() {
+            "whisper" => m.kind == models::ModelKind::WhisperHf,
+            "shenava" => m.kind == models::ModelKind::SherpaNemoCtc,
+            _ => false,
+        })
+        .unwrap_or_else(|| usage());
+    let opts = TranscribeOptions {
+        use_gpu: !has(args, "--cpu"),
+        ..Default::default()
+    };
+    let mut engine = asr::load_engine(&spec, &model_file, &opts)?;
+    let vad = asr::ensure_vad_model(&std::env::temp_dir().join("wwta-vad"))?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let max_region = if kind == "whisper" { 25.0 } else { 20.0 };
+    asr::transcribe(
+        engine.as_mut(),
+        samples,
+        &vad,
+        max_region,
+        &opts,
+        &cancel,
+        &mut |_, _| {},
+    )
+}
+
+/// Speaker detection on a file: segments from `--segments` (JSON from `transcribe --json`)
+/// or a fresh transcription, then one clustering per threshold (or the given count).
+/// Prints JSON: timings and, per run, each segment's speaker and the turns.
+#[cfg(feature = "asr")]
+fn speakers(args: &[String]) -> Result<()> {
+    use wwta_core::asr::speaker::SpeakerEmbedder;
+    use wwta_core::speakers;
+    let Some(audio) = args.get(1) else { usage() };
+    let model = PathBuf::from(arg_value(args, "--speaker-model").unwrap_or_else(|| usage()));
+    let cancel = AtomicBool::new(false);
+    let samples = wwta_core::audio::decode_to_16k_mono(&PathBuf::from(audio), &cancel, &mut |_| {})
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let secs = wwta_core::audio::duration_secs(samples.len());
+    let segs: Vec<wwta_core::types::Segment> = match arg_value(args, "--segments") {
+        Some(p) => serde_json::from_slice(&std::fs::read(&p).with_context(|| p.clone())?)?,
+        None => {
+            let t = std::time::Instant::now();
+            let segs = transcribe_samples(args, &samples)?;
+            eprintln!(
+                "transcribed {secs:.0}s in {:.1}s, {} segments",
+                t.elapsed().as_secs_f32(),
+                segs.len()
+            );
+            if let Some(out) = arg_value(args, "--segments-out") {
+                std::fs::write(out, serde_json::to_vec_pretty(&segs)?)?;
+            }
+            segs
+        }
+    };
+    let threads = arg_value(args, "--threads")
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(wwta_core::asr::effective_threads(0));
+    let t = std::time::Instant::now();
+    let embedder = SpeakerEmbedder::load(&model, threads)?;
+    let load_sec = t.elapsed().as_secs_f64();
+    let vad = wwta_core::asr::ensure_vad_model(&std::env::temp_dir().join("wwta-vad"))?;
+    let t = std::time::Instant::now();
+    let regions = if has(args, "--no-pauses") {
+        vec![]
+    } else {
+        wwta_core::asr::speaker::pause_regions(
+            &samples,
+            &vad,
+            threads as usize,
+            &Arc::new(AtomicBool::new(false)),
+        )?
+    };
+    let vad_sec = t.elapsed().as_secs_f64();
+    let windows = speakers::plan_windows(&segs, &regions, &[]);
+    let t = std::time::Instant::now();
+    let embedded = embedder.embed_windows(&samples, &windows, &cancel, &mut |_| {})?;
+    let embed_sec = t.elapsed().as_secs_f64();
+    let window_sec: f64 = windows.iter().map(|w| w.secs()).sum();
+    eprintln!(
+        "embedded {} windows ({window_sec:.0}s of audio, dim {}) in {embed_sec:.1}s: {:.0}x real time for the recording",
+        embedded.len(),
+        embedder.dim(),
+        secs / embed_sec.max(1e-6)
+    );
+    let count: Option<usize> = arg_value(args, "--speakers").and_then(|n| n.parse().ok());
+    let thresholds: Vec<f32> = arg_value(args, "--thresholds")
+        .map(|t| t.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+        .unwrap_or_else(|| vec![speakers::Thresholds::default().cluster]);
+    let mut runs = Vec::new();
+    for th in &thresholds {
+        let mut ws = embedded.clone();
+        let t = std::time::Instant::now();
+        speakers::label_windows(
+            &mut ws,
+            count,
+            &speakers::Thresholds {
+                cluster: *th,
+                ..Default::default()
+            },
+        );
+        let (labels, turns) = speakers::assign(&segs, &ws, &[]);
+        let cluster_ms = t.elapsed().as_secs_f64() * 1000.0;
+        let n = labels
+            .iter()
+            .flatten()
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        eprintln!("threshold {th}: {n} speakers ({cluster_ms:.0} ms)");
+        runs.push(serde_json::json!({
+            "threshold": th,
+            "speakers": n,
+            "cluster_ms": cluster_ms,
+            "segments": segs.iter().zip(&labels).map(|(s, l)| serde_json::json!({
+                "id": s.id, "start": s.start, "end": s.end, "speaker": l,
+            })).collect::<Vec<_>>(),
+            "turns": turns.iter().map(|t| serde_json::json!({
+                "start": t.start, "end": t.end, "speaker": t.speaker,
+            })).collect::<Vec<_>>(),
+            "centroids": speakers::speaker_centroids(&ws).into_iter().map(|(l, c, s)| serde_json::json!({
+                "speaker": l, "secs": s, "vector": c,
+            })).collect::<Vec<_>>(),
+        }));
+    }
+    println!(
+        "{}",
+        serde_json::to_string(&serde_json::json!({
+            "audio_sec": secs,
+            "threads": threads,
+            "load_sec": load_sec,
+            "vad_sec": vad_sec,
+            "embed_sec": embed_sec,
+            "windows": embedded.len(),
+            "window_sec": window_sec,
+            "runs": runs,
+        }))?
+    );
     Ok(())
 }
 

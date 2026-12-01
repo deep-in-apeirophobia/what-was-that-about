@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import clsx from "clsx";
-import { AudioLines, Check, Eye, EyeOff, ImageIcon, Loader2, RefreshCw, Search } from "lucide-react";
+import { AudioLines, Check, Eye, EyeOff, ImageIcon, Loader2, Pencil, RefreshCw, Search, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatPrice } from "../lib/format";
 import { openExternal } from "../lib/platform";
-import type { AiLanguage, LlmEffort, LlmModelInfo, Settings, Theme, UpdateChannel, UpdateStatus, WhisperQuant } from "../lib/types";
+import type { AiLanguage, LlmEffort, LlmModelInfo, Settings, SpeakerProfile, Theme, UpdateChannel, UpdateStatus, WhisperQuant } from "../lib/types";
 import { EFFORTS, filterLlmModels, useLlmModels } from "../store/llmModels";
 import { useModels } from "../store/models";
 import { useSettings } from "../store/settings";
-import { toast } from "../store/toasts";
+import { attempt, toast } from "../store/toasts";
 import { formatBytes, useUpdates } from "../store/updates";
-import { Button } from "../components/ui/Button";
+import { Button, IconButton } from "../components/ui/Button";
+import { ConfirmDialog } from "../components/ui/Dialog";
 import { Badge, Segmented, Spinner, Switch, inputClass } from "../components/ui/misc";
 
 const QUICK_PICKS = ["deepseek/deepseek-v4-flash", "openai/gpt-6-luna", "anthropic/claude-haiku-5.5"];
@@ -301,6 +302,61 @@ function TextSetting({
   );
 }
 
+/** Voices the user named and asked to remember, with rename and forget. */
+function SavedVoices() {
+  const [profiles, setProfiles] = useState<SpeakerProfile[] | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [forget, setForget] = useState<SpeakerProfile | null>(null);
+  const load = () => void api.listSpeakerProfiles().then(setProfiles, () => setProfiles([]));
+  useEffect(load, []);
+  if (!profiles) return <Spinner className="size-4" />;
+  if (!profiles.length)
+    return <p className="text-[12.5px] text-faint">None yet. Name a speaker in a transcript and keep “Remember this voice” on.</p>;
+  return (
+    <ul className="w-full divide-y divide-line rounded-lg border border-line">
+      {profiles.map((p) => (
+        <li key={p.id} className="flex items-center gap-2 px-3 py-1.5 text-[13px]">
+          {editing === p.id ? (
+            <TextSetting
+              id={`voice-${p.id}`}
+              value={p.name}
+              onSave={(name) => {
+                setEditing(null);
+                if (name) void attempt("Couldn't rename the voice", () => api.renameSpeakerProfile(p.id, name)).then(load);
+              }}
+              className="h-7 flex-1 font-fa"
+            />
+          ) : (
+            <span dir="auto" className="min-w-0 flex-1 truncate font-fa">
+              {p.name}
+            </span>
+          )}
+          <span className="shrink-0 text-[12px] text-faint">{p.recordingCount === 1 ? "1 recording" : `${p.recordingCount} recordings`}</span>
+          <IconButton label={`Rename ${p.name}`} size="xs" onClick={() => setEditing(editing === p.id ? null : p.id)}>
+            <Pencil className="size-3.5" />
+          </IconButton>
+          <IconButton label={`Forget ${p.name}`} size="xs" variant="danger-ghost" onClick={() => setForget(p)}>
+            <Trash2 className="size-3.5" />
+          </IconButton>
+        </li>
+      ))}
+      <ConfirmDialog
+        open={!!forget}
+        title={`Forget ${forget?.name ?? ""}?`}
+        message="Speakers named automatically from this voice become unnamed again. Names you typed yourself stay."
+        confirmLabel="Forget voice"
+        danger
+        onConfirm={() => {
+          const p = forget;
+          setForget(null);
+          if (p) void attempt("Couldn't forget the voice", () => api.deleteSpeakerProfile(p.id)).then(load);
+        }}
+        onCancel={() => setForget(null)}
+      />
+    </ul>
+  );
+}
+
 function updateLine(s: UpdateStatus): string {
   const a = s.available;
   switch (s.state) {
@@ -409,6 +465,7 @@ export function SettingsView() {
   const system = useSettings((s) => s.system);
   const patch = useSettings((s) => s.patch);
   const models = useModels((s) => s.models);
+  const speakerModels = useModels((s) => s.speakerModels);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
@@ -599,6 +656,39 @@ export function SettingsView() {
                 checked={settings.preciseWordTimings}
                 onChange={(preciseWordTimings) => void update({ preciseWordTimings })}
               />
+            </Row>
+          </Section>
+
+          <Section
+            title="Speakers"
+            description="Who speaks when, found on this computer from the voices in a recording. Needs a speaker model (Models page)."
+          >
+            <Row label="Detect speakers after transcribing" description="Adds a few seconds per hour of audio. You can also detect them later from the transcript.">
+              <Switch
+                label="Detect speakers after transcribing"
+                checked={settings.detectSpeakers}
+                onChange={(detectSpeakers) => void update({ detectSpeakers })}
+              />
+            </Row>
+            {speakerModels.length > 1 && (
+              <Row label="Speaker model" htmlFor="speaker-model">
+                <select
+                  id="speaker-model"
+                  value={settings.speakerModelId}
+                  onChange={(e) => void update({ speakerModelId: e.target.value })}
+                  className={clsx(inputClass, "w-60")}
+                >
+                  {speakerModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                      {m.status === "ready" ? "" : " (not installed)"}
+                    </option>
+                  ))}
+                </select>
+              </Row>
+            )}
+            <Row label="Saved voices" description="People you named. They are recognized in other recordings and can be asked about in Ask your library.">
+              <SavedVoices />
             </Row>
           </Section>
 

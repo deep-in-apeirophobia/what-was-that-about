@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use wwta_core::types::*;
-use wwta_core::{audio, export, ggml, models, search};
+use wwta_core::{audio, export, ggml, models, search, speakers};
 
 use crate::events;
 use crate::state::{store_settings, AppState};
-use crate::worker::{self, Job};
+use crate::worker::{self, Job, JobKind};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -171,7 +171,7 @@ pub fn track_ui(state: State<'_, AppState>, event: String, props: Option<serde_j
 
 fn model_infos(state: &AppState) -> Vec<ModelInfo> {
     let overrides = state.model_status.lock().unwrap().clone();
-    models::catalog()
+    models::all_models()
         .iter()
         .map(|spec| models::model_info(&state.paths.models, spec, overrides.get(spec.id).cloned()))
         .collect()
@@ -378,6 +378,8 @@ pub fn get_recording(state: State<'_, AppState>, id: String) -> CmdResult<Record
         embeddings_indexed: db
             .has_embeddings(&id, &settings.embedding_model)
             .unwrap_or(false),
+        speakers: db.speakers(&id).map_err(anyhow_err)?,
+        speaker_turns: speakers::turns(&db, &id).map_err(anyhow_err)?,
     })
 }
 
@@ -692,6 +694,7 @@ fn queue_transcription(app: &AppHandle, id: &str, model_id: String) -> anyhow::R
     state.worker.enqueue(Job {
         recording_id: id.to_string(),
         model_id,
+        kind: JobKind::Transcribe,
     })
 }
 
@@ -792,6 +795,12 @@ pub fn transcribe(app: AppHandle, id: String, model_id: Option<String>) -> CmdRe
     }
     let model_id = model_id.unwrap_or_else(|| state.settings().default_model_id);
     let spec = models::spec(&model_id).ok_or_else(|| format!("unknown model {model_id}"))?;
+    if spec.engine == EngineKind::Speakers {
+        return Err(format!(
+            "{} detects speakers; pick a speech model",
+            spec.name
+        ));
+    }
     if models::read_manifest(&state.paths.models, spec.id).is_none() {
         return Err(format!(
             "{} is not installed yet. Install it from the Models page.",
@@ -930,8 +939,16 @@ pub fn export_transcript(
     let segs = db.segments(&id).map_err(anyhow_err)?;
     let analysis = db.analysis(&id).map_err(anyhow_err)?;
     let notes = db.notes(&id).map_err(anyhow_err)?;
-    let body = export::render(&format, &rec.title, &segs, analysis.as_ref(), &notes)
-        .ok_or("unknown export format")?;
+    let speakers = db.speakers(&id).map_err(anyhow_err)?;
+    let body = export::render(
+        &format,
+        &rec.title,
+        &segs,
+        analysis.as_ref(),
+        &notes,
+        &speakers,
+    )
+    .ok_or("unknown export format")?;
     state.analytics.capture(
         "transcript exported",
         serde_json::json!({ "format": format, "segments": segs.len(), "with_notes": !notes.is_empty() }),
@@ -1142,6 +1159,7 @@ pub async fn ask(
     question: String,
     attachment_ids: Option<Vec<String>>,
     request_id: String,
+    speaker_scope: Option<SpeakerScope>,
 ) -> CmdResult<AskResult> {
     crate::ai::ask(
         &app,
@@ -1150,6 +1168,7 @@ pub async fn ask(
         question,
         attachment_ids.unwrap_or_default(),
         request_id,
+        speaker_scope.unwrap_or_default(),
     )
     .await
     .map_err(anyhow_err)
@@ -1282,10 +1301,18 @@ pub async fn generate_doc(
     prompt: String,
     skill: Option<String>,
     request_id: String,
+    speakers: Option<Vec<u32>>,
 ) -> CmdResult<Doc> {
-    crate::ai::generate_doc(&app, id, prompt, skill, request_id)
-        .await
-        .map_err(anyhow_err)
+    crate::ai::generate_doc(
+        &app,
+        id,
+        prompt,
+        skill,
+        request_id,
+        speakers.unwrap_or_default(),
+    )
+    .await
+    .map_err(anyhow_err)
 }
 
 #[tauri::command]
@@ -1315,4 +1342,198 @@ pub fn cancel_llm(state: State<'_, AppState>, request_id: String) {
     if let Some(c) = state.llm_jobs.lock().unwrap().get(&request_id) {
         c.store(true, Ordering::Relaxed);
     }
+}
+
+// ------------------------------------------------------------------ speakers
+
+/// Speakers of a recording after a change, for the open transcript.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerUpdate {
+    speakers: Vec<Speaker>,
+    speaker_turns: Vec<SpeakerTurn>,
+    /// (segment id, speaker) for every segment.
+    segment_speakers: Vec<(u32, Option<u32>)>,
+}
+
+fn speaker_update(db: &wwta_core::db::Db, id: &str) -> anyhow::Result<SpeakerUpdate> {
+    Ok(SpeakerUpdate {
+        speakers: db.speakers(id)?,
+        speaker_turns: speakers::turns(db, id)?,
+        segment_speakers: db.segments(id)?.iter().map(|s| (s.id, s.speaker)).collect(),
+    })
+}
+
+/// Run a change on a recording's speakers and return the new state.
+fn change_speakers<T>(
+    app: &AppHandle,
+    id: &str,
+    f: impl FnOnce(&mut wwta_core::db::Db) -> anyhow::Result<T>,
+) -> CmdResult<SpeakerUpdate> {
+    let state = app.state::<AppState>();
+    if state.worker.is_active(id) {
+        return Err("wait until the transcription or speaker detection finishes".into());
+    }
+    let mut db = state.db.lock().unwrap();
+    f(&mut db).map_err(anyhow_err)?;
+    speaker_update(&db, id).map_err(anyhow_err)
+}
+
+fn speaker_thresholds(db: &wwta_core::db::Db, id: &str) -> speakers::Thresholds {
+    let model = db
+        .speaker_window_model(id)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    models::speaker_thresholds(&model)
+}
+
+/// Queue speaker detection of a transcribed recording (no re-transcription). Progress on
+/// `speakers://progress`.
+#[tauri::command]
+pub fn detect_speakers(app: AppHandle, id: String) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    if state.worker.is_active(&id) {
+        return Err("this recording is being transcribed or analyzed already".into());
+    }
+    let Some((spec, _)) = worker::speaker_model(&app) else {
+        return Err("Install a speaker model from the Models page to detect speakers.".into());
+    };
+    let rec = state
+        .db
+        .lock()
+        .unwrap()
+        .recording(&id)
+        .map_err(anyhow_err)?;
+    if rec.segment_count == 0 {
+        return Err("transcribe the recording before detecting speakers".into());
+    }
+    worker::speaker_progress(&app, &id, SpeakerStage::Queued, 0.0, None);
+    state
+        .worker
+        .enqueue(Job {
+            recording_id: id,
+            model_id: spec.id.into(),
+            kind: JobKind::Speakers,
+        })
+        .map_err(anyhow_err)
+}
+
+#[tauri::command]
+pub fn cancel_speakers(app: AppHandle, state: State<'_, AppState>, id: String) {
+    let was_queued = state.worker.queue.lock().unwrap().contains(&id);
+    if state.worker.cancel(&id) && was_queued {
+        worker::speaker_progress(&app, &id, SpeakerStage::Cancelled, 0.0, None);
+    }
+}
+
+/// Re-cluster the stored voice embeddings into `count` speakers (null = automatic).
+#[tauri::command]
+pub fn set_speaker_count(
+    app: AppHandle,
+    id: String,
+    count: Option<u32>,
+) -> CmdResult<SpeakerUpdate> {
+    change_speakers(&app, &id, |db| {
+        let th = speaker_thresholds(db, &id);
+        speakers::recluster(db, &id, count.map(|c| c.clamp(1, 50) as usize), &th)
+    })
+}
+
+#[tauri::command]
+pub fn merge_speakers(
+    app: AppHandle,
+    id: String,
+    from: u32,
+    into: u32,
+) -> CmdResult<SpeakerUpdate> {
+    change_speakers(&app, &id, |db| speakers::merge(db, &id, from, into))
+}
+
+#[tauri::command]
+pub fn split_speaker(app: AppHandle, id: String, speaker: u32) -> CmdResult<SpeakerUpdate> {
+    change_speakers(&app, &id, |db| speakers::split(db, &id, speaker))
+}
+
+/// Give a segment to another speaker by hand (`speaker` null = a new speaker).
+#[tauri::command]
+pub fn set_segment_speaker(
+    app: AppHandle,
+    id: String,
+    segment_id: u32,
+    speaker: Option<u32>,
+) -> CmdResult<SpeakerUpdate> {
+    change_speakers(&app, &id, |db| {
+        speakers::assign_segment(db, &id, segment_id, speaker)
+    })
+}
+
+/// Name a speaker; with `remember`, its voice is saved under the name and recognized in
+/// other recordings.
+#[tauri::command]
+pub fn rename_speaker(
+    app: AppHandle,
+    id: String,
+    speaker: u32,
+    name: String,
+    remember: bool,
+) -> CmdResult<SpeakerUpdate> {
+    let r = change_speakers(&app, &id, |db| {
+        let th = speaker_thresholds(db, &id);
+        speakers::rename(db, &id, speaker, &name, remember, &th)
+    })?;
+    app.state::<AppState>().analytics.capture(
+        "speaker renamed",
+        serde_json::json!({ "remember": remember && !name.trim().is_empty() }),
+    );
+    Ok(r)
+}
+
+/// Name the recording's unnamed speakers from what is said in it (needs the AI model).
+#[tauri::command]
+pub async fn name_speakers(app: AppHandle, id: String) -> CmdResult<SpeakerUpdate> {
+    if app.state::<AppState>().worker.is_active(&id) {
+        return Err("wait until the transcription or speaker detection finishes".into());
+    }
+    crate::ai::name_speakers(&app, &id)
+        .await
+        .map_err(anyhow_err)?;
+    let state = app.state::<AppState>();
+    let db = state.db.lock().unwrap();
+    speaker_update(&db, &id).map_err(anyhow_err)
+}
+
+/// Remove the detected speakers of a recording.
+#[tauri::command]
+pub fn clear_speakers(app: AppHandle, id: String) -> CmdResult<SpeakerUpdate> {
+    change_speakers(&app, &id, |db| db.clear_speakers(&id))
+}
+
+#[tauri::command]
+pub fn list_speaker_profiles(state: State<'_, AppState>) -> CmdResult<Vec<SpeakerProfile>> {
+    state.db.lock().unwrap().profiles().map_err(anyhow_err)
+}
+
+#[tauri::command]
+pub fn rename_speaker_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+    name: String,
+) -> CmdResult<()> {
+    state
+        .db
+        .lock()
+        .unwrap()
+        .rename_profile(&profile_id, &name)
+        .map_err(anyhow_err)
+}
+
+#[tauri::command]
+pub fn delete_speaker_profile(state: State<'_, AppState>, profile_id: String) -> CmdResult<()> {
+    state
+        .db
+        .lock()
+        .unwrap()
+        .delete_profile(&profile_id)
+        .map_err(anyhow_err)
 }

@@ -1,5 +1,6 @@
 //! Background transcription queue. One job runs at a time (ASR saturates the CPU/GPU);
-//! the loaded engine is cached between jobs so large models load once.
+//! the loaded engine is cached between jobs so large models load once. Speaker detection
+//! runs in the same queue, after a transcription or on its own.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -12,16 +13,27 @@ use tauri::{AppHandle, Emitter, Manager};
 use wwta_core::asr::{self, Engine, TranscribeOptions};
 use wwta_core::audio::{self, DecodeError};
 use wwta_core::models::{self, ModelSpec};
+use wwta_core::speakers;
 use wwta_core::types::{
-    EngineKind, RecordingStatus, Segment, Settings, TranscriptionProgress, TranscriptionStage,
+    EngineKind, RecordingStatus, Segment, Settings, SpeakerProgress, SpeakerStage,
+    TranscriptionProgress, TranscriptionStage,
 };
 
 use crate::events;
 use crate::state::AppState;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobKind {
+    /// Transcribe (and detect speakers after, when enabled).
+    Transcribe,
+    /// Detect speakers of a transcribed recording.
+    Speakers,
+}
+
 pub struct Job {
     pub recording_id: String,
     pub model_id: String,
+    pub kind: JobKind,
 }
 
 pub struct Worker {
@@ -102,6 +114,121 @@ pub fn progress(
             new_segments,
         },
     );
+}
+
+pub fn speaker_progress(
+    app: &AppHandle,
+    id: &str,
+    stage: SpeakerStage,
+    p: f32,
+    message: Option<String>,
+) {
+    let _ = app.emit(
+        events::SPEAKER_PROGRESS,
+        SpeakerProgress {
+            recording_id: id.into(),
+            stage,
+            progress: p,
+            message,
+        },
+    );
+}
+
+/// The installed speaker model the settings pick (or any installed one).
+pub fn speaker_model(app: &AppHandle) -> Option<(ModelSpec, std::path::PathBuf)> {
+    let state = app.state::<AppState>();
+    let want = state.settings().speaker_model_id;
+    let mut all = models::speaker_catalog();
+    all.sort_by_key(|m| m.id != want);
+    all.into_iter()
+        .find_map(|m| models::model_file(&state.paths.models, m.id).map(|f| (m, f)))
+}
+
+/// Embed the segments of a recording that have no voice embedding yet and cluster all of
+/// them into speakers. `samples` is the 16 kHz PCM when the caller has it.
+pub fn detect_speakers(
+    app: &AppHandle,
+    id: &str,
+    samples: Option<Vec<f32>>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<()> {
+    let state = app.state::<AppState>();
+    let (spec, file) = speaker_model(app).ok_or_else(|| {
+        anyhow!("Install a speaker model from the Models page to detect speakers.")
+    })?;
+    let samples = match samples {
+        Some(s) => s,
+        None => match prepare_audio(app, id, cancel)? {
+            Prepared::Samples(s) => s,
+            Prepared::NeedsDecode => bail!("the audio has to be decoded first"),
+        },
+    };
+    speaker_progress(
+        app,
+        id,
+        SpeakerStage::LoadingModel,
+        0.0,
+        Some(format!("Loading {}…", spec.name)),
+    );
+    let threads = asr::effective_threads(state.settings().threads as i32);
+    let embedder = asr::speaker::SpeakerEmbedder::load(&file, threads)?;
+    let (segs, mut existing) = {
+        let db = state.db.lock().unwrap();
+        let segs = db.segments(id)?;
+        // embeddings of another model can't be clustered with the new ones
+        let same = db.speaker_window_model(id)?.is_none_or(|m| m == spec.id);
+        (
+            segs,
+            if same {
+                db.speaker_windows(id)?
+            } else {
+                vec![]
+            },
+        )
+    };
+    if segs.is_empty() {
+        bail!("transcribe the recording before detecting speakers");
+    }
+    speaker_progress(app, id, SpeakerStage::Embedding, 0.0, None);
+    let regions =
+        asr::speaker::pause_regions(&samples, &state.paths.vad_model, threads as usize, cancel)?;
+    let windows = speakers::plan_windows(&segs, &regions, &existing);
+    let t0 = std::time::Instant::now();
+    let app2 = app.clone();
+    let new = embedder.embed_windows(&samples, &windows, cancel, &mut |p| {
+        speaker_progress(&app2, id, SpeakerStage::Embedding, p, None);
+    })?;
+    let embed_sec = t0.elapsed().as_secs_f64();
+    if cancel.load(Ordering::Relaxed) {
+        bail!("cancelled");
+    }
+    speaker_progress(app, id, SpeakerStage::Clustering, 1.0, None);
+    existing.extend(new);
+    existing.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let count = {
+        let mut db = state.db.lock().unwrap();
+        db.replace_speaker_windows(id, spec.id, &existing)?;
+        speakers::recluster(&mut db, id, None, &models::speaker_thresholds(spec.id))?;
+        events::recording_updated(app, &db, id);
+        db.speakers(id)?.len()
+    };
+    let secs = audio::duration_secs(samples.len());
+    log::info!(
+        "found {count} speakers in {secs:.0}s of audio ({} windows embedded in {embed_sec:.1}s)",
+        windows.len()
+    );
+    state.analytics.capture(
+        "speakers detected",
+        serde_json::json!({
+            "model": spec.id,
+            "speakers": count,
+            "audio_duration_sec": secs.round(),
+            "duration_bucket": crate::telemetry::duration_bucket(secs),
+            "processing_sec": (embed_sec * 10.0).round() / 10.0,
+        }),
+    );
+    speaker_progress(app, id, SpeakerStage::Done, 1.0, None);
+    Ok(())
 }
 
 pub enum Prepared {
@@ -308,6 +435,12 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                     .recording(&job.recording_id)
                     .map(|r| crate::telemetry::format_of(Path::new(&r.source_path)))
                     .unwrap_or_default();
+                if job.kind == JobKind::Speakers {
+                    let result = detect_speakers(&app, &job.recording_id, None, &cancel);
+                    *state.worker.current.lock().unwrap() = None;
+                    speakers_finished(&app, &job.recording_id, &cancel, result);
+                    continue;
+                }
                 let result = {
                     let mut cache = match state.engine.lock() {
                         Ok(g) => g,
@@ -360,6 +493,22 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
             }
         })
         .expect("spawn transcriber thread");
+}
+
+/// Report how speaker detection ended (it never changes the recording's status).
+fn speakers_finished(app: &AppHandle, id: &str, cancel: &AtomicBool, result: Result<()>) {
+    match result {
+        Ok(()) => {}
+        Err(e) if cancel.load(Ordering::Relaxed) || e.to_string() == "cancelled" => {
+            speaker_progress(app, id, SpeakerStage::Cancelled, 0.0, None);
+        }
+        Err(e) => {
+            let msg = format!("{e:#}");
+            log::error!("speaker detection of {id} failed: {msg}");
+            crate::telemetry::report_error("speakers", &msg, &[]);
+            speaker_progress(app, id, SpeakerStage::Error, 0.0, Some(msg));
+        }
+    }
 }
 
 fn run_job(
@@ -490,6 +639,11 @@ fn run_job(
         },
         vec![],
     );
+    // speakers first, so the analysis can name them
+    if settings.detect_speakers && !segments.is_empty() && speaker_model(app).is_some() {
+        let result = detect_speakers(app, id, Some(samples), cancel);
+        speakers_finished(app, id, cancel, result);
+    }
     if settings.auto_analyze
         && !settings.openrouter_api_key.trim().is_empty()
         && !segments.is_empty()

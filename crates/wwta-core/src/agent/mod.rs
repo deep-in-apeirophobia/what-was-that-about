@@ -774,6 +774,15 @@ Guides you can load:
     )
 }
 
+/// Added to a system prompt when Ask or Docs are limited to some speakers.
+pub fn speaker_scope_note(label: &str) -> String {
+    format!(
+        "\n\nThis is limited to what {label} said: the tools only return their segments (other \
+         speakers' lines, the AI summary and docs are left out). Use only that. When the question \
+         needs what others said, say that you can only see what {label} said."
+    )
+}
+
 /// The request for a new doc; `skill` names a guide to include right away (a template).
 pub fn doc_request(prompt: &str, skill: Option<&str>) -> String {
     match skill.and_then(skills::get) {
@@ -953,6 +962,7 @@ mod tests {
                 text: t.to_string(),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect();
         db.replace_segments("uuid-a", "m", &segs).unwrap();

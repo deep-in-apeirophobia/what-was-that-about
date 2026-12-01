@@ -7,6 +7,7 @@ import {
   onModelProgress,
   onRecordingDeleted,
   onRecordingUpdated,
+  onSpeakerProgress,
   onTranscriptionProgress,
   onUpdateStatus,
 } from "../lib/api";
@@ -71,6 +72,10 @@ export function useBackendEvents(): void {
     onFixProgress((p) => {
       useLibrary.getState().applyFixProgress(p);
       useRecording.getState().updateSegments(p.recordingId, p.changed);
+    }),
+    onSpeakerProgress((p) => {
+      useLibrary.getState().applySpeakerProgress(p);
+      if (p.stage === "done" && useRecording.getState().id === p.recordingId) void useRecording.getState().reload();
     }),
     onModelProgress((p) => useModels.getState().applyProgress(p)),
     onLlmStream((e) => useStreams.getState().apply(e)),

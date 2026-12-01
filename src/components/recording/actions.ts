@@ -3,7 +3,7 @@
 import { api } from "../../lib/api";
 import type { Citation } from "../../lib/citations";
 import { pluralize } from "../../lib/format";
-import type { ExportFormat, FixSummary, Note, Recording } from "../../lib/types";
+import type { ExportFormat, FixSummary, Note, Recording, SpeakerUpdate } from "../../lib/types";
 import { indexOfSegmentId } from "../../lib/segments";
 import { pickSavePath } from "../../lib/platform";
 import { useApp } from "../../store/app";
@@ -81,7 +81,8 @@ export async function cancelTranscription(id: string): Promise<void> {
 
 /**
  * Summary, chapters and topics. With `fixFirst`, recognition errors are corrected before
- * the analysis reads the transcript; stopping that fix stops the whole run.
+ * the analysis reads the transcript; stopping that fix stops the whole run. The analysis
+ * also names speakers when the conversation makes clear who they are.
  */
 export async function analyzeRecording(id: string, { fixFirst = false } = {}): Promise<boolean> {
   if (useLibrary.getState().analyzing[id]) return false;
@@ -96,15 +97,18 @@ export async function analyzeRecording(id: string, { fixFirst = false } = {}): P
     const analysis = await attempt("AI analysis failed", () => api.analyze(id));
     if (!analysis) return false;
     const rec = useRecording.getState();
+    let named = 0;
     if (rec.id === id) {
       rec.setAnalysis(analysis);
-      void rec.reload();
+      await rec.reload();
+      named = useRecording.getState().detail?.speakers?.filter((s) => s.aiNamed).length ?? 0;
     }
+    const added = named
+      ? `a summary, chapters and topics were added, and ${pluralize(named, "speaker")} named from the conversation.`
+      : "a summary, chapters and topics were added.";
     toast.success(
       "Analysis ready",
-      fixed
-        ? `${pluralize(fixed, "sentence")} corrected, then a summary, chapters and topics were added.`
-        : "Summary, chapters and topics were added.",
+      fixed ? `${pluralize(fixed, "sentence")} corrected, then ${added}` : added.charAt(0).toUpperCase() + added.slice(1),
     );
     return true;
   } finally {
@@ -176,4 +180,22 @@ export async function exportTranscript(recording: Recording, format: ExportForma
     return true;
   });
   if (ok) toast.success("Transcript exported", path);
+}
+
+// ---- speakers
+
+export async function detectSpeakers(id: string): Promise<void> {
+  await attempt("Couldn't start speaker detection", () => api.detectSpeakers(id));
+}
+
+export async function cancelSpeakers(id: string): Promise<void> {
+  await attempt("Couldn't stop speaker detection", () => api.cancelSpeakers(id));
+}
+
+/** Run a speaker change and show its result in the open transcript. */
+export async function changeSpeakers(id: string, what: string, run: () => Promise<SpeakerUpdate>): Promise<boolean> {
+  const u = await attempt(what, run);
+  if (!u) return false;
+  useRecording.getState().applySpeakers(id, u);
+  return true;
 }

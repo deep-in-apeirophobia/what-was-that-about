@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::context::estimate_tokens;
 use crate::text::fmt_time;
-use crate::types::{Analysis, Chapter, LlmModelInfo, Segment, Tag};
+use crate::types::{Analysis, Chapter, LlmModelInfo, Segment, Speaker, Tag};
 
 pub const BASE_URL: &str = "https://openrouter.ai/api/v1";
 
@@ -692,16 +692,32 @@ pub fn language_instruction(ai_language: &str) -> &'static str {
     }
 }
 
-/// One transcript line with its stable id: `[12] (03:21) text`.
-pub fn transcript_line(s: &Segment) -> String {
-    format!("[{}] ({}) {}\n", s.id, fmt_time(s.start), s.text.trim())
+/// Speaker labels by id ("Speaker 2" for unnamed ones), for transcript lines.
+pub type SpeakerNames = std::collections::HashMap<u32, String>;
+
+pub fn speaker_names(speakers: &[Speaker]) -> SpeakerNames {
+    speakers.iter().map(|s| (s.id, s.label())).collect()
+}
+
+/// One transcript line with its stable id: `[12] (03:21) text`, or `[12] (03:21) Sara: text`
+/// once speakers are known.
+pub fn transcript_line(s: &Segment, names: &SpeakerNames) -> String {
+    match s.speaker.and_then(|sp| names.get(&sp)) {
+        Some(n) => format!(
+            "[{}] ({}) {n}: {}\n",
+            s.id,
+            fmt_time(s.start),
+            s.text.trim()
+        ),
+        None => format!("[{}] ({}) {}\n", s.id, fmt_time(s.start), s.text.trim()),
+    }
 }
 
 /// Transcript lines with stable ids: `[12] (03:21) text`.
-pub fn transcript_lines(segs: &[Segment], max_chars: usize) -> String {
+pub fn transcript_lines(segs: &[Segment], names: &SpeakerNames, max_chars: usize) -> String {
     let mut out = String::new();
     for s in segs {
-        let line = transcript_line(s);
+        let line = transcript_line(s, names);
         if out.len() + line.len() > max_chars {
             out.push_str("[…transcript truncated…]\n");
             break;
@@ -720,9 +736,9 @@ pub struct TranscriptText {
 }
 
 impl TranscriptText {
-    pub fn full(segs: &[Segment]) -> Self {
+    pub fn full(segs: &[Segment], names: &SpeakerNames) -> Self {
         Self {
-            text: transcript_lines(segs, usize::MAX),
+            text: transcript_lines(segs, names, usize::MAX),
             condensed: false,
         }
     }
@@ -741,13 +757,39 @@ const CONDENSED_NOTE: &str = "The transcript is too long to include in full, so 
 \"### [first–last] time\" heading are notes on that stretch of segments, each line ending with the segment ids it \
 comes from in square brackets.";
 
+/// How the model names speakers, for the `"speakers"` key of a JSON answer.
+const SPEAKER_NAMING: &str = "array of {\"speaker\", \"name\", \"reason\"} naming the speakers listed under \
+\"Speakers to name\" when the transcript makes clear who they are: they introduce themselves, someone addresses \
+them by name and they answer, or others clearly refer to them. \"speaker\" is the label exactly as written before \
+the colon in the transcript lines; \"name\" is how they are called in the recording, in its original script and \
+with a title if one is used (for example \"دکتر احمدی\"); if a speaker is never named but their role is \
+unmistakable (for example the teacher giving a class), a short role is fine (for example \"استاد\"); \"reason\" is \
+one short sentence citing the segment ids that show it. Labels come from voice detection and can be wrong for single \
+sentences, so rely on more than one segment. Leave out every speaker you aren't sure about; an empty array is fine";
+
+/// The "Speakers to name" line of a request, or nothing when there are none.
+fn nameable_line(nameable: &[String]) -> String {
+    if nameable.is_empty() {
+        String::new()
+    } else {
+        format!("Speakers to name: {}\n", nameable.join(", "))
+    }
+}
+
+/// `nameable`: labels of the speakers the analysis may name (unnamed or AI-named ones).
 pub fn analysis_messages(
     title: &str,
     segs: &[Segment],
     transcript: &TranscriptText,
     ai_language: &str,
+    nameable: &[String],
 ) -> Vec<Msg> {
     let last = segs.last().map(|s| s.id).unwrap_or(0);
+    let speakers_key = if nameable.is_empty() {
+        String::new()
+    } else {
+        format!(",\n  \"speakers\": {SPEAKER_NAMING}")
+    };
     let system = format!(
         "You are an expert editor who turns raw speech-recognition transcripts into navigable notes. \
          The transcript comes from automatic speech recognition of a Persian audio recording, so expect \
@@ -763,7 +805,7 @@ pub fn analysis_messages(
            \"tags\": array of {{\"name\", \"description\", \"segments\"}} — 4-15 recurring topics/entities/themes; \"segments\" lists \
          every segment id where the topic is discussed,\n\
            \"actionItems\": array of strings (decisions, tasks, follow-ups; empty array if none),\n\
-           \"questions\": array of 3-5 questions a listener might want to ask about this recording\n\
+           \"questions\": array of 3-5 questions a listener might want to ask about this recording{speakers_key}\n\
          }}\n\
          Segment ids are the numbers in square brackets. Use only ids that exist. Tag names should be short (1-3 words) \
          and reusable across recordings (prefer general topics over one-off phrases).{condensed}",
@@ -775,10 +817,97 @@ pub fn analysis_messages(
         },
     );
     let user = format!(
-        "Recording: {title}\nSegments: 0..{last}\n\nTranscript:\n{}",
+        "Recording: {title}\nSegments: 0..{last}\n{}\nTranscript:\n{}",
+        nameable_line(nameable),
         transcript.text
     );
     vec![Msg::system(system), Msg::user(user)]
+}
+
+/// Ask only for speaker names (for a recording analyzed before its speakers were known).
+pub fn speaker_naming_messages(
+    title: &str,
+    transcript: &TranscriptText,
+    ai_language: &str,
+    nameable: &[String],
+) -> Vec<Msg> {
+    let system = format!(
+        "You identify who is speaking in a transcript made by automatic speech recognition of a Persian audio \
+         recording, so expect recognition errors. Each line is `[segment id] (time) speaker label: text`. {lang}\n\n\
+         Respond with ONE JSON object and nothing else: {{\"speakers\": {SPEAKER_NAMING}}}{condensed}",
+        lang = language_instruction(ai_language),
+        condensed = if transcript.condensed {
+            format!("\n\n{CONDENSED_NOTE}")
+        } else {
+            String::new()
+        },
+    );
+    let user = format!(
+        "Recording: {title}\n{}\nTranscript:\n{}",
+        nameable_line(nameable),
+        transcript.text
+    );
+    vec![Msg::system(system), Msg::user(user)]
+}
+
+/// The speaker names in a model's JSON answer: (speaker id, name, reason). `nameable` pairs
+/// the speaker ids the model may name with the labels it saw. None when the answer has no
+/// `"speakers"` list (the model ignored it), so earlier names can stay.
+pub fn parse_speaker_names(
+    v: &Value,
+    nameable: &[(u32, String)],
+) -> Option<Vec<(u32, String, String)>> {
+    static GENERIC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(speaker|گوینده)\s*\d*$|^(unknown|نامشخص|ناشناس)$").unwrap()
+    });
+    let items = v.get("speakers")?.as_array()?;
+    let mut out: Vec<(u32, String, String)> = Vec::new();
+    for item in items {
+        let label = item.get("speaker").and_then(|x| match x {
+            Value::String(s) => Some(s.trim().trim_end_matches(':').trim().to_string()),
+            Value::Number(n) => Some(format!("Speaker {n}")),
+            _ => None,
+        });
+        let Some(label) = label else { continue };
+        let Some(&(id, _)) = nameable
+            .iter()
+            .find(|(_, l)| l.trim().eq_ignore_ascii_case(&label))
+        else {
+            continue;
+        };
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if name.is_empty() || name.chars().count() > 60 || GENERIC.is_match(&name) {
+            continue;
+        }
+        if out.iter().any(|(s, _, _)| *s == id) {
+            continue;
+        }
+        let reason: String = item
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(240)
+            .collect();
+        out.push((id, name, reason));
+    }
+    // one name for two voices means the model mixed them up
+    let key = |n: &str| n.to_lowercase();
+    let dup: std::collections::HashSet<String> = out
+        .iter()
+        .enumerate()
+        .filter(|(i, (_, n, _))| out[..*i].iter().any(|(_, m, _)| key(m) == key(n)))
+        .map(|(_, (_, n, _))| key(n))
+        .collect();
+    out.retain(|(_, n, _)| !dup.contains(&key(n)));
+    Some(out)
 }
 /// Extract the first top-level JSON object from a model response.
 pub fn extract_json(s: &str) -> Result<Value> {
@@ -1221,6 +1350,7 @@ mod tests {
                 text: format!("جمله {i}"),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect()
     }
@@ -1500,8 +1630,66 @@ mod tests {
 
     #[test]
     fn transcript_lines_truncate() {
-        let t = transcript_lines(&segs(3), 1000);
+        let t = transcript_lines(&segs(3), &SpeakerNames::new(), 1000);
         assert!(t.starts_with("[0] (0:00) جمله 0"));
-        assert!(transcript_lines(&segs(100), 50).contains("truncated"));
+        assert!(transcript_lines(&segs(100), &SpeakerNames::new(), 50).contains("truncated"));
+    }
+
+    #[test]
+    fn analysis_asks_for_speaker_names_only_when_some_are_open() {
+        let t = TranscriptText::full(&segs(3), &SpeakerNames::new());
+        let plain = analysis_messages("r", &segs(3), &t, "auto", &[]);
+        assert!(!plain[0].content.text().contains("\"speakers\""));
+        assert!(!plain[1].content.text().contains("Speakers to name"));
+        let named = analysis_messages(
+            "r",
+            &segs(3),
+            &t,
+            "auto",
+            &["Speaker 1".into(), "Speaker 3".into()],
+        );
+        assert!(named[0].content.text().contains("\"speakers\": array of"));
+        assert!(named[1]
+            .content
+            .text()
+            .contains("Speakers to name: Speaker 1, Speaker 3\n"));
+    }
+
+    #[test]
+    fn speaker_names_come_back_only_for_open_speakers() {
+        let nameable = vec![
+            (0, "Speaker 1".to_string()),
+            (2, "Speaker 3".to_string()),
+            (4, "استاد".to_string()),
+        ];
+        let v = json!({ "speakers": [
+            { "speaker": "speaker 1:", "name": "  دکتر   احمدی ", "reason": "Introduces himself in [3]." },
+            { "speaker": "Speaker 2", "name": "Sara", "reason": "not open" },
+            { "speaker": "Speaker 3", "name": "Speaker 3", "reason": "generic" },
+            { "speaker": "استاد", "name": "استاد", "reason": "gives the class" },
+            { "speaker": "Speaker 1", "name": "Someone else", "reason": "second answer for the same voice" },
+        ]});
+        assert_eq!(
+            parse_speaker_names(&v, &nameable).unwrap(),
+            vec![
+                (
+                    0,
+                    "دکتر احمدی".to_string(),
+                    "Introduces himself in [3].".to_string()
+                ),
+                (4, "استاد".to_string(), "gives the class".to_string()),
+            ]
+        );
+        // one name for two voices is a mix-up: neither keeps it
+        let v = json!({ "speakers": [
+            { "speaker": "Speaker 1", "name": "Reza" },
+            { "speaker": "Speaker 3", "name": "reza" },
+        ]});
+        assert_eq!(parse_speaker_names(&v, &nameable), Some(vec![]));
+        // no list at all: keep what was there
+        assert_eq!(
+            parse_speaker_names(&json!({ "title": "x" }), &nameable),
+            None
+        );
     }
 }

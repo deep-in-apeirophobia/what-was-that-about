@@ -101,7 +101,7 @@ describe("chat threads", () => {
       answer: message("t3", "assistant", "Low [4]"),
     } satisfies AskResult);
     expect(await useChats.getState().ask("r1", " Budget? ")).toBe(true);
-    expect(mocked.ask).toHaveBeenCalledWith("r1", null, "Budget?", [], expect.any(String));
+    expect(mocked.ask).toHaveBeenCalledWith("r1", null, "Budget?", [], expect.any(String), null);
     expect(state().activeId).toBe("t3");
     expect(state().threads.map((t) => t.id)).toEqual(["t3", "t2", "t1"]);
     expect(state().messages.t3.map((m) => m.content)).toEqual(["Budget?", "Low [4]"]);
@@ -124,6 +124,20 @@ describe("chat threads", () => {
     expect(state().threads[0].id).toBe("t3");
   });
 
+  it("sends the speaker scope with the question and clears it when emptied", async () => {
+    await useChats.getState().load("r1");
+    mocked.ask.mockResolvedValue({
+      thread: thread("t2", "2026-11-21T10:00:00Z"),
+      question: message("t2", "user", "What did she say?"),
+      answer: message("t2", "assistant", "That [3]"),
+    });
+    useChats.getState().setSpeakerScope("r1", { speakers: [2], profiles: [] });
+    await useChats.getState().ask("r1", "What did she say?");
+    expect(mocked.ask).toHaveBeenLastCalledWith("r1", "t2", "What did she say?", [], expect.any(String), { speakers: [2], profiles: [] });
+    useChats.getState().setSpeakerScope("r1", { speakers: [], profiles: [] });
+    expect(state().speakerScope).toBeNull();
+  });
+
   it("keeps attachments when asking fails and sends them on retry", async () => {
     await useChats.getState().load("r1");
     mocked.addChatAudio.mockResolvedValue(voice);
@@ -139,7 +153,7 @@ describe("chat threads", () => {
       answer: message("t2", "assistant", "a2"),
     });
     expect(await useChats.getState().ask("r1", "")).toBe(true);
-    expect(mocked.ask).toHaveBeenLastCalledWith("r1", "t2", "", ["att-1"], expect.any(String));
+    expect(mocked.ask).toHaveBeenLastCalledWith("r1", "t2", "", ["att-1"], expect.any(String), null);
     expect(state().drafts).toHaveLength(0);
     expect(state().messages.t2).toHaveLength(4);
   });

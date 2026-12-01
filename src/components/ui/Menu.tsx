@@ -1,7 +1,8 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import clsx from "clsx";
 import { Check } from "lucide-react";
-import { Popover, navigateWithArrows, type PopoverTriggerProps } from "./Popover";
+import { Popover, focusFirst, navigateWithArrows, type PopoverTriggerProps } from "./Popover";
 
 export interface MenuItem {
   key: string;
@@ -11,12 +12,16 @@ export interface MenuItem {
   checked?: boolean;
   disabled?: boolean;
   danger?: boolean;
+  /** Leave the menu open after selecting (multi-select lists). */
+  keepOpen?: boolean;
   onSelect: () => void;
 }
 
+export type MenuEntry = MenuItem | "separator" | { heading: string };
+
 export interface MenuProps {
   trigger: (props: PopoverTriggerProps & { "aria-haspopup": "menu" }) => ReactNode;
-  items: (MenuItem | "separator" | { heading: string })[];
+  items: MenuEntry[];
   align?: "start" | "end";
   side?: "bottom" | "top";
   className?: string;
@@ -37,23 +42,99 @@ export function Menu({ trigger, items, align = "start", side = "bottom", classNa
     >
       {(close) => (
         <div ref={list} className="contents">
-          {items.map((item, i) => {
-            if (item === "separator") return <MenuSeparator key={`sep-${i}`} />;
-            if ("heading" in item) return <MenuHeading key={`h-${i}`}>{item.heading}</MenuHeading>;
-            return (
-              <MenuRow
-                key={item.key}
-                item={item}
-                onSelect={() => {
-                  close();
-                  item.onSelect();
-                }}
-              />
-            );
-          })}
+          <MenuEntries items={items} close={close} />
         </div>
       )}
     </Popover>
+  );
+}
+
+function MenuEntries({ items, close }: { items: MenuEntry[]; close: () => void }) {
+  return (
+    <>
+      {items.map((item, i) => {
+        if (item === "separator") return <MenuSeparator key={`sep-${i}`} />;
+        if ("heading" in item) return <MenuHeading key={`h-${i}`}>{item.heading}</MenuHeading>;
+        return (
+          <MenuRow
+            key={item.key}
+            item={item}
+            onSelect={() => {
+              if (!item.keepOpen) close();
+              item.onSelect();
+            }}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+/** A menu at the pointer, for right-clicks. `at` null = closed. */
+export function ContextMenu({
+  at,
+  items,
+  onClose,
+  label,
+}: {
+  at: { x: number; y: number } | null;
+  items: MenuEntry[];
+  onClose: () => void;
+  label?: string;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+
+  // keep it inside the window: open up and/or left of the pointer near the edges
+  useLayoutEffect(() => {
+    if (!at || !list.current) return setPos(null);
+    const r = list.current.getBoundingClientRect();
+    setPos({
+      x: Math.max(4, Math.min(at.x, window.innerWidth - r.width - 4)),
+      y: at.y + r.height + 4 > window.innerHeight ? Math.max(4, at.y - r.height) : at.y,
+    });
+  }, [at]);
+
+  useEffect(() => {
+    if (!at) return;
+    const onDown = (e: MouseEvent) => {
+      if (!list.current?.contains(e.target as Node)) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    // not closed on scroll: the transcript scrolls by itself while it plays
+    const close = () => onClose();
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", close);
+    window.addEventListener("resize", close);
+    requestAnimationFrame(() => focusFirst(list.current));
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("resize", close);
+    };
+  }, [at, onClose]);
+
+  if (!at) return null;
+  return createPortal(
+    <div
+      ref={list}
+      role="menu"
+      aria-label={label}
+      onKeyDown={(e) => navigateWithArrows(e, list.current, ITEM_SELECTOR)}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{ left: (pos ?? at).x, top: (pos ?? at).y, visibility: pos ? "visible" : "hidden" }}
+      className="fixed z-50 min-w-[220px] max-w-[320px] max-h-[70vh] overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-pop animate-pop-in"
+    >
+      <MenuEntries items={items} close={onClose} />
+    </div>,
+    document.body,
   );
 }
 
