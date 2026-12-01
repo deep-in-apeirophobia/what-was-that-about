@@ -147,8 +147,10 @@ export function useGlobalShortcuts(): void {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
         const app = useApp.getState();
+        // Never stack search on top of another dialog (onboarding, confirmations…).
+        if (!app.searchOpen && isOverlayOpen()) return;
+        e.preventDefault();
         app.setSearchOpen(!app.searchOpen);
         return;
       }

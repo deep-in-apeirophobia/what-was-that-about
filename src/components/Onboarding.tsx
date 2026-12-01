@@ -195,8 +195,8 @@ function AiStep({ onNext }: { onNext: () => void }) {
         <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" />
         <div className="text-[13px] leading-relaxed text-muted">
           With an <b className="font-medium text-fg">OpenRouter</b> API key, a low-cost language model can summarize recordings, split them
-          into chapters, answer questions with citations and build interactive study docs. Only transcript text is sent — never audio.
-          This is optional.
+          into chapters, answer questions with citations and build interactive study docs. Recordings are always transcribed on this
+          computer; OpenRouter receives transcript text, plus any images or voice messages you attach to a question. This is optional.
         </div>
       </div>
       <label className="block">

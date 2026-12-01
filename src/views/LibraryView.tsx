@@ -102,9 +102,6 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
         </span>
         <span>·</span>
         <span className="truncate">{formatDate(r.createdAt)}</span>
-        <span className="ml-auto">
-          <StatusBadge recording={r} progress={progress} />
-        </span>
       </div>
       {running && <ProgressBar value={pct} className="mt-3" label="Transcription progress" />}
       <div className="mt-3 line-clamp-3 min-h-[3lh] text-[12.5px] leading-relaxed text-muted" dir="auto">
@@ -119,8 +116,13 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
                   ? (r.error ?? "Something went wrong.")
                   : "Transcribing…")}
       </div>
-      <div className="mt-auto pt-3">
+      <div className="mt-auto flex flex-wrap items-end gap-2 pt-3">
         <TagChips tags={r.tags} />
+        {r.status !== "ready" && (
+          <span className="ml-auto">
+            <StatusBadge recording={r} progress={progress} />
+          </span>
+        )}
       </div>
     </button>
   );

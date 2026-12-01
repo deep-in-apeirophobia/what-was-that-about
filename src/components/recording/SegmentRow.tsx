@@ -23,6 +23,8 @@ export interface SegmentHandlers {
   showNote: (note: Note) => void;
   /** Put back the recognized text of an AI-fixed sentence. */
   restoreOriginal: (seg: Segment) => void;
+  /** The sentence got keyboard focus (it becomes the transcript's Tab stop). */
+  focus: (seg: Segment) => void;
 }
 
 /** Active-row text with the word being spoken highlighted (only this row re-renders per word). */
@@ -177,6 +179,8 @@ export interface SegmentRowProps {
   noteBadge?: boolean;
   /** Mark the words an AI fix changed. */
   highlightFixes: boolean;
+  /** The transcript's single Tab stop (roving tabindex); ↑/↓ move between sentences. */
+  tabbable: boolean;
 }
 
 /** Colored bars in the margin, one per note (up to three). */
@@ -204,7 +208,9 @@ function SegmentRowImpl({
   notes,
   noteBadge,
   highlightFixes,
+  tabbable,
 }: SegmentRowProps) {
+  const moreRef = useRef<HTMLButtonElement | null>(null);
   const hasWords = seg.words.length > 0;
   const fixed = seg.originalText != null;
   const fixPieces = useMemo(
@@ -239,6 +245,7 @@ function SegmentRowImpl({
             active ? "font-medium text-accent" : "text-faint hover:text-accent",
           )}
           aria-label={`Play from ${formatTime(seg.start)}`}
+          tabIndex={-1}
           data-player-keys
           dir="ltr"
         >
@@ -248,6 +255,7 @@ function SegmentRowImpl({
           <button
             type="button"
             onClick={() => handlers.showNote(notes[0])}
+            tabIndex={-1}
             aria-label={`${pluralize(notes.length, "note")} on this part — show`}
             title={pluralize(notes.length, "note")}
             className="-ms-1 inline-flex h-4 items-center gap-0.5 rounded px-1 text-[10.5px] font-semibold tabular-nums transition-colors hover:bg-hover"
@@ -265,15 +273,21 @@ function SegmentRowImpl({
       ) : (
         <div
           role="button"
-          tabIndex={0}
+          tabIndex={tabbable ? 0 : -1}
+          aria-keyshortcuts="Enter N Shift+F10"
           dir="auto"
           data-seg-text
           data-player-keys
           onClick={clickText}
+          onFocus={() => handlers.focus(seg)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
               handlers.play(seg);
+            } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+              // Sentence actions without leaving the sentence.
+              e.preventDefault();
+              moreRef.current?.click();
             }
           }}
           className={clsx(
@@ -301,6 +315,7 @@ function SegmentRowImpl({
         >
           <button
             type="button"
+            tabIndex={-1}
             onClick={() => handlers.addNote(seg)}
             className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-muted hover:bg-hover hover:text-fg"
           >
@@ -324,7 +339,13 @@ function SegmentRowImpl({
             trigger={(p) => (
               <button
                 {...p}
+                ref={(el) => {
+                  moreRef.current = el;
+                  if (typeof p.ref === "function") p.ref(el);
+                  else if (p.ref) (p.ref as React.MutableRefObject<HTMLButtonElement | null>).current = el;
+                }}
                 type="button"
+                tabIndex={-1}
                 aria-label="More actions for this sentence"
                 title="More actions"
                 className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"

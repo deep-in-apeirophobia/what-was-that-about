@@ -125,6 +125,8 @@ function ChapterHeading({ chapter }: { chapter: Chapter }) {
         onClick={() => usePlayer.getState().seek(chapter.start, true)}
         className="group flex w-full items-baseline gap-2 text-start"
         title="Play this chapter"
+        // Chapters are reachable from the waveform and Summary; keep the transcript one Tab stop.
+        tabIndex={-1}
       >
         <span className="text-[15px] font-semibold group-hover:text-accent">{chapter.title}</span>
         <span className="shrink-0 text-[11.5px] text-faint tabular-nums" dir="ltr">
@@ -299,6 +301,8 @@ export function Transcript() {
   const contentRef = useRef<HTMLDivElement>(null);
   const [flashNoteId, setFlashNoteId] = useState<string | null>(null);
   const [selAction, setSelAction] = useState<SelectionAction | null>(null);
+  /** Sentence that holds the transcript's single Tab stop (the last one focused). */
+  const [rovingId, setRovingId] = useState<number | null>(null);
 
   const noteLayout = useMemo(() => layoutNotes(segments, notes), [segments, notes]);
   const noteLayoutRef = useRef(noteLayout);
@@ -423,15 +427,24 @@ export function Transcript() {
       setSelAction({ ids, x, y: last.bottom - box.top + 6 });
     });
   }, []);
-  /** Shift+Down/Up on a focused sentence selects whole sentences, starting with that one. */
+  /** On a focused sentence: Up/Down move between sentences, Shift+Up/Down select whole ones. */
   const onContentKeyDown = (e: React.KeyboardEvent) => {
-    if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
     const content = contentRef.current;
     const here = (e.target as HTMLElement).closest<HTMLElement>("[data-seg-text]");
     const sel = window.getSelection();
     if (!content || !here || !sel) return;
     e.preventDefault();
     const texts = Array.from(content.querySelectorAll<HTMLElement>("[data-seg-text]"));
+    if (!e.shiftKey) {
+      // Up/Down move between sentences; the transcript is a single Tab stop.
+      const next = texts[texts.indexOf(here) + (e.key === "ArrowDown" ? 1 : -1)];
+      if (next) {
+        next.focus({ preventScroll: true });
+        next.scrollIntoView({ block: "nearest" });
+      }
+      return;
+    }
     const textOf = (n: Node | null) => (n instanceof Element ? n : n?.parentElement)?.closest<HTMLElement>("[data-seg-text]") ?? null;
     const down = e.key === "ArrowDown";
     const end = (el: HTMLElement) => [el, el.childNodes.length] as const;
@@ -487,6 +500,8 @@ export function Transcript() {
 
   useEffect(() => setSelAction(null), [segments]);
 
+  const tabStopId =
+    rovingId != null && segments.some((x) => x.id === rovingId) ? rovingId : segments[Math.max(0, activeIndex)]?.id;
   const selSpan = selAction && spanOfSegments(segments, selAction.ids);
   const addNoteFromSelection = () => {
     const span = selAction && spanOfSegments(segments, selAction.ids);
@@ -499,7 +514,9 @@ export function Transcript() {
   const noteKey = useRef<() => void>(() => {});
   noteKey.current = () => {
     if (selAction) return addNoteFromSelection();
-    const seg = segments[activeIndex >= 0 ? activeIndex : 0];
+    const focused = (document.activeElement as HTMLElement | null)?.closest?.("[data-seg-id]")?.getAttribute("data-seg-id");
+    const seg =
+      (focused != null ? segments.find((x) => String(x.id) === focused) : undefined) ?? segments[activeIndex >= 0 ? activeIndex : 0];
     if (seg) useRecording.getState().startNote({ start: seg.start, end: seg.end, anchorSegmentId: seg.id });
   };
   useEffect(() => {
@@ -548,6 +565,7 @@ export function Transcript() {
         const id = useRecording.getState().id;
         if (id) void revertTranscriptFixes(id, [seg.id]);
       },
+      focus: (seg: Segment) => setRovingId(seg.id),
     }),
     [],
   );
@@ -713,6 +731,7 @@ export function Transcript() {
                     notes={noteLayout.bySegment.get(seg.id)}
                     noteBadge={noteLayout.badgeAt.has(seg.id)}
                     highlightFixes={highlightFixes}
+                    tabbable={seg.id === tabStopId}
                   />
                   {noteLayout.after.get(seg.id)?.map(renderNote)}
                   {noteDraft?.anchorSegmentId === seg.id && draftComposer}
