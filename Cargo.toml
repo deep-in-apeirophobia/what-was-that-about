@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/wwta-core", "crates/wwta-cli", "src-tauri"]
-default-members = ["crates/wwta-core", "crates/wwta-cli", "src-tauri"]
+members = ["crates/wwta-core", "crates/wwta-cli", "crates/wwta-update", "src-tauri"]
+default-members = ["crates/wwta-core", "crates/wwta-cli", "crates/wwta-update", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

@@ -16,7 +16,8 @@ use serde_json::{json, Map, Value};
 pub const POSTHOG_KEY: Option<&str> = option_env!("POSTHOG_KEY");
 pub const POSTHOG_HOST: Option<&str> = option_env!("POSTHOG_HOST");
 pub const SENTRY_DSN: Option<&str> = option_env!("SENTRY_DSN");
-/// "release" (tagged builds), "nightly" (CI builds of main), "dev"/"local" otherwise.
+/// "stable" (CI builds of main), "nightly" (CI builds of dev), "ci" (other CI builds),
+/// "dev"/"local" otherwise. Only stable and nightly builds update themselves.
 pub const CHANNEL: &str = match option_env!("WWTA_CHANNEL") {
     Some(c) => c,
     None if cfg!(debug_assertions) => "dev",

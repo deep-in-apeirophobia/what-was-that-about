@@ -1,12 +1,14 @@
 import { useEffect } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
+  api,
   onFixProgress,
   onLlmStream,
   onModelProgress,
   onRecordingDeleted,
   onRecordingUpdated,
   onTranscriptionProgress,
+  onUpdateStatus,
 } from "../lib/api";
 import { listenFileDrop, isTypingTarget } from "../lib/platform";
 import { useApp } from "../store/app";
@@ -17,6 +19,7 @@ import { useRecording } from "../store/recording";
 import { useSettings } from "../store/settings";
 import { useStreams } from "../store/streams";
 import { toast } from "../store/toasts";
+import { useUpdates } from "../store/updates";
 import { isOverlayOpen } from "../components/ui/Dialog";
 import { chatScopeAt } from "../components/Chat";
 
@@ -71,6 +74,7 @@ export function useBackendEvents(): void {
     }),
     onModelProgress((p) => useModels.getState().applyProgress(p)),
     onLlmStream((e) => useStreams.getState().apply(e)),
+    onUpdateStatus((s) => useUpdates.getState().apply(s)),
   ]);
 }
 
@@ -81,6 +85,9 @@ export function useInitialLoad(): void {
     void useSettings.getState().loadSystem();
     void useModels.getState().refresh();
     void useLibrary.getState().refresh();
+    void useUpdates.getState().load();
+    // The UI is up, so a just-installed update works (it is rolled back otherwise).
+    void api.markUpdateHealthy();
   }, []);
 }
 

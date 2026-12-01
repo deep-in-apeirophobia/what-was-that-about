@@ -25,6 +25,7 @@ import type {
   Settings,
   TagSummary,
   TranscriptionProgress,
+  UpdateStatus,
   Waveform,
 } from "./types";
 import { NOTE_COLORS } from "./types";
@@ -170,6 +171,26 @@ function durationOf(segments: Segment[]): number {
   return segments.length ? Math.ceil(segments[segments.length - 1].end + 1.5) : 0;
 }
 
+let updateStatus: UpdateStatus = {
+  supported: true,
+  channel: "nightly",
+  build: 126,
+  nativeBuild: 120,
+  state: "idle",
+  available: null,
+  doneBytes: 0,
+  totalBytes: 0,
+  manualUrl: null,
+  error: null,
+  lastChecked: null,
+  rolledBack: [],
+};
+
+function setUpdate(patch: Partial<UpdateStatus>): void {
+  updateStatus = { ...updateStatus, ...patch };
+  emit("update://status", { ...updateStatus });
+}
+
 let settings: Settings = {
   openrouterApiKey: "",
   llmModel: "deepseek/deepseek-v4-flash",
@@ -188,6 +209,8 @@ let settings: Settings = {
   autoAnalyze: true,
   analyticsEnabled: true,
   crashReportsEnabled: true,
+  autoUpdate: true,
+  updateChannel: "",
 };
 
 const models: ModelInfo[] = initialModels(MOCK_SYSTEM.dataDir);
@@ -848,7 +871,11 @@ async function stream(requestId: string, chunks: string[], delay: number): Promi
 /** Mimic the agent's tool steps before the answer streams. */
 async function agentSteps(requestId: string, labels: string[]): Promise<void> {
   for (const status of labels) {
-    if (cancelledRequests.has(requestId)) return;
+    if (cancelledRequests.has(requestId)) {
+      cancelledRequests.delete(requestId);
+      emit(EV.llm, { requestId, delta: null, done: true, error: "Cancelled" });
+      throw new Error("Cancelled");
+    }
     emit(EV.llm, { requestId, delta: null, done: false, error: null, status });
     await sleep(450);
   }
@@ -856,12 +883,6 @@ async function agentSteps(requestId: string, labels: string[]): Promise<void> {
 
 function wordChunks(text: string): string[] {
   return text.match(/\S+\s*|\s+/g) ?? [text];
-}
-
-function sizedChunks(text: string, size: number): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size));
-  return out;
 }
 
 function bestSegments(segments: Segment[], question: string, n: number): Segment[] {
@@ -930,6 +951,26 @@ export const handlers: Record<string, Handler> = {
     await sleep(120);
     return { ...settings };
   },
+
+  // ---- updates (a UI-only nightly update is available)
+  get_update_status: async () => ({ ...updateStatus }),
+  check_for_updates: async () => {
+    setUpdate({ state: "checking", error: null });
+    await sleep(600);
+    const available = { build: 128, version: "0.1.0", notesUrl: "https://github.com/", downloadBytes: 214_000, restart: false };
+    setUpdate({ state: "downloading", available, doneBytes: 0, totalBytes: available.downloadBytes });
+    for (let i = 1; i <= 5; i++) {
+      await sleep(250);
+      setUpdate({ doneBytes: (available.downloadBytes * i) / 5 });
+    }
+    setUpdate({ state: "ready", lastChecked: Date.now() });
+    return { ...updateStatus };
+  },
+  apply_update: async () => {
+    setUpdate({ state: "upToDate", build: 128, available: null });
+    return false;
+  },
+  mark_update_healthy: async () => undefined,
 
   // ---- speech models
   list_models: async () => models.map((m) => ({ ...m, manualFiles: m.manualFiles.map((f) => ({ ...f })) })),
@@ -1433,8 +1474,14 @@ export const handlers: Record<string, Handler> = {
       ...(skill ? [] : [`Loading the ${kind} guide…`]),
       "Reading the overview…",
       "Reading the transcript…",
+      "Writing the draft…",
+      "Reading segments 41–80…",
+      "Adding to the draft (6 KB so far)…",
+      "Reading segments 81–120…",
+      "Adding to the draft (9 KB so far)…",
+      "Checking the doc…",
     ]);
-    await stream(requestId, sizedChunks(html, 160), 18);
+    await stream(requestId, ["Done."], 10);
     const doc: Doc = {
       id: uid("doc"),
       recordingId: s.rec.id,
@@ -1459,8 +1506,8 @@ export const handlers: Record<string, Handler> = {
     if (!owner || !doc) throw new Error("Doc not found.");
     const hue = Math.floor(Math.random() * 360);
     const html = doc.html.replace(/--accent: hsl\(\d+/, `--accent: hsl(${hue}`) + `\n<!-- revised: ${instruction.replace(/-->/g, "")} -->`;
-    await sleep(500);
-    await stream(requestId, sizedChunks(html, 200), 14);
+    await agentSteps(requestId, ["Reading the draft (lines 1–200)…", "Editing the draft…", "Checking the doc…"]);
+    await stream(requestId, ["Done."], 10);
     const updated: Doc = { ...doc, html, updatedAt: nowIso(), model: settings.llmModel };
     owner.docs = owner.docs.map((d) => (d.id === docId ? updated : d));
     return updated;

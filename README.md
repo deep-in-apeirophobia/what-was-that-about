@@ -106,7 +106,9 @@ A one-hour recording is roughly 40k tokens, a fraction of a cent with these mode
 - **Docs:** the model loads a design guide for the kind of doc (mind map, timeline, flashcards,
   quiz, minutes, glossary or a general report; see `crates/wwta-core/src/agent/skills`),
   gathers the content with the same tools, and writes a self-contained HTML/JS page shown
-  inside the app. Docs run in a sandboxed iframe on their own origin with a
+  inside the app. The model writes the doc as a file: it saves a skeleton, reads the
+  transcript in parts and adds to the file after each part, then checks it; revisions edit
+  the file in place. Docs run in a sandboxed iframe on their own origin with a
   Content-Security-Policy that blocks all network access; they can only read the transcript
   through a small `window.WWTA` bridge and ask the player to seek.
 - **Semantic search:** optional embeddings (default `baai/bge-m3`) for meaning-based search and
@@ -131,11 +133,16 @@ are on by default and can be turned off in **Settings → Privacy** (or on the f
 - Events queue on disk while offline and are sent later; turning statistics off deletes the queue.
 - Builds without `POSTHOG_KEY` / `SENTRY_DSN` (e.g. your own, see `.env.example`) contain no
   telemetry at all.
+- Separately from telemetry, release builds check GitHub for updates shortly after launch and
+  every 6 hours (Settings → Updates → Update automatically, on by default). The check downloads a
+  small signed file and sends nothing about you or your library; offline, it fails silently.
 
 ## Install
 
 Get installers from [Releases](https://github.com/deep-in-apeirophobia/what-was-that-about/releases)
 or from the artifacts of the latest [CI run](https://github.com/deep-in-apeirophobia/what-was-that-about/actions).
+Every push to `main` publishes a **stable** release, every push to `dev` a **nightly** one
+(marked pre-release).
 
 - **Windows 10/11:** `.exe` (per-user installer) or `.msi`. The installers aren't code-signed
   yet, so SmartScreen may warn ("More info → Run anyway"). GPU transcription uses Vulkan, which
@@ -144,6 +151,39 @@ or from the artifacts of the latest [CI run](https://github.com/deep-in-apeiroph
   Whisper. On NixOS use `appimage-run`, or build from source with `nix develop`.
 - **macOS 11+:** `.dmg` (Apple Silicon and Intel). Builds aren't notarized: right-click the app →
   Open the first time, or run `xattr -dr com.apple.quarantine "/Applications/What Was That About.app"`.
+
+### Updates
+
+Installed apps update themselves from the release channel they came from (switch between
+**Stable** and **Nightly** in **Settings → Updates**, where automatic updates can also be turned
+off). The app checks GitHub every few hours, downloads in the background and installs on the next
+restart; a UI-only update can be applied by reloading the window instead.
+
+Updates are split so they stay small:
+- **Interface** (the web UI, ~700 KB): only the files that changed are downloaded, usually a
+  couple of hundred KB.
+- **App core** (the native executable, ~110 MB): only republished when Rust code changes, and
+  then downloaded as a binary delta (a few MB) from the version you have. A full download
+  (~25 MB compressed) is the fallback.
+
+Deltas apply to executables the updater installed itself and to the executable of the release
+that last changed the app core. An install made from the installer of a UI-only release, an
+AppImage (its copy of the executable is patched for the bundled libraries) or an `.rpm` gets one
+full download at its first app-core update; later updates are deltas.
+
+Manifests must be signed (builds without the public key never update) and every download is
+checked against its SHA-256. An update that fails to reach a working window three times is
+rolled back and skipped. Platform notes:
+- **Windows** replaces the executable in place, which needs the default per-user `.exe` install
+  (an `.msi` install to Program Files gets a download link instead). The previous executable is
+  kept until the new one has opened a window. A new executable that crashes before any of the
+  app's code runs (a missing system DLL, say) can't roll itself back; reinstall in that case.
+- **Linux:** the downloaded executable lives in `~/.local/share/com.whatwasthatabout.desktop/updates`
+  and the installed one (AppImage, deb, rpm) hands over to it at launch.
+- **macOS:** interface updates install themselves; app-core updates link to the new disk image
+  for now.
+
+Local and pull-request builds don't update themselves.
 
 ## Troubleshooting
 
@@ -196,9 +236,26 @@ cargo run --release -p wwta-cli -- decode meeting.zip meeting.wav               
 ### Tests
 
 ```sh
-cargo test -p wwta-core   # core library (no native engines needed)
-pnpm test                 # UI logic
+cargo test -p wwta-core                    # core library (no native engines needed)
+cargo test -p wwta-update --all-features   # update packs, deltas, signatures
+pnpm test                                  # UI logic
 ```
+
+### Releases
+
+CI publishes releases from `main` (stable) and `dev` (nightly): the `publish` job in
+`.github/workflows/ci.yml` builds the update packs with `wwta-release` (`crates/wwta-update`),
+creates the release and then points the channel's `channel-<name>` pre-release at it (its
+`channel.json` is what installed apps read; don't delete those releases). One-time setup:
+
+```sh
+cargo run -p wwta-update --features publish --bin wwta-release -- keygen
+```
+
+Store the private key as the repository secret `WWTA_UPDATE_SIGNING_KEY` and the public key as
+the repository variable `WWTA_UPDATE_PUBKEY` before pushing to `main` or `dev`: release runs
+fail early without them (builds compiled without the public key would never update). Build numbers are the workflow's run
+numbers, so keep `ci.yml`'s name.
 
 ## Architecture
 
@@ -208,7 +265,10 @@ crates/wwta-core     audio decode/resample (Symphonia), Silero VAD + engines (sh
                      OpenRouter client, the Ask/Docs agent (tools, context compaction, doc guides),
                      exports
 crates/wwta-cli      headless CLI (also the CI smoke test)
-src-tauri            Tauri v2 app: commands, transcription queue, wwta-doc:// protocol for docs
+crates/wwta-update   self-update: release manifests, frontend packs, zstd binary deltas, signing,
+                     the `wwta-release` publisher
+src-tauri            Tauri v2 app: commands, transcription queue, wwta-doc:// protocol for docs,
+                     updater (serves a downloaded UI over the compiled-in one)
 src                  React 19 + TypeScript UI (Vite, Tailwind, wavesurfer.js, zustand)
 ```
 
