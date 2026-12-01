@@ -4,7 +4,7 @@ import type { Segment, Speaker } from "./types";
 
 const seg = (id: number, start: number, end: number, speaker: number | null = null): Segment => ({ id, start, end, text: `s${id}`, words: [], speaker });
 
-const sp = (id: number, name = ""): Speaker => ({ id, name, profileId: null, autoNamed: false, speechSec: 0, segmentCount: 1 });
+const sp = (id: number, name = ""): Speaker => ({ id, name, profileId: null, autoNamed: false, aiNamed: false, speechSec: 0, segmentCount: 1 });
 
 describe("speaker labels", () => {
   it("names unnamed speakers by number and joins lists", () => {

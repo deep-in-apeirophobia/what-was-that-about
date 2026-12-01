@@ -83,11 +83,18 @@ export async function analyzeRecording(id: string): Promise<boolean> {
   const analysis = await attempt("AI analysis failed", () => api.analyze(id));
   if (!analysis) return false;
   const rec = useRecording.getState();
+  let named = 0;
   if (rec.id === id) {
     rec.setAnalysis(analysis);
-    void rec.reload();
+    await rec.reload();
+    named = useRecording.getState().detail?.speakers.filter((s) => s.aiNamed).length ?? 0;
   }
-  toast.success("Analysis ready", "Summary, chapters and topics were added.");
+  toast.success(
+    "Analysis ready",
+    named
+      ? `Summary, chapters and topics were added, and ${pluralize(named, "speaker")} named from the conversation.`
+      : "Summary, chapters and topics were added.",
+  );
   return true;
 }
 

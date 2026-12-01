@@ -123,6 +123,10 @@ export interface Speaker {
   profileId: string | null;
   /** Named from a saved voice, not by the user. */
   autoNamed: boolean;
+  /** Named by the AI from what is said in the recording ("I'm Dr. Ahmadi"). */
+  aiNamed: boolean;
+  /** Why the AI chose the name. */
+  nameReason?: string;
   speechSec: number;
   segmentCount: number;
 }

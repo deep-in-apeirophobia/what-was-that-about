@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { Check, Copy, Link, Network, Pencil, Play, StickyNote, Undo2, UserPlus, UserRound, X } from "lucide-react";
+import { Check, Copy, Link, Network, Pencil, Play, StickyNote, Undo2, UserPlus, X } from "lucide-react";
 import { diffFix, segmentWordRanges, type FixPiece } from "../../lib/fixes";
 import { formatTime, pluralize } from "../../lib/format";
 import { noteColor } from "../../lib/notes";
@@ -9,7 +9,7 @@ import { speakerColor, speakerLabel, speakerName } from "../../lib/speakers";
 import { splitByRanges } from "../../lib/text";
 import type { Note, Segment, Speaker } from "../../lib/types";
 import { usePlayer } from "../../store/player";
-import { Menu, type MenuItem } from "../ui/Menu";
+import { Menu, type MenuEntry } from "../ui/Menu";
 import { textareaClass } from "../ui/misc";
 
 export const NO_RANGES: [number, number][] = [];
@@ -26,10 +26,12 @@ export interface SegmentHandlers {
   restoreOriginal: (seg: Segment) => void;
   /** Give the sentence to another speaker (null = a new one). */
   setSpeaker: (seg: Segment, speaker: number | null) => void;
+  /** Right-click on a sentence. */
+  contextMenu: (seg: Segment, at: { x: number; y: number }) => void;
 }
 
 /** Menu items that move a sentence to another speaker. */
-function speakerItems(seg: Segment, speakers: Speaker[], handlers: SegmentHandlers): (MenuItem | { heading: string } | "separator")[] {
+export function speakerItems(seg: Segment, speakers: Speaker[], handlers: Pick<SegmentHandlers, "setSpeaker">): MenuEntry[] {
   return [
     { heading: "This sentence is by" },
     ...speakers.map((s) => ({
@@ -83,8 +85,12 @@ function SpeakerTag({
         items={speakerItems(seg, speakers, handlers)}
       />
       {alsoSpeaking.length > 0 && (
-        <span className="text-faint" title="The voice changes inside this sentence">
-          + {alsoSpeaking.map((id) => speakerName(speakers, id)).join(", ")}
+        <span
+          dir="ltr"
+          className="rounded px-1 text-[11px] leading-4 text-faint ring-1 ring-line"
+          title={`Also heard in this sentence: ${alsoSpeaking.map((id) => speakerName(speakers, id)).join(", ")}`}
+        >
+          +{alsoSpeaking.length}
         </span>
       )}
     </div>
@@ -300,6 +306,11 @@ function SegmentRowImpl({
     <div
       data-seg-index={index}
       data-seg-id={seg.id}
+      onContextMenu={(e) => {
+        if (editing) return; // the edit box keeps the system menu (paste)
+        e.preventDefault();
+        handlers.contextMenu(seg, { x: e.clientX, y: e.clientY });
+      }}
       className={clsx(
         "group relative flex gap-3 rounded-xl px-3 py-1.5 transition-colors duration-200",
         active ? "bg-active-row" : tagged ? "bg-ok-soft/50 hover:bg-ok-soft/80" : "hover:bg-hover/50",
@@ -403,23 +414,6 @@ function SegmentRowImpl({
           <RowAction label="Edit text" onClick={() => setEditing(seg.id)}>
             <Pencil className="size-3.5" />
           </RowAction>
-          {speakers.length > 0 && (
-            <Menu
-              align="end"
-              trigger={(p) => (
-                <button
-                  type="button"
-                  {...p}
-                  aria-label="Change speaker"
-                  title="Change speaker"
-                  className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
-                >
-                  <UserRound className="size-3.5" />
-                </button>
-              )}
-              items={speakerItems(seg, speakers, handlers)}
-            />
-          )}
           {fixed && (
             <RowAction label="Restore the original text (undo the AI fix)" onClick={() => handlers.restoreOriginal(seg)}>
               <Undo2 className="size-3.5" />

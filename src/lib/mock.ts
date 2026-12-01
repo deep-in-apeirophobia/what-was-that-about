@@ -1315,6 +1315,7 @@ export const handlers: Record<string, Handler> = {
     await sleep(1800);
     s.analysis = bankAnalysis(s.bank, s.segments);
     s.analysis.model = settings.llmModel;
+    if (s.spk.speakers.length) mockSpeakers.aiName(s.segments, s.spk);
     touch(s);
     return s.analysis;
   },
@@ -1611,7 +1612,7 @@ export const handlers: Record<string, Handler> = {
       let to = typeof args.speaker === "number" ? args.speaker : null;
       if (to === null) {
         to = mockSpeakers.nextId(s.spk);
-        s.spk.speakers.push({ id: to, name: "", profileId: null, autoNamed: false, speechSec: 0, segmentCount: 0 });
+        s.spk.speakers.push({ id: to, name: "", profileId: null, autoNamed: false, aiNamed: false, speechSec: 0, segmentCount: 0 });
       }
       seg.speaker = to;
     }),
@@ -1620,6 +1621,14 @@ export const handlers: Record<string, Handler> = {
       mockSpeakers.rename(s.segments, s.spk, num(args, "speaker"), str(args, "name").trim(), args.remember === true, nowIso());
       for (const other of recs.values()) mockSpeakers.nameFromProfiles(other.segments, other.spk);
     }),
+  name_speakers: async (args) => {
+    requireKey();
+    await sleep(900);
+    return speakerChange(args, (s) => {
+      if (!s.spk.speakers.length) throw new Error("Detect speakers before naming them.");
+      mockSpeakers.aiName(s.segments, s.spk);
+    });
+  },
   clear_speakers: async (args) =>
     speakerChange(args, (s) => {
       for (const seg of s.segments) seg.speaker = null;

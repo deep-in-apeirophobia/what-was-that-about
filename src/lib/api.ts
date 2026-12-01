@@ -167,6 +167,8 @@ export const api = {
    *  speakers with that voice in other recordings get named too. */
   renameSpeaker: (id: string, speaker: number, name: string, remember: boolean) =>
     invoke<SpeakerUpdate>("rename_speaker", { id, speaker, name, remember }),
+  /** Name the unnamed speakers from what is said in the recording (AI). */
+  nameSpeakers: (id: string) => invoke<SpeakerUpdate>("name_speakers", { id }),
   clearSpeakers: (id: string) => invoke<SpeakerUpdate>("clear_speakers", { id }),
   listSpeakerProfiles: () => invoke<SpeakerProfile[]>("list_speaker_profiles"),
   renameSpeakerProfile: (profileId: string, name: string) => invoke<void>("rename_speaker_profile", { profileId, name }),
