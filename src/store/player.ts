@@ -7,7 +7,6 @@ import { toast } from "./toasts";
 
 const LS_RATE = "wwta.playbackRate";
 const LS_VOLUME = "wwta.volume";
-const LS_FOLLOW = "wwta.follow";
 
 function readNumber(key: string, fallback: number): number {
   try {
@@ -45,7 +44,6 @@ interface PlayerState {
   setRate: (rate: number) => void;
   setVolume: (volume: number) => void;
   toggleMute: () => void;
-  setFollow: (follow: boolean) => void;
   reset: () => void;
 }
 
@@ -63,7 +61,8 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   rate: readNumber(LS_RATE, 1),
   volume: readNumber(LS_VOLUME, 1),
   muted: false,
-  follow: readNumber(LS_FOLLOW, 1) === 1,
+  // Always on: scrolling the transcript away pauses it until "Back to the current sentence".
+  follow: true,
 
   attach: (el) => {
     if (el) {
@@ -143,10 +142,6 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     set({ muted: !muted });
   },
 
-  setFollow: (follow) => {
-    write(LS_FOLLOW, follow ? "1" : "0");
-    set({ follow });
-  },
 
   reset: () => set({ time: 0, duration: 0, playing: false }),
 }));

@@ -176,7 +176,7 @@ function DraftChip({ d, onRemove }: { d: DraftAttachment; onRemove: () => void }
 
 function UserBubble({ content, attachments }: { content: string; attachments: ChatAttachment[] }) {
   return (
-    <div className="flex flex-col items-end gap-1.5">
+    <div data-user-message className="flex flex-col items-end gap-1.5">
       {attachments.length > 0 && (
         <div className="flex max-w-[90%] flex-wrap justify-end gap-1.5">
           {attachments.map((a) => (
@@ -616,7 +616,14 @@ export function ChatPanel({
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
+    if (!el || !stickToBottom.current) return;
+    // Follow the newest exchange, but never scroll its question out of view: a long answer
+    // should be read from its first line.
+    const questions = el.querySelectorAll<HTMLElement>("[data-user-message]");
+    const lastQ = questions[questions.length - 1];
+    const bottom = el.scrollHeight - el.clientHeight;
+    const qTop = lastQ ? el.scrollTop + lastQ.getBoundingClientRect().top - el.getBoundingClientRect().top - 12 : bottom;
+    el.scrollTop = Math.min(bottom, qTop);
   }, [messages.length, streamText, pending, chat.activeId]);
 
   // Prominent in an empty conversation; folded away once it has started.

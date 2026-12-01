@@ -2,7 +2,7 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { Check, Copy, Link, MoreHorizontal, Network, Pencil, Play, StickyNote, Undo2, X } from "lucide-react";
 import { diffFix, segmentWordRanges, type FixPiece } from "../../lib/fixes";
-import { formatTime, pluralize } from "../../lib/format";
+import { formatTime } from "../../lib/format";
 import { noteColor } from "../../lib/notes";
 import { findContainingIndex } from "../../lib/segments";
 import { splitByRanges } from "../../lib/text";
@@ -20,7 +20,6 @@ export interface SegmentHandlers {
   save: (seg: Segment, text: string) => Promise<boolean>;
   addNote: (seg: Segment) => void;
   copyLink: (seg: Segment) => void;
-  showNote: (note: Note) => void;
   /** Put back the recognized text of an AI-fixed sentence. */
   restoreOriginal: (seg: Segment) => void;
   /** The sentence got keyboard focus (it becomes the transcript's Tab stop). */
@@ -175,8 +174,6 @@ export interface SegmentRowProps {
   handlers: SegmentHandlers;
   /** Notes covering this sentence. */
   notes?: Note[];
-  /** Show the note-count badge (first row of a run with the same notes). */
-  noteBadge?: boolean;
   /** Mark the words an AI fix changed. */
   highlightFixes: boolean;
   /** The transcript's single Tab stop (roving tabindex); ↑/↓ move between sentences. */
@@ -206,7 +203,6 @@ function SegmentRowImpl({
   setEditing,
   handlers,
   notes,
-  noteBadge,
   highlightFixes,
   tabbable,
 }: SegmentRowProps) {
@@ -251,21 +247,6 @@ function SegmentRowImpl({
         >
           {formatTime(seg.start)}
         </button>
-        {notes && noteBadge && (
-          <button
-            type="button"
-            onClick={() => handlers.showNote(notes[0])}
-            tabIndex={-1}
-            aria-label={`${pluralize(notes.length, "note")} on this part — show`}
-            title={pluralize(notes.length, "note")}
-            className="-ms-1 inline-flex h-4 items-center gap-0.5 rounded px-1 text-[10.5px] font-semibold tabular-nums transition-colors hover:bg-hover"
-            style={{ color: noteColor(notes[0].color) }}
-            dir="ltr"
-          >
-            <StickyNote className="size-3" aria-hidden />
-            {notes.length}
-          </button>
-        )}
       </div>
 
       {editing ? (

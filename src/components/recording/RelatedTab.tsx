@@ -59,7 +59,7 @@ function HitRow({ hit, currentId }: { hit: SearchHit; currentId: string }) {
     >
       <span className="flex items-center gap-2 text-[11.5px]">
         <span className="font-medium text-accent tabular-nums">{formatTime(hit.start)}</span>
-        <span className="min-w-0 flex-1 truncate text-faint" dir="auto">
+        <span className="min-w-0 flex-1 truncate text-left text-faint" dir="auto">
           {same ? "This recording" : hit.recordingTitle}
         </span>
       </span>

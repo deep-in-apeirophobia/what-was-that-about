@@ -88,8 +88,8 @@ function NoteActions({ note, onEdit, onDelete }: { note: Note; onEdit: () => voi
 export interface NoteCardProps {
   note: Note;
   flash?: boolean;
-  /** Collapse long bodies behind "Show more" (side panel). */
-  clamp?: boolean;
+  /** Collapse long bodies behind "Show more": a few lines (side panel) or one line (transcript). */
+  clamp?: boolean | "line";
   /** Highlight as currently playing. */
   active?: boolean;
   onPlay: () => void;
@@ -122,14 +122,14 @@ export function NoteCard({ note, flash, clamp, active, onPlay, onEdit, onDelete,
         <NoteMeta note={note} />
         <NoteActions note={note} onEdit={onEdit} onDelete={onDelete} />
       </div>
-      {clamp ? <ClampedBody note={note} /> : <NoteBody note={note} className="mt-1" />}
+      {clamp ? <ClampedBody note={note} oneLine={clamp === "line"} /> : <NoteBody note={note} className="mt-1" />}
     </div>
   );
 }
 
 const CLAMP_FADE = "linear-gradient(to bottom, black 55%, transparent)";
 
-function ClampedBody({ note }: { note: Note }) {
+function ClampedBody({ note, oneLine }: { note: Note; oneLine?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
@@ -142,8 +142,8 @@ function ClampedBody({ note }: { note: Note }) {
     <>
       <div
         ref={ref}
-        className={clsx("mt-1", !expanded && "max-h-[7.5em] overflow-hidden")}
-        style={fade ? { maskImage: CLAMP_FADE, WebkitMaskImage: CLAMP_FADE } : undefined}
+        className={clsx("mt-1", !expanded && (oneLine ? "max-h-[1.75em] overflow-hidden" : "max-h-[7.5em] overflow-hidden"))}
+        style={fade && !oneLine ? { maskImage: CLAMP_FADE, WebkitMaskImage: CLAMP_FADE } : undefined}
       >
         <NoteBody note={note} />
       </div>

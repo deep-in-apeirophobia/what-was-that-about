@@ -120,7 +120,7 @@ export function Menu({ trigger, items, align = "start", side = "bottom", classNa
                 ) : (
                   item.icon && <span className="shrink-0 text-muted [&>svg]:size-4">{item.icon}</span>
                 )}
-                <span className="min-w-0 flex-1 truncate text-start" dir="auto">{item.label}</span>
+                <span className="min-w-0 flex-1 truncate text-left" dir="auto">{item.label}</span>
                 {item.hint && <span className="shrink-0 text-[11.5px] text-faint">{item.hint}</span>}
               </button>
             );

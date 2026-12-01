@@ -147,13 +147,16 @@ function ApiKeyField({ value, onSave }: { value: string; onSave: (v: string) => 
   );
 }
 
-/** How Ask treats images and voice messages with this model. */
+/** How Ask treats images and voice messages with this model, in one plain sentence. */
 function attachmentHint(m: LlmModelInfo): string {
   const image = m.inputModalities?.includes("image");
   const audio = m.inputModalities?.includes("audio");
-  const img = image ? "sees attached images itself" : "gets descriptions of attached images (by the newest OpenAI Luna)";
-  const voice = audio ? "hears voice messages itself" : "gets voice messages transcribed by your speech model";
-  return `In Ask, ${m.name} ${img} and ${voice}.`;
+  if (image && audio) return "It can look at images and listen to voice messages you attach in Ask.";
+  const parts = [
+    image ? "It looks at images you attach in Ask" : "Images you attach in Ask are described to it by another model",
+    audio ? "and listens to voice messages." : "and voice messages are transcribed on this computer first.",
+  ];
+  return parts.join(" ");
 }
 
 function LlmPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
@@ -203,7 +206,6 @@ function LlmPicker({ value, onChange }: { value: string; onChange: (id: string) 
             >
               {value === id && <Check className="size-3.5" />}
               <span className="font-medium">{m?.name ?? id}</span>
-              {m && <span className="text-[11.5px] text-faint">{formatPrice(m.promptPrice)} in</span>}
             </button>
           );
         })}
@@ -538,7 +540,7 @@ export function SettingsView() {
                 }}
               />
             </Row>
-            <Row label="Language model" stacked description="Cheaper models work well for summaries and Q&A. Prices are USD per million tokens.">
+            <Row label="Language model" stacked description="The recommended models are cheap and work well for summaries and questions.">
               <LlmPicker value={settings.llmModel} onChange={(llmModel) => void update({ llmModel })} />
             </Row>
             <Row label="AI output language" description="“Auto” answers in the language of the recording.">

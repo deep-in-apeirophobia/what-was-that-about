@@ -264,9 +264,8 @@ function NoteSlot({ children }: { children: React.ReactNode }) {
 }
 
 interface SelectionAction {
+  /** Sentences the selection touches. */
   ids: number[];
-  x: number;
-  y: number;
 }
 
 export function Transcript() {
@@ -408,8 +407,8 @@ export function Transcript() {
   }, [noteReveal]);
 
   // ---- "Add note" for a text selection (mouse or keyboard)
-  /** Place the selection's "Add note" button; `clientX` is the pointer, else the selection's end. */
-  const updateSelAction = useCallback((clientX?: number) => {
+  /** Show the "Add note" bar for the current text selection (or hide it). */
+  const updateSelAction = useCallback(() => {
     // Let the browser settle the selection first.
     requestAnimationFrame(() => {
       const content = contentRef.current;
@@ -419,13 +418,7 @@ export function Transcript() {
       if (!content.contains(range.commonAncestorContainer)) return setSelAction(null);
       const ids = segmentIdsInRange(range, content);
       if (!ids.length) return setSelAction(null);
-      const rects = range.getClientRects();
-      const first = rects.length ? rects[0] : range.getBoundingClientRect();
-      const box = content.getBoundingClientRect();
-      const px = clientX ?? (first.left + first.right) / 2;
-      const x = Math.max(110, Math.min(box.width - 110, px - box.left));
-      // Above the selection's first line, so it never covers what comes next (e.g. a chapter heading).
-      setSelAction({ ids, x, y: first.top - box.top - 6 });
+      setSelAction({ ids });
     });
   }, []);
   /** On a focused sentence: Up/Down move between sentences, Shift+Up/Down select whole ones. */
@@ -471,7 +464,7 @@ export function Transcript() {
 
   const onContentMouseUp = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest("[data-note-ui], [data-selection-action]")) return;
-    updateSelAction(e.clientX);
+    updateSelAction();
   };
   useEffect(() => {
     const onKeyUp = (e: KeyboardEvent) => {
@@ -561,7 +554,6 @@ export function Transcript() {
         const id = useRecording.getState().id;
         if (id) copyMomentLink(id, seg.id);
       },
-      showNote: (note: Note) => useRecording.getState().revealNote(note.id),
       restoreOriginal: (seg: Segment) => {
         const id = useRecording.getState().id;
         if (id) void revertTranscriptFixes(id, [seg.id]);
@@ -592,6 +584,7 @@ export function Transcript() {
       <NoteSlot key={note.id}>
         <NoteCard
           note={note}
+          clamp="line"
           flash={flashNoteId === note.id}
           onPlay={() => goToNote(note)}
           onEdit={() => store.editNote({ id: note.id, where: "transcript" })}
@@ -730,7 +723,6 @@ export function Transcript() {
                     setEditing={setEditingId}
                     handlers={handlers}
                     notes={noteLayout.bySegment.get(seg.id)}
-                    noteBadge={noteLayout.badgeAt.has(seg.id)}
                     highlightFixes={highlightFixes}
                     tabbable={seg.id === tabStopId}
                   />
@@ -739,27 +731,26 @@ export function Transcript() {
                 </Fragment>
               );
             })}
-            {selAction && (
-              <button
-                type="button"
-                data-selection-action
-                dir="ltr"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={addNoteFromSelection}
-                style={{ left: selAction.x, top: selAction.y }}
-                className="absolute z-20 flex -translate-x-1/2 -translate-y-full items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 font-sans text-[12.5px] font-medium text-fg shadow-pop animate-pop-in hover:bg-hover"
-              >
-                <StickyNote className="size-3.5 text-accent" aria-hidden />
-                Add note
-                {selSpan && <span className="text-faint tabular-nums">· {formatTimeRange(selSpan.start, selSpan.end)}</span>}
-                <Kbd className="ms-1">N</Kbd>
-              </button>
-            )}
           </div>
         )}
       </div>
 
-      {suspended && follow && (
+      {/* Pinned to the bottom of the pane so it never covers the text being selected. */}
+      {selAction && (
+        <button
+          type="button"
+          data-selection-action
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={addNoteFromSelection}
+          className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-1.5 text-[12.5px] font-medium text-fg shadow-pop animate-slide-up hover:bg-hover"
+        >
+          <StickyNote className="size-3.5 text-accent" aria-hidden />
+          Add note
+          {selSpan && <span className="text-faint tabular-nums">{formatTimeRange(selSpan.start, selSpan.end)}</span>}
+          <Kbd>N</Kbd>
+        </button>
+      )}
+      {suspended && follow && !selAction && (
         <button
           type="button"
           onClick={() => setSuspended(false)}

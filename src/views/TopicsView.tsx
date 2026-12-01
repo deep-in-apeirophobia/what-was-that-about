@@ -160,7 +160,7 @@ export function TopicsView({ initialTag }: { initialTag?: string }) {
                     aria-pressed={selected === t.name}
                     onClick={() => setSelected(t.name)}
                     className={clsx(
-                      "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-start text-[13px]",
+                      "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px]",
                       selected === t.name ? "bg-accent-soft text-accent" : "hover:bg-hover",
                     )}
                   >
@@ -203,7 +203,7 @@ export function TopicsView({ initialTag }: { initialTag?: string }) {
                     <button
                       type="button"
                       onClick={() => openRecording(recId)}
-                      className="flex w-full items-center gap-2 border-b border-line bg-sunken/50 px-4 py-2.5 text-start text-[13px] font-medium hover:bg-hover"
+                      className="flex w-full items-center gap-2 border-b border-line bg-sunken/50 px-4 py-2.5 text-left text-[13px] font-medium hover:bg-hover"
                     >
                       <FileAudio className="size-4 text-faint" />
                       <span className="min-w-0 flex-1 truncate" dir="auto">

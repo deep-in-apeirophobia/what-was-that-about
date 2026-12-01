@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import {
   AlertCircle,
-  Crosshair,
+  
   Pause,
   Play,
   RotateCcw,
@@ -214,8 +214,7 @@ export function PlayerBar({
   const playing = usePlayer((s) => s.playing);
   const duration = usePlayer((s) => s.duration);
   const rate = usePlayer((s) => s.rate);
-  const follow = usePlayer((s) => s.follow);
-  const { toggle, skip, seek, setRate, setFollow } = usePlayer.getState();
+  const { toggle, skip, seek, setRate } = usePlayer.getState();
   const total = duration || recording.durationSec || waveform?.durationSec || 0;
 
   const prevSentence = () => seek(previousSegmentTime(segments, usePlayer.getState().time));
@@ -292,13 +291,6 @@ export function PlayerBar({
             )}
           />
           <VolumeControl />
-          <IconButton
-            label={follow ? "Follow along: on" : "Follow along: off"}
-            active={follow}
-            onClick={() => setFollow(!follow)}
-          >
-            <Crosshair className="size-4" />
-          </IconButton>
         </div>
       </div>
     </div>

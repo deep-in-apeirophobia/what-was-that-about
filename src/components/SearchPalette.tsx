@@ -191,7 +191,7 @@ export function SearchPalette() {
                 onMouseMove={() => setSel(i)}
                 onClick={() => choose(row)}
                 className={clsx(
-                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-[13px]",
+                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px]",
                   sel === i ? "bg-hover" : "",
                 )}
               >

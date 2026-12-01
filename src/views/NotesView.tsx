@@ -78,7 +78,7 @@ export function NotesView() {
                   <button
                     type="button"
                     onClick={() => openRecording(g.recordingId)}
-                    className="flex w-full items-center gap-2 border-b border-line bg-sunken/50 px-4 py-2.5 text-start text-[13px] font-medium hover:bg-hover"
+                    className="flex w-full items-center gap-2 border-b border-line bg-sunken/50 px-4 py-2.5 text-left text-[13px] font-medium hover:bg-hover"
                   >
                     <FileAudio className="size-4 text-faint" />
                     <span className="min-w-0 flex-1 truncate" dir="auto">
