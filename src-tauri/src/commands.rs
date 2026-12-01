@@ -1488,6 +1488,20 @@ pub fn rename_speaker(
     Ok(r)
 }
 
+/// Name the recording's unnamed speakers from what is said in it (needs the AI model).
+#[tauri::command]
+pub async fn name_speakers(app: AppHandle, id: String) -> CmdResult<SpeakerUpdate> {
+    if app.state::<AppState>().worker.is_active(&id) {
+        return Err("wait until the transcription or speaker detection finishes".into());
+    }
+    crate::ai::name_speakers(&app, &id)
+        .await
+        .map_err(anyhow_err)?;
+    let state = app.state::<AppState>();
+    let db = state.db.lock().unwrap();
+    speaker_update(&db, &id).map_err(anyhow_err)
+}
+
 /// Remove the detected speakers of a recording.
 #[tauri::command]
 pub fn clear_speakers(app: AppHandle, id: String) -> CmdResult<SpeakerUpdate> {

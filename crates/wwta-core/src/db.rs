@@ -153,6 +153,8 @@ CREATE TABLE IF NOT EXISTS speakers (
     name TEXT,
     profile_id TEXT REFERENCES speaker_profiles(id) ON DELETE SET NULL,
     auto_named INTEGER NOT NULL DEFAULT 0,
+    ai_named INTEGER NOT NULL DEFAULT 0,
+    name_reason TEXT,
     voice BLOB,
     PRIMARY KEY (recording_id, id)
 );
@@ -248,6 +250,15 @@ impl Db {
             .exists([])?;
         if !has_speaker {
             conn.execute_batch("ALTER TABLE segments ADD COLUMN speaker INTEGER")?;
+        }
+        let has_ai_named: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('speakers') WHERE name = 'ai_named'")?
+            .exists([])?;
+        if !has_ai_named {
+            conn.execute_batch(
+                "ALTER TABLE speakers ADD COLUMN ai_named INTEGER NOT NULL DEFAULT 0; \
+                 ALTER TABLE speakers ADD COLUMN name_reason TEXT;",
+            )?;
         }
         let has_doc_speakers: bool = conn
             .prepare("SELECT 1 FROM pragma_table_info('docs') WHERE name = 'speakers'")?
@@ -1316,7 +1327,7 @@ impl Db {
     /// Speakers of a recording with their share of the transcript.
     pub fn speakers(&self, id: &str) -> Result<Vec<Speaker>> {
         let mut st = self.conn.prepare(
-            "SELECT p.id, p.name, p.profile_id, p.auto_named, \
+            "SELECT p.id, p.name, p.profile_id, p.auto_named, p.ai_named, p.name_reason, \
              (SELECT COALESCE(SUM(s.end - s.start), 0) FROM segments s WHERE s.recording_id = p.recording_id AND s.speaker = p.id), \
              (SELECT COUNT(*) FROM segments s WHERE s.recording_id = p.recording_id AND s.speaker = p.id) \
              FROM speakers p WHERE p.recording_id = ?1 ORDER BY p.id",
@@ -1327,18 +1338,21 @@ impl Db {
                 name: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
                 profile_id: r.get(2)?,
                 auto_named: r.get::<_, i64>(3)? != 0,
-                speech_sec: r.get(4)?,
-                segment_count: r.get::<_, i64>(5)? as u32,
+                ai_named: r.get::<_, i64>(4)? != 0,
+                name_reason: r.get(5)?,
+                speech_sec: r.get(6)?,
+                segment_count: r.get::<_, i64>(7)? as u32,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Speakers that were never named (saved voices may name them).
+    /// Speakers that were never named, or only named by the AI (saved voices and the AI
+    /// analysis may name them).
     pub fn unnamed_speakers(&self, id: &str) -> Result<Vec<u32>> {
-        let mut st = self
-            .conn
-            .prepare("SELECT id FROM speakers WHERE recording_id = ?1 AND name IS NULL")?;
+        let mut st = self.conn.prepare(
+            "SELECT id FROM speakers WHERE recording_id = ?1 AND (name IS NULL OR ai_named = 1) ORDER BY id",
+        )?;
         let v = st
             .query_map([id], |r| Ok(r.get::<_, i64>(0)? as u32))?
             .collect::<rusqlite::Result<_>>()?;
@@ -1436,8 +1450,9 @@ impl Db {
             )?;
         }
         tx.execute(
-            "UPDATE speakers SET name = f.name, profile_id = f.profile_id, auto_named = f.auto_named \
-             FROM (SELECT name, profile_id, auto_named FROM speakers WHERE recording_id = ?1 AND id = ?2) AS f \
+            "UPDATE speakers SET name = f.name, profile_id = f.profile_id, auto_named = f.auto_named, \
+             ai_named = f.ai_named, name_reason = f.name_reason \
+             FROM (SELECT name, profile_id, auto_named, ai_named, name_reason FROM speakers WHERE recording_id = ?1 AND id = ?2) AS f \
              WHERE recording_id = ?1 AND id = ?3 AND COALESCE(speakers.name, '') = '' AND COALESCE(f.name, '') <> ''",
             params![id, from, into],
         )?;
@@ -1480,12 +1495,36 @@ impl Db {
         auto: bool,
     ) -> Result<()> {
         let n = self.conn.execute(
-            "UPDATE speakers SET name = ?3, profile_id = ?4, auto_named = ?5 WHERE recording_id = ?1 AND id = ?2",
+            "UPDATE speakers SET name = ?3, profile_id = ?4, auto_named = ?5, ai_named = 0, name_reason = NULL \
+             WHERE recording_id = ?1 AND id = ?2",
             params![id, speaker, name, profile_id, auto as i64],
         )?;
         if n == 0 {
             anyhow::bail!("unknown speaker");
         }
+        Ok(())
+    }
+
+    /// Replace the AI's speaker names with `names` (speaker, name, reason). Earlier AI names
+    /// are dropped; names the user typed or a saved voice gave are never touched.
+    pub fn set_ai_speaker_names(
+        &mut self,
+        id: &str,
+        names: &[(u32, String, String)],
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE speakers SET name = NULL, ai_named = 0, name_reason = NULL WHERE recording_id = ?1 AND ai_named = 1",
+            [id],
+        )?;
+        for (speaker, name, reason) in names {
+            tx.execute(
+                "UPDATE speakers SET name = ?3, name_reason = ?4, ai_named = 1 \
+                 WHERE recording_id = ?1 AND id = ?2 AND name IS NULL",
+                params![id, speaker, name, (!reason.is_empty()).then_some(reason)],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -2143,5 +2182,61 @@ pub(crate) mod tests {
         assert_eq!(thread_title("", &[]), "Conversation");
         let long = "x".repeat(80);
         assert_eq!(thread_title(&long, &[]).chars().count(), 61);
+    }
+
+    #[test]
+    fn ai_names_never_replace_the_users_or_a_saved_voice() {
+        let mut db = Db::open_in_memory().unwrap();
+        db.insert_recording(&sample_recording("r1")).unwrap();
+        for s in 0..4 {
+            db.add_speaker("r1", s).unwrap();
+        }
+        db.name_speaker("r1", 1, "Sara", None, false).unwrap();
+        db.name_speaker("r1", 2, "", None, false).unwrap(); // the user cleared it
+        let names = |db: &Db| {
+            db.speakers("r1")
+                .unwrap()
+                .into_iter()
+                .map(|s| (s.name, s.ai_named))
+                .collect::<Vec<_>>()
+        };
+        let ai = |n: &str| (0u32, n.to_string(), "said in [2]".to_string());
+        db.set_ai_speaker_names(
+            "r1",
+            &[
+                ai("Reza"),
+                (1, "Mina".into(), String::new()),
+                (2, "Ali".into(), String::new()),
+                (3, "استاد".into(), String::new()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            names(&db),
+            vec![
+                ("Reza".into(), true),
+                ("Sara".into(), false),
+                ("".into(), false),
+                ("استاد".into(), true)
+            ]
+        );
+        assert_eq!(
+            db.speakers("r1").unwrap()[0].name_reason.as_deref(),
+            Some("said in [2]")
+        );
+        // AI-named speakers stay open to saved voices and the next analysis
+        assert_eq!(db.unnamed_speakers("r1").unwrap(), vec![0, 3]);
+        // a new analysis replaces the AI's names; ones it no longer gives go back to unnamed
+        db.set_ai_speaker_names("r1", &[ai("Reza Karimi")]).unwrap();
+        assert_eq!(names(&db)[0], ("Reza Karimi".into(), true));
+        assert_eq!(names(&db)[3], ("".into(), false));
+        // a saved voice or the user takes over
+        db.name_speaker("r1", 0, "Reza (voice)", None, true)
+            .unwrap();
+        assert_eq!(names(&db)[0], ("Reza (voice)".into(), false));
+        assert_eq!(db.unnamed_speakers("r1").unwrap(), vec![3]);
+        db.name_speaker("r1", 0, "Reza K.", None, false).unwrap();
+        assert_eq!(names(&db)[0], ("Reza K.".into(), false));
+        assert_eq!(db.speakers("r1").unwrap()[0].name_reason, None);
     }
 }
