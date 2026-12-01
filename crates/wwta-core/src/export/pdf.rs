@@ -352,8 +352,9 @@ impl<'a> Layout<'a> {
             shape(face, w, super::is_rtl(w)).1 * look.size
         };
 
-        // a word wider than the line (a long link) is cut into pieces that fit, never
-        // before a combining mark
+        // a word wider than the line (a long link) is cut into pieces that fit. Each candidate
+        // piece is measured as shaped (joined Persian letters are wider than isolated ones),
+        // with a binary search over the places it may be cut: never before a combining mark.
         let mut pieces = Vec::with_capacity(words.len());
         for w in words {
             let core_end = w.start + text[w.clone()].trim_end().len();
@@ -361,18 +362,27 @@ impl<'a> Layout<'a> {
                 pieces.push(w);
                 continue;
             }
-            let (mut from, mut acc) = (w.start, 0.0);
-            for (i, c) in text[w.start..core_end].char_indices() {
-                let i = w.start + i;
-                let cw = width(&(i..i + c.len_utf8()));
-                let mark = unicode_bidi::bidi_class(c) == unicode_bidi::BidiClass::NSM;
-                if acc + cw > max_w && i > from && !mark {
-                    pieces.push(from..i);
-                    (from, acc) = (i, 0.0);
-                }
-                acc += cw;
+            let cuts: Vec<usize> = text[w.start..core_end]
+                .char_indices()
+                .filter(|(_, c)| unicode_bidi::bidi_class(*c) != unicode_bidi::BidiClass::NSM)
+                .map(|(i, _)| w.start + i)
+                .skip(1)
+                .chain(std::iter::once(core_end))
+                .collect();
+            let mut from = w.start;
+            let mut first = 0; // cuts[first..] all lie after `from`
+            while from < core_end {
+                // the furthest cut whose piece still fits; at least one cut, so it advances
+                let fits = cuts[first..].partition_point(|&end| width(&(from..end)) <= max_w);
+                let end = cuts[first + fits.saturating_sub(1)];
+                pieces.push(from..end);
+                first = cuts.partition_point(|&c| c <= end);
+                from = end;
             }
-            pieces.push(from..w.end);
+            // the word's trailing spaces stay with its last piece
+            if let Some(last) = pieces.last_mut() {
+                last.end = w.end;
+            }
         }
         let words = pieces;
 
@@ -617,13 +627,23 @@ mod tests {
             );
             assert!(line.y <= PAGE_H - MARGIN_BOTTOM);
         }
-        // a long link in a note is cut to fit the line
+        // a long link in a note, and a long run of joined Persian letters (wider joined than
+        // isolated), are cut to fit the line
         let mut doc = sample(1);
         let url = format!("https://example.com/{}", "a".repeat(400));
-        doc.blocks.push(Block::Item {
-            runs: vec![Run::plain(format!("لینک: {url} پایان"))],
-            task: false,
-        });
+        for text in [
+            format!("لینک: {url} پایان"),
+            "ه".repeat(300),
+            "ـ".repeat(500),
+        ] {
+            doc.blocks.push(Block::Item {
+                runs: vec![Run::plain(text.as_str())],
+                task: false,
+            });
+            doc.blocks.push(Block::Para {
+                runs: vec![Run::plain(text)],
+            });
+        }
         for line in lay_out(&doc, &fonts).iter().flatten() {
             let w: f32 = line.pieces.iter().map(|p| p.width).sum();
             assert!(line.x >= MARGIN_X - 0.01 && line.x + w <= PAGE_W - MARGIN_X + 0.01);
