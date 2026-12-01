@@ -5,6 +5,7 @@ import {
   AudioLines,
   Check,
   ChevronDown,
+  ChevronRight,
   Ellipsis,
   History,
   Mic,
@@ -623,9 +624,13 @@ export function ChatPanel({
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
   }, [messages.length, streamText, pending, chat.activeId]);
 
+  // Prominent in an empty conversation; folded away once it has started.
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  useEffect(() => setSuggestionsOpen(false), [chat.activeId]);
   const showSuggestions = suggestions.length > 0 && !chat.pending && messages.length < 4 && !blocked && chat.drafts.length === 0;
   const ask = (q: string) => {
     stickToBottom.current = true;
+    setSuggestionsOpen(false);
     void useChats.getState().ask(scope, q);
   };
 
@@ -680,7 +685,19 @@ export function ChatPanel({
         )}
       </div>
 
-      {showSuggestions && (
+      {showSuggestions && messages.length > 0 && !suggestionsOpen && (
+        <div className="px-4 pb-2">
+          <button
+            type="button"
+            onClick={() => setSuggestionsOpen(true)}
+            className="flex items-center gap-1 text-[12px] font-medium text-muted transition-colors hover:text-fg"
+          >
+            <ChevronRight className="size-3.5" />
+            Suggested questions
+          </button>
+        </div>
+      )}
+      {showSuggestions && (messages.length === 0 || suggestionsOpen) && (
         <div className="flex flex-wrap gap-1.5 px-4 pb-2">
           {suggestions.slice(0, 4).map((s) => (
             <button

@@ -49,7 +49,8 @@ function usePlayerShortcuts() {
         player.toggle();
       } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         if (t instanceof HTMLElement && t.closest("[role=tablist], [role=radiogroup], [role=menu], [role=slider], input[type=range]")) return;
-        // Shift+arrows extend a text selection that's already started (caret browsing).
+        // Shift+Left/Right extend a text selection that's already started (caret browsing);
+        // Shift+Up/Down on a focused sentence starts one (see Transcript).
         if (e.shiftKey && hasTextSelection()) return;
         e.preventDefault();
         const forward = e.key === "ArrowRight";

@@ -230,7 +230,7 @@ export function DocsTab() {
                 className={textareaClass}
               />
               <div className="mt-2 flex items-center justify-between gap-2">
-                <span className="text-[11.5px] text-faint">Docs run sandboxed, offline, and can play the audio.</span>
+                <span className="text-[11.5px] text-faint">Creating a doc uses OpenRouter. Saved docs work offline and can play this recording.</span>
                 <Button type="submit" size="sm" variant="primary" icon={<Wand2 className="size-3.5" />} disabled={!ready}>
                   {picked ? `Generate ${picked.label.toLowerCase()}` : "Generate"}
                 </Button>

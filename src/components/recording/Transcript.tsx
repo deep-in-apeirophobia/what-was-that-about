@@ -423,6 +423,38 @@ export function Transcript() {
       setSelAction({ ids, x, y: last.bottom - box.top + 6 });
     });
   }, []);
+  /** Shift+Down/Up on a focused sentence selects whole sentences, starting with that one. */
+  const onContentKeyDown = (e: React.KeyboardEvent) => {
+    if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    const content = contentRef.current;
+    const here = (e.target as HTMLElement).closest<HTMLElement>("[data-seg-text]");
+    const sel = window.getSelection();
+    if (!content || !here || !sel) return;
+    e.preventDefault();
+    const texts = Array.from(content.querySelectorAll<HTMLElement>("[data-seg-text]"));
+    const textOf = (n: Node | null) => (n instanceof Element ? n : n?.parentElement)?.closest<HTMLElement>("[data-seg-text]") ?? null;
+    const down = e.key === "ArrowDown";
+    const end = (el: HTMLElement) => [el, el.childNodes.length] as const;
+    const extending = !sel.isCollapsed && textOf(sel.anchorNode) && textOf(sel.focusNode) && content.contains(sel.anchorNode);
+    let target: HTMLElement;
+    if (!extending) {
+      // Start by selecting the focused sentence itself.
+      target = here;
+      sel.setBaseAndExtent(here, 0, ...end(here));
+    } else {
+      const anchorIdx = texts.indexOf(textOf(sel.anchorNode)!);
+      const focusIdx = texts.indexOf(textOf(sel.focusNode)!);
+      const next = Math.max(0, Math.min(texts.length - 1, focusIdx + (down ? 1 : -1)));
+      target = texts[next];
+      const anchor = texts[anchorIdx];
+      if (next >= anchorIdx) sel.setBaseAndExtent(anchor, 0, ...end(target));
+      else sel.setBaseAndExtent(anchor, anchor.childNodes.length, target, 0);
+    }
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "nearest" });
+    updateSelAction();
+  };
+
   const onContentMouseUp = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest("[data-note-ui], [data-selection-action]")) return;
     updateSelAction(e.clientX);
@@ -658,6 +690,7 @@ export function Transcript() {
             className="relative mx-auto max-w-3xl px-4 pt-3 pb-28"
             style={{ fontSize }}
             onMouseUp={onContentMouseUp}
+            onKeyDown={onContentKeyDown}
           >
             {noteLayout.before.map(renderNote)}
             {segments.map((seg, i) => {

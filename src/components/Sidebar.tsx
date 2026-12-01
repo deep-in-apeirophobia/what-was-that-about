@@ -9,6 +9,7 @@ import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
 import { useUpdates } from "../store/updates";
 import { IconButton } from "./ui/Button";
+import { Kbd } from "./ui/misc";
 import { importViaDialog } from "./LibraryHeader";
 import { StatusDot, overallProgress } from "./RecordingStatus";
 
@@ -71,15 +72,32 @@ function MainAction({
   );
 }
 
-/** Import files or an Adobe Connect recording from anywhere in the app. */
-function ImportShortcuts({ collapsed }: { collapsed: boolean }) {
+/** Search everything, or import files or an Adobe Connect recording, from any page. */
+function QuickActions({ collapsed }: { collapsed: boolean }) {
   const openLink = () => useApp.getState().setLinkDialogOpen(true);
+  const openSearch = () => useApp.getState().setSearchOpen(true);
   const item = clsx(
     "flex h-8 items-center gap-2 rounded-lg text-[13px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg [&_svg]:size-4 [&_svg]:shrink-0",
     collapsed ? "w-10 justify-center" : "w-full px-2.5",
   );
   return (
     <div className={clsx("mt-3 flex flex-col gap-px", collapsed && "items-center")}>
+      <button
+        type="button"
+        onClick={openSearch}
+        title={collapsed ? `Search recordings (${MOD}+K)` : undefined}
+        aria-label={collapsed ? "Search recordings" : undefined}
+        aria-keyshortcuts="Control+K Meta+K"
+        className={item}
+      >
+        <Search />
+        {!collapsed && (
+          <>
+            <span className="flex-1 text-left">Search recordings</span>
+            <Kbd>{MOD}K</Kbd>
+          </>
+        )}
+      </button>
       <button
         type="button"
         onClick={() => void importViaDialog()}
@@ -160,7 +178,6 @@ export function Sidebar() {
   const route = useApp((s) => s.route);
   const navigate = useApp((s) => s.navigate);
   const setShortcutsOpen = useApp((s) => s.setShortcutsOpen);
-  const setSearchOpen = useApp((s) => s.setSearchOpen);
   const models = useModels((s) => s.models);
   const modelsLoaded = useModels((s) => s.loaded);
   const installing = useModels((s) => Object.keys(s.progress).length > 0);
@@ -196,7 +213,7 @@ export function Sidebar() {
         <MainAction icon={<MessagesSquare />} label="Ask" route={{ name: "ask" }} active={route.name === "ask"} collapsed={collapsed} />
       </nav>
 
-      <ImportShortcuts collapsed={collapsed} />
+      <QuickActions collapsed={collapsed} />
 
       {!collapsed ? <RecentList /> : <div className="flex-1" />}
 
@@ -228,9 +245,6 @@ export function Sidebar() {
         </button>
         <div className={clsx("flex items-center gap-1", collapsed ? "flex-col" : "ml-auto")}>
           <UpdateReady collapsed={collapsed} />
-          <IconButton label={`Search all recordings (${MOD}+K)`} onClick={() => setSearchOpen(true)} size="sm">
-            <Search className="size-4" />
-          </IconButton>
           <IconButton label="Keyboard shortcuts (?)" onClick={() => setShortcutsOpen(true)} size="sm">
             <CircleHelp className="size-4" />
           </IconButton>
