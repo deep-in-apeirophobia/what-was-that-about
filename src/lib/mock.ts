@@ -683,6 +683,9 @@ function mockExportPreview(s: RecState, format: ExportFormat, o: ExportOptions, 
     if (name && g.speaker !== last) {
       blocks.push({ kind: "speaker", name });
       last = g.speaker ?? null;
+    } else if (!name && last != null) {
+      blocks.push({ kind: "speaker", name: "Unknown speaker" });
+      last = null;
     }
     blocks.push({
       kind: "para",

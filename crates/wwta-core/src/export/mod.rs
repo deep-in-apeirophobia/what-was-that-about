@@ -318,12 +318,29 @@ fn json(src: &Source, o: &ExportOptions) -> String {
             v
         })
         .collect();
+    // without timestamps, notes and chapters lose their times too (as in the documents)
+    let untimed = |v: &mut serde_json::Value| {
+        if let Some(items) = v.as_array_mut() {
+            for item in items.iter_mut().filter_map(|i| i.as_object_mut()) {
+                item.remove("start");
+                item.remove("end");
+            }
+        }
+    };
     let mut v = serde_json::json!({ "title": src.title, "segments": segments });
     if let Some(a) = src.analysis(o) {
-        v["analysis"] = serde_json::to_value(a).unwrap_or_default();
+        let mut a = serde_json::to_value(a).unwrap_or_default();
+        if !o.timestamps {
+            untimed(&mut a["chapters"]);
+        }
+        v["analysis"] = a;
     }
     if !src.notes(o).is_empty() {
-        v["notes"] = serde_json::to_value(src.notes(o)).unwrap_or_default();
+        let mut notes = serde_json::to_value(src.notes(o)).unwrap_or_default();
+        if !o.timestamps {
+            untimed(&mut notes);
+        }
+        v["notes"] = notes;
     }
     if o.speakers && !src.speakers.is_empty() {
         // segments refer to these by `speaker` id
@@ -530,11 +547,20 @@ pub fn build_doc(src: &Source, o: &ExportOptions) -> Doc {
             blocks.push(Block::Heading { level: 3, text });
             last_speaker = None; // name the speaker again under a new heading
         }
-        if let Some(name) = who(s, &names) {
-            if last_speaker != s.speaker {
+        match who(s, &names) {
+            Some(name) if last_speaker != s.speaker => {
                 blocks.push(Block::Speaker { name: name.into() });
                 last_speaker = s.speaker;
             }
+            Some(_) => {}
+            // a sentence nobody was assigned to doesn't belong to the speaker above it
+            None if last_speaker.is_some() => {
+                blocks.push(Block::Speaker {
+                    name: "Unknown speaker".into(),
+                });
+                last_speaker = None;
+            }
+            None => {}
         }
         let mut runs = vec![];
         if o.timestamps {
@@ -855,6 +881,56 @@ mod tests {
             ..Default::default()
         };
         assert!(text("md", &s, o).contains("see [2] and [0-1]"));
+    }
+
+    #[test]
+    fn unassigned_sentence_is_not_given_to_the_speaker_above() {
+        let segs = vec![
+            seg(0, Some(0), "یک"),
+            seg(1, None, "دو"),
+            seg(2, Some(0), "سه"),
+        ];
+        let sp = speakers();
+        let doc = build_doc(&src(&segs, None, &[], &sp), &ExportOptions::default());
+        let names: Vec<&str> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Speaker { name } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, ["دکتر احمدی", "Unknown speaker", "دکتر احمدی"]);
+        // with speaker names off there are no labels at all
+        let o = ExportOptions {
+            speakers: false,
+            ..Default::default()
+        };
+        let doc = build_doc(&src(&segs, None, &[], &sp), &o);
+        assert!(!doc
+            .blocks
+            .iter()
+            .any(|b| matches!(b, Block::Speaker { .. })));
+    }
+
+    #[test]
+    fn json_without_timestamps_has_no_times_anywhere() {
+        let segs = vec![seg(0, None, "یک")];
+        let a = analysis();
+        let notes = [note()];
+        let s = src(&segs, Some(&a), &notes, &[]);
+        let o = ExportOptions {
+            timestamps: false,
+            ..Default::default()
+        };
+        let json: serde_json::Value = serde_json::from_str(&text("json", &s, o)).unwrap();
+        assert!(json["notes"][0].get("start").is_none() && json["notes"][0].get("end").is_none());
+        let ch = &json["analysis"]["chapters"][0];
+        assert!(ch.get("start").is_none() && ch.get("end").is_none());
+        assert_eq!(ch["startSegment"], 0); // still tied to its sentence
+        let json: serde_json::Value =
+            serde_json::from_str(&text("json", &s, ExportOptions::default())).unwrap();
+        assert_eq!(json["notes"][0]["start"], 1.0);
     }
 
     #[test]

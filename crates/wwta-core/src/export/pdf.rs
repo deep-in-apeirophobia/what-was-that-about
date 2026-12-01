@@ -352,6 +352,30 @@ impl<'a> Layout<'a> {
             shape(face, w, super::is_rtl(w)).1 * look.size
         };
 
+        // a word wider than the line (a long link) is cut into pieces that fit, never
+        // before a combining mark
+        let mut pieces = Vec::with_capacity(words.len());
+        for w in words {
+            let core_end = w.start + text[w.clone()].trim_end().len();
+            if width(&(w.start..core_end)) <= max_w {
+                pieces.push(w);
+                continue;
+            }
+            let (mut from, mut acc) = (w.start, 0.0);
+            for (i, c) in text[w.start..core_end].char_indices() {
+                let i = w.start + i;
+                let cw = width(&(i..i + c.len_utf8()));
+                let mark = unicode_bidi::bidi_class(c) == unicode_bidi::BidiClass::NSM;
+                if acc + cw > max_w && i > from && !mark {
+                    pieces.push(from..i);
+                    (from, acc) = (i, 0.0);
+                }
+                acc += cw;
+            }
+            pieces.push(from..w.end);
+        }
+        let words = pieces;
+
         let mut lines = vec![];
         let mut line_start = 0;
         let mut line_w = 0.0;
@@ -592,6 +616,17 @@ mod tests {
                     .collect::<Vec<_>>()
             );
             assert!(line.y <= PAGE_H - MARGIN_BOTTOM);
+        }
+        // a long link in a note is cut to fit the line
+        let mut doc = sample(1);
+        let url = format!("https://example.com/{}", "a".repeat(400));
+        doc.blocks.push(Block::Item {
+            runs: vec![Run::plain(format!("لینک: {url} پایان"))],
+            task: false,
+        });
+        for line in lay_out(&doc, &fonts).iter().flatten() {
+            let w: f32 = line.pieces.iter().map(|p| p.width).sum();
+            assert!(line.x >= MARGIN_X - 0.01 && line.x + w <= PAGE_W - MARGIN_X + 0.01);
         }
         let long = write(&sample(200)).unwrap();
         // the fonts are subset: a long transcript doesn't embed all of Vazirmatn twice
