@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import clsx from "clsx";
-import { ArrowDownToLine, AudioLines, CircleHelp, Library, MessagesSquare, PanelLeftClose, PanelLeftOpen, Search, Settings } from "lucide-react";
+import { ArrowDownToLine, AudioLines, CircleHelp, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDate, formatDuration } from "../lib/format";
 import { isTauri } from "../lib/api";
 import { MOD } from "../lib/platform";
@@ -9,6 +9,7 @@ import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
 import { useUpdates } from "../store/updates";
 import { IconButton } from "./ui/Button";
+import { importViaDialog } from "./LibraryHeader";
 import { StatusDot, overallProgress } from "./RecordingStatus";
 
 /** Shown once an update has downloaded; installs it on click. */
@@ -67,6 +68,39 @@ function MainAction({
       {icon}
       {!collapsed && label}
     </button>
+  );
+}
+
+/** Import files or an Adobe Connect recording from anywhere in the app. */
+function ImportShortcuts({ collapsed }: { collapsed: boolean }) {
+  const openLink = () => useApp.getState().setLinkDialogOpen(true);
+  const item = clsx(
+    "flex h-8 items-center gap-2 rounded-lg text-[13px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg [&_svg]:size-4 [&_svg]:shrink-0",
+    collapsed ? "w-10 justify-center" : "w-full px-2.5",
+  );
+  return (
+    <div className={clsx("mt-3 flex flex-col gap-px", collapsed && "items-center")}>
+      <button
+        type="button"
+        onClick={() => void importViaDialog()}
+        title={collapsed ? "Import audio or video" : undefined}
+        aria-label={collapsed ? "Import audio or video" : undefined}
+        className={item}
+      >
+        <Plus />
+        {!collapsed && "Import audio or video"}
+      </button>
+      <button
+        type="button"
+        onClick={openLink}
+        title={collapsed ? "Import an Adobe Connect link" : undefined}
+        aria-label={collapsed ? "Import an Adobe Connect link" : undefined}
+        className={item}
+      >
+        <Link2 />
+        {!collapsed && "Adobe Connect link…"}
+      </button>
+    </div>
   );
 }
 
@@ -161,6 +195,8 @@ export function Sidebar() {
         <MainAction icon={<Library />} label="Library" route={{ name: "library" }} active={inLibrary} collapsed={collapsed} />
         <MainAction icon={<MessagesSquare />} label="Ask" route={{ name: "ask" }} active={route.name === "ask"} collapsed={collapsed} />
       </nav>
+
+      <ImportShortcuts collapsed={collapsed} />
 
       {!collapsed ? <RecentList /> : <div className="flex-1" />}
 
