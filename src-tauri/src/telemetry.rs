@@ -31,17 +31,11 @@ pub fn native_build() -> Option<u64> {
     BUILD.and_then(|b| b.trim().parse().ok())
 }
 
-/// Version string for analytics, matching the release tag: `0.1.0-build.42` (stable),
+/// Version for analytics, as the release tag names it: `0.1.0-build.42` (stable),
 /// `0.1.0-nightly.42`, `0.1.0-ci.42`, or `0.1.0-dev` / `0.1.0-local` without a build number.
-/// `package.json` keeps the same base version across builds, so the build number is what
-/// actually tells releases apart.
+/// The base version stays the same across builds, so the build number tells them apart.
 pub fn app_version(build: Option<u64>) -> String {
-    let base = env!("CARGO_PKG_VERSION");
-    match (CHANNEL, build) {
-        ("stable", Some(b)) => format!("{base}-build.{b}"),
-        (channel, Some(b)) => format!("{base}-{channel}.{b}"),
-        (channel, None) => format!("{base}-{channel}"),
-    }
+    wwta_update::manifest::release_version(env!("WWTA_APP_VERSION"), CHANNEL, build)
 }
 
 // ------------------------------------------------------------------ privacy scrubbing
@@ -197,7 +191,9 @@ impl Analytics {
             vec![]
         };
         let mut base = Map::new();
-        base.insert("native_build".into(), json!(native_build()));
+        if let Some(b) = native_build() {
+            base.insert("native_build".into(), json!(b));
+        }
         base.insert("$os".into(), json!(os_name()));
         base.insert("arch".into(), json!(std::env::consts::ARCH));
         base.insert("channel".into(), json!(CHANNEL));
@@ -224,7 +220,9 @@ impl Analytics {
     pub fn set_build(&self, build: Option<u64>) {
         let mut base = self.base.lock().unwrap();
         base.insert("$app_version".into(), json!(app_version(build)));
-        base.insert("$app_build".into(), json!(build));
+        if let Some(b) = build {
+            base.insert("$app_build".into(), json!(b));
+        }
     }
 
     pub fn active(&self) -> bool {
@@ -471,12 +469,5 @@ mod tests {
         assert_eq!(error_kind("cancelled"), "cancelled");
         assert_eq!(format_of(Path::new("/x/y/Lecture.M4A")), "m4a");
         assert_eq!(format_of(Path::new("/x/y/noext")), "none");
-    }
-
-    #[test]
-    fn version_names_the_build() {
-        let base = env!("CARGO_PKG_VERSION");
-        assert_eq!(app_version(None), format!("{base}-{CHANNEL}"));
-        assert!(app_version(Some(42)).ends_with(".42"));
     }
 }
