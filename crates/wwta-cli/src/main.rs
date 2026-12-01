@@ -6,7 +6,7 @@
 //! wwta transcribe <audio> --model <id> --model-file <path> [--language xx|auto] [--cpu] [--json] [--no-dtw]
 //! wwta bench                 CPU benchmark score and the speed estimates for this computer
 //! wwta install <model-id> --models-dir <dir> [--f16]
-//! wwta speakers <audio> --speaker-model <onnx> (--segments <json> | --model-file <path> --kind whisper|shenava)
+//! wwta speakers <audio> --speaker-model <onnx> (--segments <json> | --model <id> --model-file <path>)
 //!      [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]
 
 use std::path::PathBuf;
@@ -20,6 +20,19 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
     args.iter()
         .position(|a| a == flag)
         .and_then(|i| args.get(i + 1).cloned())
+}
+
+/// `--model <id>`; the older `--kind whisper|shenava` still works and means the Persian models.
+fn model_arg(args: &[String]) -> String {
+    arg_value(args, "--model")
+        .or_else(|| {
+            arg_value(args, "--kind").and_then(|k| match k.as_str() {
+                "whisper" => Some("taraneh-wlarge".to_string()),
+                "shenava" => Some("shenava-koochik".to_string()),
+                _ => None,
+            })
+        })
+        .unwrap_or_else(|| usage())
 }
 
 fn has(args: &[String], flag: &str) -> bool {
@@ -163,7 +176,7 @@ fn bench() -> Result<()> {
 fn transcribe_samples(args: &[String], samples: &[f32]) -> Result<Vec<wwta_core::types::Segment>> {
     use wwta_core::asr::{self, TranscribeOptions};
     let model_file = PathBuf::from(arg_value(args, "--model-file").unwrap_or_else(|| usage()));
-    let id = arg_value(args, "--model").unwrap_or_else(|| usage());
+    let id = model_arg(args);
     let spec = models::spec(&id).with_context(|| format!("unknown model {id}"))?;
     let requested = arg_value(args, "--language").unwrap_or_else(|| spec.main_language().into());
     let opts = TranscribeOptions {
@@ -305,7 +318,7 @@ async fn transcribe(args: &[String]) -> Result<()> {
     use wwta_core::asr::{self, TranscribeOptions};
     let Some(audio) = args.get(1) else { usage() };
     let model_file = PathBuf::from(arg_value(args, "--model-file").unwrap_or_else(|| usage()));
-    let id = arg_value(args, "--model").unwrap_or_else(|| usage());
+    let id = model_arg(args);
     let spec = models::spec(&id).with_context(|| format!("unknown model {id}"))?;
     let requested = arg_value(args, "--language").unwrap_or_else(|| spec.main_language().into());
     let opts = TranscribeOptions {

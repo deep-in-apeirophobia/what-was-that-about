@@ -278,7 +278,9 @@ minutes). To compile telemetry into a local build, copy `.env.example` to `.env`
 ```sh
 cargo run --release -p wwta-cli -- info
 cargo run --release -p wwta-cli -- install shenava-koochik --models-dir ./models
-cargo run --release -p wwta-cli -- transcribe talk.mp3 --model-file ./models/shenava-koochik/model.onnx --kind shenava
+cargo run --release -p wwta-cli -- transcribe talk.mp3 --model shenava-koochik --model-file ./models/shenava-koochik/model.onnx
+cargo run --release -p wwta-cli -- transcribe talk.mp3 --model whisper-large-v3-turbo --model-file ./models/whisper-large-v3-turbo/ggml-large-v3-turbo-q8_0.bin --language de
+cargo run --release -p wwta-cli -- bench                                           # CPU benchmark score
 cargo run --release -p wwta-cli -- convert ./Taraneh-WLarge ./ggml-model-q8_0.bin   # HF safetensors -> whisper.cpp
 cargo run --release -p wwta-cli -- decode meeting.zip meeting.wav                   # Adobe Connect archive -> WAV
 ```
