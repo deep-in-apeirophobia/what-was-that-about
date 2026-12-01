@@ -338,18 +338,21 @@ impl<'a> Layout<'a> {
         }
         words.push(start..text.len());
 
-        let style_at = |i: usize| {
+        // each style span of the range measured in its own font, as it is drawn
+        let width = |r: &Range<usize>| -> f32 {
             spans
                 .iter()
-                .find(|(r, _)| r.contains(&i))
-                .map_or(Style::Plain, |(_, s)| *s)
-        };
-        let width = |r: &Range<usize>| {
-            let w = &text[r.clone()];
-            let bold = look.bold || style_at(r.start) == Style::Bold;
-            let (_, face) = self.fonts.get(bold);
-            // shaped in its own direction: Persian shaped left to right wouldn't join
-            shape(face, w, super::is_rtl(w)).1 * look.size
+                .filter_map(|(sr, style)| {
+                    let (a, b) = (sr.start.max(r.start), sr.end.min(r.end));
+                    (a < b).then_some((a..b, *style))
+                })
+                .map(|(part, style)| {
+                    let w = &text[part];
+                    let (_, face) = self.fonts.get(look.bold || style == Style::Bold);
+                    // shaped in its own direction: Persian shaped left to right wouldn't join
+                    shape(face, w, super::is_rtl(w)).1 * look.size
+                })
+                .sum()
         };
 
         // a word wider than the line (a long link) is cut into pieces that fit. Each candidate
@@ -644,6 +647,10 @@ mod tests {
                 runs: vec![Run::plain(text)],
             });
         }
+        // a word whose middle is bold is measured in both fonts
+        doc.blocks.push(Block::Para {
+            runs: super::super::inline_md(&format!("a**{}**", "i".repeat(180))),
+        });
         for line in lay_out(&doc, &fonts).iter().flatten() {
             let w: f32 = line.pieces.iter().map(|p| p.width).sum();
             assert!(line.x >= MARGIN_X - 0.01 && line.x + w <= PAGE_W - MARGIN_X + 0.01);

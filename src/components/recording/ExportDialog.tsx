@@ -219,7 +219,21 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
     >
       <div className="flex min-h-0 flex-col gap-4 md:h-[min(74vh,700px)] md:flex-row">
         <div className="flex shrink-0 flex-col gap-4 overflow-y-auto md:w-60">
-          <div role="radiogroup" aria-label="Format" className="flex flex-col gap-3">
+          <div
+            role="radiogroup"
+            aria-label="Format"
+            className="flex flex-col gap-3"
+            onKeyDown={(e) => {
+              // arrow keys move through the formats and select, as in any radio group
+              const step = ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 } as Record<string, number>)[e.key];
+              if (!step) return;
+              e.preventDefault();
+              const i = FORMATS.findIndex((f) => f.format === format);
+              const next = FORMATS[(i + step + FORMATS.length) % FORMATS.length].format;
+              update({ format: next });
+              e.currentTarget.querySelector<HTMLElement>(`[data-format="${next}"]`)?.focus();
+            }}
+          >
             {GROUPS.map((g) => (
               <div key={g.title}>
                 <div className="mb-1 px-1 text-[11px] font-medium uppercase tracking-wide text-faint">{g.title}</div>
@@ -230,6 +244,9 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
                       type="button"
                       role="radio"
                       aria-checked={format === f.format}
+                      data-format={f.format}
+                      // only the selected format is in the tab order
+                      tabIndex={format === f.format ? 0 : -1}
                       onClick={() => update({ format: f.format })}
                       className={clsx(
                         "flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors [&_svg]:size-4 [&_svg]:shrink-0",
