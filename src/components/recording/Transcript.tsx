@@ -420,11 +420,12 @@ export function Transcript() {
       const ids = segmentIdsInRange(range, content);
       if (!ids.length) return setSelAction(null);
       const rects = range.getClientRects();
-      const last = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
+      const first = rects.length ? rects[0] : range.getBoundingClientRect();
       const box = content.getBoundingClientRect();
-      const px = clientX ?? (last.left + last.right) / 2;
+      const px = clientX ?? (first.left + first.right) / 2;
       const x = Math.max(110, Math.min(box.width - 110, px - box.left));
-      setSelAction({ ids, x, y: last.bottom - box.top + 6 });
+      // Above the selection's first line, so it never covers what comes next (e.g. a chapter heading).
+      setSelAction({ ids, x, y: first.top - box.top - 6 });
     });
   }, []);
   /** On a focused sentence: Up/Down move between sentences, Shift+Up/Down select whole ones. */
@@ -746,7 +747,7 @@ export function Transcript() {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={addNoteFromSelection}
                 style={{ left: selAction.x, top: selAction.y }}
-                className="absolute z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 font-sans text-[12.5px] font-medium text-fg shadow-pop animate-pop-in hover:bg-hover"
+                className="absolute z-20 flex -translate-x-1/2 -translate-y-full items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 font-sans text-[12.5px] font-medium text-fg shadow-pop animate-pop-in hover:bg-hover"
               >
                 <StickyNote className="size-3.5 text-accent" aria-hidden />
                 Add note

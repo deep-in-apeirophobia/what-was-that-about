@@ -278,16 +278,23 @@ export function Sidebar() {
         >
           <Settings className={clsx("size-4 shrink-0", inSettings && "text-accent")} />
           {!collapsed && "Settings"}
-          {(needsSetup || installing) && (
-            <span
-              className={clsx(
-                "size-1.5 rounded-full",
-                installing ? "animate-pulse bg-accent" : "bg-warn",
-                collapsed && "absolute top-1.5 right-2",
-              )}
-              title={installing ? "Installing a speech model" : "Install a speech model to transcribe"}
-            />
-          )}
+          {(needsSetup || installing) &&
+            (collapsed ? (
+              <span
+                className={clsx("absolute top-1.5 right-2 size-1.5 rounded-full", installing ? "animate-pulse bg-accent" : "bg-warn")}
+                title={installing ? "Installing a speech model" : "Install a speech model to transcribe"}
+              />
+            ) : (
+              // Expanded: say it in words.
+              <span
+                className={clsx(
+                  "rounded px-1.5 text-[10.5px] font-semibold",
+                  installing ? "bg-accent-soft text-accent" : "bg-warn-soft text-warn",
+                )}
+              >
+                {installing ? "Installing…" : "Set up"}
+              </span>
+            ))}
         </button>
         <div className={clsx("flex items-center gap-1", collapsed ? "flex-col" : "ml-auto")}>
           <UpdateReady collapsed={collapsed} />

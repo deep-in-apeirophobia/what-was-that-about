@@ -4,14 +4,16 @@ import { CornerDownLeft, FileAudio, Search, Sparkles, StickyNote, Tag, Type } fr
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatDuration, formatTime } from "../lib/format";
+import { readableCitations, type Citation } from "../lib/citations";
 import { snippetAround } from "../lib/text";
 import type { SearchHit } from "../lib/types";
 import { useApp } from "../store/app";
 import { useLibrary } from "../store/library";
+import { citationTime, useSegmentTimes } from "../store/segmentTimes";
 import { Dialog } from "./ui/Dialog";
 import { Badge, Kbd, Spinner } from "./ui/misc";
 import { HighlightedText } from "./HighlightedText";
-import { StatusDot } from "./RecordingStatus";
+import { StatusBadge } from "./RecordingStatus";
 
 const KIND: Record<SearchHit["kind"], { label: string; icon: React.ReactNode; tone: "neutral" | "accent" | "ok" | "warn" }> = {
   lexical: { label: "Match", icon: <Type className="size-3" />, tone: "neutral" },
@@ -24,10 +26,20 @@ type Row =
   | { kind: "hit"; hit: SearchHit }
   | { kind: "recording"; id: string; title: string; meta: string };
 
+/** "حافظ 0:27" for a citation inside a note (the time once it's known). */
+function citeLabel(c: Citation, noteRecordingId: string): string {
+  const recId = c.recordingId ?? noteRecordingId;
+  const time = citationTime(recId, c.start);
+  const title = c.recordingId && c.recordingId !== noteRecordingId ? useLibrary.getState().recordings.find((r) => r.id === recId)?.title : null;
+  return [title, time].filter(Boolean).join(" ");
+}
+
 export function SearchPalette() {
   const open = useApp((s) => s.searchOpen);
   const setOpen = useApp((s) => s.setSearchOpen);
   const openRecording = useApp((s) => s.openRecording);
+  // Re-render note snippets once cited sentence times have loaded.
+  useSegmentTimes((s) => s.starts);
   const recordings = useLibrary((s) => s.recordings);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -179,7 +191,7 @@ export function SearchPalette() {
                 onMouseMove={() => setSel(i)}
                 onClick={() => choose(row)}
                 className={clsx(
-                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px]",
+                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-[13px]",
                   sel === i ? "bg-hover" : "",
                 )}
               >
@@ -187,7 +199,7 @@ export function SearchPalette() {
                 <span className="min-w-0 flex-1 truncate" dir="auto">
                   {row.title}
                 </span>
-                {rec && <StatusDot recording={rec} />}
+                {rec && rec.status !== "ready" && <StatusBadge recording={rec} />}
                 <span className="shrink-0 text-[12px] text-faint tabular-nums">{row.meta}</span>
               </button>
             );
@@ -202,7 +214,12 @@ export function SearchPalette() {
               {g.hits.map((h) => {
                 rowIndex++;
                 const i = rowIndex;
-                const snip = snippetAround(h.text, h.highlights, 180);
+                // Notes can hold citation code like [rec:abc#4]; show it as words.
+                const readable =
+                  h.kind === "note"
+                    ? readableCitations(h.text, h.highlights, (cites) => citeLabel(cites[0], h.recordingId))
+                    : { text: h.text, ranges: h.highlights };
+                const snip = snippetAround(readable.text, readable.ranges, 180);
                 const k = KIND[h.kind] ?? KIND.lexical;
                 return (
                   <button
@@ -215,7 +232,7 @@ export function SearchPalette() {
                     onMouseMove={() => setSel(i)}
                     onClick={() => choose({ kind: "hit", hit: h })}
                     className={clsx(
-                      "flex w-full items-start gap-3 rounded-lg px-2.5 py-2 text-left",
+                      "flex w-full items-start gap-3 rounded-lg px-2.5 py-2 text-start",
                       sel === i ? "bg-hover" : "",
                     )}
                   >

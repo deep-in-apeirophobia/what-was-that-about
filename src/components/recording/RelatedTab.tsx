@@ -55,7 +55,7 @@ function HitRow({ hit, currentId }: { hit: SearchHit; currentId: string }) {
     <button
       type="button"
       onClick={() => (same ? seekToSegment(hit.segmentId, true) : openRecording(hit.recordingId, { segmentId: hit.segmentId, play: true }))}
-      className="flex w-full flex-col gap-1 rounded-lg px-2 py-2 text-left hover:bg-hover"
+      className="flex w-full flex-col gap-1 rounded-lg px-2 py-2 text-start hover:bg-hover"
     >
       <span className="flex items-center gap-2 text-[11.5px]">
         <span className="font-medium text-accent tabular-nums">{formatTime(hit.start)}</span>
@@ -83,7 +83,7 @@ export function RelatedTab() {
         <button
           type="button"
           onClick={() => seekToSegment(related.segmentId, true)}
-          className="w-full rounded-lg border border-line bg-sunken/60 px-3 py-2 text-left font-fa text-[13px] leading-relaxed hover:border-line-strong"
+          className="w-full rounded-lg border border-line bg-sunken/60 px-3 py-2 text-start font-fa text-[13px] leading-relaxed hover:border-line-strong"
           dir="auto"
         >
           {related.text}

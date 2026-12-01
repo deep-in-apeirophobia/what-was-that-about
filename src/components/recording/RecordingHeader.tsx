@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Download, Ellipsis, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
+import { ChevronLeft, Download, Ellipsis, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatDate, formatDuration, pluralize } from "../../lib/format";
 import { fileName } from "../../lib/platform";
@@ -132,17 +132,15 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
 
   return (
     <header className="shrink-0 border-b border-line px-5 pt-3 pb-3">
-      <nav aria-label="Breadcrumb" className="mb-1 flex items-center gap-1 text-[12px] text-faint">
-        <button type="button" onClick={() => navigate({ name: "library" })} className="hover:text-fg">
+      {/* The recording has one name (its title); the source file is in the title's tooltip. */}
+      <nav aria-label="Breadcrumb" className="mb-1 flex items-center text-[12px] text-faint">
+        <button type="button" onClick={() => navigate({ name: "library" })} className="flex items-center gap-1 hover:text-fg">
+          <ChevronLeft className="size-3" />
           Library
         </button>
-        <ChevronRight className="size-3" />
-        <span className="truncate" title={recording.sourcePath}>
-          {fileName(recording.sourcePath)}
-        </span>
       </nav>
       <div className="flex items-center gap-3">
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col" title={`File: ${fileName(recording.sourcePath)}`}>
           <EditableTitle id={recording.id} title={recording.title} />
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
             <span className="tabular-nums">{formatDuration(recording.durationSec)}</span>

@@ -22,7 +22,7 @@ function ChapterList({ chapters }: { chapters: Chapter[] }) {
             type="button"
             onClick={() => usePlayer.getState().seek(c.start, true)}
             className={clsx(
-              "flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors",
+              "flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors",
               i === active ? "bg-active-row" : "hover:bg-hover",
             )}
           >

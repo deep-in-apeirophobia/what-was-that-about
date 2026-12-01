@@ -78,7 +78,7 @@ export function NotesView() {
                   <button
                     type="button"
                     onClick={() => openRecording(g.recordingId)}
-                    className="flex w-full items-center gap-2 border-b border-line bg-sunken/50 px-4 py-2.5 text-left text-[13px] font-medium hover:bg-hover"
+                    className="flex w-full items-center gap-2 border-b border-line bg-sunken/50 px-4 py-2.5 text-start text-[13px] font-medium hover:bg-hover"
                   >
                     <FileAudio className="size-4 text-faint" />
                     <span className="min-w-0 flex-1 truncate" dir="auto">
@@ -90,9 +90,9 @@ export function NotesView() {
                     {g.notes.map((n) => (
                       <li key={n.id} className="relative flex gap-3 px-4 py-3">
                         <span aria-hidden className="absolute inset-y-3 left-1.5 w-[3px] rounded-full" style={{ background: noteColor(n.color) }} />
-                        <div className="w-24 shrink-0 pt-0.5">
+                        <div className="w-28 shrink-0 pt-0.5">
                           <NoteTimeChip note={n} onClick={() => openRecording(g.recordingId, { time: n.start + 0.001, noteId: n.id })} />
-                          <div className="mt-1 text-[11px] text-faint">{formatDate(n.createdAt)}</div>
+                          <div className="mt-1 whitespace-nowrap text-[11px] text-faint">{formatDate(n.createdAt)}</div>
                         </div>
                         <NoteBody note={n} className="min-w-0 flex-1" />
                       </li>
