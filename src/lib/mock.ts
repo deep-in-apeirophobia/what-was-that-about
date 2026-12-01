@@ -11,7 +11,11 @@ import type {
   ChatMessage,
   ChatThread,
   Doc,
+  ExportBlock,
   ExportFormat,
+  ExportOptions,
+  ExportPreview,
+  ExportRun,
   FixProgress,
   FixSummary,
   ModelInfo,
@@ -54,7 +58,7 @@ import { formatTime } from "./format";
 import { compareNotes } from "./notes";
 import { findActiveIndex } from "./segments";
 import * as mockSpeakers from "./mockSpeakers";
-import { passesFilter } from "./speakers";
+import { passesFilter, speakerName } from "./speakers";
 
 const EV = {
   model: "model://progress",
@@ -596,6 +600,106 @@ function speakerChange(args: Record<string, unknown>, fn: (s: RecState) => void)
   if (speakerJobs.has(s.rec.id)) throw new Error("Wait until speaker detection finishes.");
   fn(s);
   return mockSpeakers.update(s.segments, s.spk);
+}
+
+const EXPORT_FORMATS: ExportFormat[] = ["txt", "md", "docx", "pdf", "srt", "vtt", "csv", "json"];
+
+/** A close-enough copy of `wwta_core::export` for the browser mock. */
+function mockExportPreview(s: RecState, format: ExportFormat, o: ExportOptions, limit: number): ExportPreview {
+  const segs = s.segments.slice(0, limit);
+  const who = (g: Segment) => (o.speakers && g.speaker != null ? speakerName(s.spk.speakers, g.speaker) : null);
+  const t = formatTime;
+  const ts = (x: number, sep: string) => {
+    const ms = Math.round(Math.max(0, x) * 1000);
+    const p = (n: number, w = 2) => String(n).padStart(w, "0");
+    return `${p(Math.floor(ms / 3_600_000))}:${p(Math.floor(ms / 60_000) % 60)}:${p(Math.floor(ms / 1000) % 60)}${sep}${p(ms % 1000, 3)}`;
+  };
+  const base = { shown: segs.length, total: s.segments.length };
+  const text = (body: string): ExportPreview => ({ ...base, kind: "text", text: body });
+  switch (format) {
+    case "txt":
+      return text(segs.map((g) => `${o.timestamps ? `[${t(g.start)}] ` : ""}${who(g) ? `${who(g)}: ` : ""}${g.text.trim()}`).join("\n") + "\n");
+    case "srt":
+      return text(segs.map((g, i) => `${i + 1}\n${ts(g.start, ",")} --> ${ts(g.end, ",")}\n${who(g) ? `${who(g)}: ` : ""}${g.text.trim()}\n\n`).join(""));
+    case "vtt":
+      return text("WEBVTT\n\n" + segs.map((g) => `${ts(g.start, ".")} --> ${ts(g.end, ".")}\n${who(g) ? `<v ${who(g)}>` : ""}${g.text.trim()}\n\n`).join(""));
+    case "csv": {
+      const q = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+      const sp = o.speakers && s.spk.speakers.length > 0;
+      const head = [...(o.timestamps ? ["start", "end"] : []), ...(sp ? ["speaker"] : []), "text"];
+      const rows = segs.map((g) => [...(o.timestamps ? [ts(g.start, "."), ts(g.end, ".")] : []), ...(sp ? [q(who(g) ?? "")] : []), q(g.text.trim())]);
+      return text([head, ...rows].map((r) => r.join(",")).join("\r\n") + "\r\n");
+    }
+    case "json":
+      return text(
+        JSON.stringify(
+          {
+            title: s.rec.title,
+            segments: segs.map(({ start, end, words, speaker, ...rest }) => ({
+              ...rest,
+              ...(o.timestamps ? { start, end, words } : {}),
+              ...(o.speakers && speaker != null ? { speaker } : {}),
+            })),
+            ...(o.analysis && s.analysis ? { analysis: s.analysis } : {}),
+            ...(o.notes && s.notes.length ? { notes: s.notes } : {}),
+          },
+          null,
+          2,
+        ),
+      );
+  }
+  const blocks: ExportBlock[] = [];
+  const a = o.analysis ? s.analysis : null;
+  // **bold** Markdown becomes bold runs
+  const md = (x: string): ExportRun[] => x.split(/\*\*(\S(?:.*?\S)?)\*\*/).map((t, i) => ({ text: t, style: i % 2 ? "bold" : "plain" }));
+  if (a?.summary) blocks.push({ kind: "heading", level: 2, text: "Summary" }, { kind: "para", runs: md(a.summary) });
+  if (a?.keyPoints.length) {
+    blocks.push({ kind: "heading", level: 2, text: "Key points" });
+    for (const k of a.keyPoints) blocks.push({ kind: "item", task: false, runs: md(k) });
+  }
+  if (a?.actionItems.length) {
+    blocks.push({ kind: "heading", level: 2, text: "Action items" });
+    for (const k of a.actionItems) blocks.push({ kind: "item", task: true, runs: md(k) });
+  }
+  if (o.notes && s.notes.length) {
+    blocks.push({ kind: "heading", level: 2, text: "Notes" });
+    for (const n of s.notes)
+      blocks.push({
+        kind: "item",
+        task: false,
+        runs: [...(o.timestamps ? [{ text: `${t(n.start)}\u200e–\u200e${t(n.end)}`, style: "muted" as const }, { text: " ", style: "plain" as const }] : []), ...md(n.body)],
+      });
+  }
+  if (blocks.length) blocks.push({ kind: "heading", level: 2, text: "Transcript" });
+  let last: number | null = null;
+  for (const g of segs) {
+    const c = a?.chapters.find((x) => x.startSegment === g.id);
+    if (c) {
+      blocks.push({ kind: "heading", level: 3, text: o.timestamps ? `${c.title} (${t(c.start)})` : c.title });
+      last = null;
+    }
+    const name = who(g);
+    if (name && g.speaker !== last) {
+      blocks.push({ kind: "speaker", name });
+      last = g.speaker ?? null;
+    }
+    blocks.push({
+      kind: "para",
+      runs: [...(o.timestamps ? [{ text: t(g.start), style: "muted" as const }, { text: " ", style: "plain" as const }] : []), { text: g.text.trim(), style: "plain" }],
+    });
+  }
+  const meta = [s.rec.durationSec ? t(s.rec.durationSec) : null, s.rec.createdAt.slice(0, 10)].filter(Boolean).join(" · ");
+  const doc = { title: s.rec.title, meta, rtl: segs.filter((g) => containsPersian(g.text)).length * 2 > segs.length, blocks };
+  if (format === "docx" || format === "pdf") return { ...base, kind: "document", doc };
+  const out = [`# ${doc.title}`, `*${meta}*`];
+  for (const b of blocks) {
+    const runs = (r: ExportRun[]) => r.map((x) => (x.style === "muted" ? `[${x.text}]` : x.style === "bold" ? `**${x.text}**` : x.text)).join("");
+    if (b.kind === "heading") out.push(`${"#".repeat(b.level)} ${b.text}`);
+    else if (b.kind === "speaker") out.push(`**${b.name}:**`);
+    else if (b.kind === "para") out.push(runs(b.runs));
+    else out.push(`- ${b.task ? "[ ] " : ""}${runs(b.runs)}`);
+  }
+  return text(out.join("\n\n") + "\n");
 }
 
 function getRec(id: string): RecState {
@@ -1224,8 +1328,15 @@ export const handlers: Record<string, Handler> = {
     const format = str(args, "format") as ExportFormat;
     str(args, "path");
     if (!s.segments.length) throw new Error("There's no transcript to export yet.");
-    if (!["txt", "srt", "vtt", "json", "md"].includes(format)) throw new Error(`Unknown format ${format}`);
-    await sleep(250);
+    if (!EXPORT_FORMATS.includes(format)) throw new Error(`Unknown format ${format}`);
+    await sleep(format === "pdf" || format === "docx" ? 600 : 250);
+  },
+  preview_export: async (args) => {
+    const s = getRec(str(args, "id"));
+    const format = str(args, "format") as ExportFormat;
+    if (!EXPORT_FORMATS.includes(format)) throw new Error(`Unknown format ${format}`);
+    await sleep(60);
+    return mockExportPreview(s, format, (args.options ?? {}) as ExportOptions, num(args, "limit", Infinity));
   },
 
   // ---- notes

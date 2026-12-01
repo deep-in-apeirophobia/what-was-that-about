@@ -506,4 +506,40 @@ export interface LlmStreamEvent {
   reset?: boolean;
 }
 
-export type ExportFormat = "txt" | "srt" | "vtt" | "json" | "md";
+export type ExportFormat = "txt" | "md" | "docx" | "pdf" | "srt" | "vtt" | "csv" | "json";
+
+/** What goes into an export. Formats ignore options that don't apply to them. */
+export interface ExportOptions {
+  timestamps: boolean;
+  /** Speaker names, once speakers were detected. */
+  speakers: boolean;
+  /** AI summary, key points, action items and chapter headings. */
+  analysis: boolean;
+  notes: boolean;
+}
+
+/** Word and PDF exports are built from this; the export dialog previews it. */
+export interface ExportDoc {
+  title: string;
+  meta: string;
+  /** Most of the transcript reads right to left. */
+  rtl: boolean;
+  blocks: ExportBlock[];
+}
+
+export interface ExportRun {
+  text: string;
+  style: "plain" | "muted" | "bold";
+}
+
+export type ExportBlock =
+  | { kind: "heading"; level: number; text: string }
+  | { kind: "speaker"; name: string }
+  | { kind: "para"; runs: ExportRun[] }
+  | { kind: "item"; runs: ExportRun[]; task: boolean };
+
+/** The first `shown` of `total` segments of an export. */
+export type ExportPreview = { shown: number; total: number } & (
+  | { kind: "text"; text: string }
+  | { kind: "document"; doc: ExportDoc }
+);
