@@ -18,7 +18,8 @@ const CHAPTER_TINTS = [
 
 const LABEL_STYLE = [
   'font: 500 10.5px/1.5 "Inter Variable", "Vazirmatn", system-ui, sans-serif',
-  "padding: 0 6px",
+  // ~22px tall: a comfortable target without hiding much of the wave.
+  "padding: 3px 7px",
   "margin: 2px",
   "border-radius: 4px",
   "background: var(--surface)",
@@ -36,21 +37,44 @@ const LABEL_STYLE = [
   "text-align: start",
 ].join(";");
 
-// A dot at the bottom of the waveform (chapter labels sit at the top), centered on the
-// 2px marker line. Region content is positioned against the line's padding box.
+// A 22px transparent hit area at the bottom of the waveform (chapter labels sit at the
+// top), centered on the 2px marker line, with the visible 10px dot inside it. Region
+// content is positioned against the line's padding box.
 const PIN_STYLE = [
   "position: absolute",
-  "bottom: 1px",
-  "left: -6px",
-  "width: 10px",
-  "height: 10px",
+  "bottom: -5px",
+  "left: -12px",
+  "width: 22px",
+  "height: 22px",
   "border-radius: 50%",
-  "box-shadow: 0 0 0 1.5px var(--surface), 0 1px 2px rgb(0 0 0 / 0.25)",
+  "display: flex",
+  "align-items: center",
+  "justify-content: center",
+  "background: transparent",
   "pointer-events: auto",
   "cursor: pointer",
   "border: 0",
   "padding: 0",
 ].join(";");
+const DOT_STYLE = [
+  "width: 10px",
+  "height: 10px",
+  "border-radius: 50%",
+  "box-shadow: 0 0 0 1.5px var(--surface), 0 1px 2px rgb(0 0 0 / 0.25)",
+  "pointer-events: none",
+].join(";");
+
+/** Page CSS doesn't reach wavesurfer's shadow root; give its buttons a visible focus ring. */
+const FOCUS_CSS = "button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}";
+function addFocusStyle(container: HTMLElement): void {
+  const host = container.firstElementChild;
+  const root = host?.shadowRoot;
+  if (!root || root.querySelector("style[data-wwta-focus]")) return;
+  const style = document.createElement("style");
+  style.dataset.wwtaFocus = "";
+  style.textContent = FOCUS_CSS;
+  root.appendChild(style);
+}
 
 function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -100,7 +124,10 @@ function drawNotes(regions: Regions, notes: readonly Note[], previous: readonly 
     const color = noteColor(n.color);
     const pin = document.createElement("button");
     pin.type = "button";
-    pin.style.cssText = `${PIN_STYLE};background:${color}`;
+    pin.style.cssText = PIN_STYLE;
+    const dot = document.createElement("span");
+    dot.style.cssText = `${DOT_STYLE};background:${color}`;
+    pin.appendChild(dot);
     pin.title = `${formatTimeRange(n.start, n.end)} · ${notePreview(n.body, 90)}`;
     pin.setAttribute("aria-label", `Note at ${formatTimeRange(n.start, n.end)}: ${notePreview(n.body, 90)}`);
     // Keep wavesurfer's drag-to-seek from starting under the pin.
@@ -173,6 +200,7 @@ export function Waveform({
     });
     ws.current = instance;
     regions.current = plugin;
+    addFocusStyle(container.current);
     instance.on("interaction", (t) => usePlayer.setState({ time: t }));
     const draw = () => {
       chapterRegions.current = drawChapters(plugin, chaptersRef.current, chapterRegions.current);

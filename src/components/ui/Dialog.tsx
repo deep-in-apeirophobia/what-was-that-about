@@ -24,6 +24,8 @@ export interface DialogProps {
   /** Position near the top (command palette style) instead of centred. */
   top?: boolean;
   initialFocus?: React.RefObject<HTMLElement | null>;
+  /** Id of the element that names the dialog, for bare dialogs with their own heading. */
+  labelledBy?: string;
 }
 
 const SIZES = {
@@ -46,6 +48,7 @@ export function Dialog({
   className,
   top,
   initialFocus,
+  labelledBy,
 }: DialogProps) {
   const panel = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -108,7 +111,8 @@ export function Dialog({
         ref={panel}
         role="dialog"
         aria-modal="true"
-        aria-label={typeof title === "string" ? title : undefined}
+        aria-label={!labelledBy && typeof title === "string" ? title : undefined}
+        aria-labelledby={labelledBy}
         tabIndex={-1}
         className={clsx(
           "relative flex w-full flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop animate-pop-in outline-none",

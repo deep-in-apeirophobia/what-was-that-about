@@ -100,7 +100,7 @@ function ModelStep({ onNext }: { onNext: () => void }) {
     <div className="space-y-4">
       <p className="text-[13px] leading-relaxed text-muted">
         Transcription runs entirely on this computer. Pick a speech model to download — you can add the other one later from{" "}
-        <b className="font-medium text-fg">Models</b>.
+        <b className="font-medium text-fg">Settings → Speech models</b>.
         {system && (
           <>
             {" "}
@@ -329,14 +329,16 @@ export function Onboarding() {
   };
 
   return (
-    <Dialog open={open} onClose={close} size="lg" bare>
+    <Dialog open={open} onClose={close} size="lg" bare labelledBy="onboarding-title">
       <div className="flex flex-col">
         <div className="flex items-center gap-3 border-b border-line px-6 py-4">
           <div className="flex size-9 items-center justify-center rounded-xl bg-accent-solid text-accent-fg">
             <AudioLines className="size-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <h2 className="text-[15px] font-semibold">Welcome to What Was That About</h2>
+            <h2 id="onboarding-title" className="text-[15px] font-semibold">
+              Welcome to What Was That About
+            </h2>
             <p className="text-[12.5px] text-muted">Transcribe Persian audio, then search it, skim it and ask it questions.</p>
           </div>
           <Button variant="ghost" size="sm" onClick={close}>

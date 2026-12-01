@@ -13,6 +13,11 @@ import { RecordingHeader } from "../components/recording/RecordingHeader";
 import { SidePanel } from "../components/recording/SidePanel";
 import { Transcript } from "../components/recording/Transcript";
 
+function hasTextSelection(): boolean {
+  const sel = window.getSelection();
+  return !!sel && !sel.isCollapsed && sel.toString().trim().length > 0;
+}
+
 const CONTROLS =
   "button, a[href], select, input, [role=button], [role=menuitem], [role=menuitemcheckbox], [role=switch], [role=radio], [role=option], [role=checkbox], [role=tab]";
 
@@ -44,6 +49,8 @@ function usePlayerShortcuts() {
         player.toggle();
       } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         if (t instanceof HTMLElement && t.closest("[role=tablist], [role=radiogroup], [role=menu], [role=slider], input[type=range]")) return;
+        // Shift+arrows extend a text selection that's already started (caret browsing).
+        if (e.shiftKey && hasTextSelection()) return;
         e.preventDefault();
         const forward = e.key === "ArrowRight";
         if (e.shiftKey) {

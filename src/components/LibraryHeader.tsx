@@ -1,13 +1,12 @@
 import type { ReactNode } from "react";
 import clsx from "clsx";
-import { ChevronDown, Link2, Plus, Search } from "lucide-react";
-import { MOD, pickAudioFiles } from "../lib/platform";
+import { ChevronDown, Link2, Plus } from "lucide-react";
+import { pickAudioFiles } from "../lib/platform";
 import { useApp, type Route } from "../store/app";
 import { useLibrary } from "../store/library";
 import { attempt } from "../store/toasts";
 import { Button } from "./ui/Button";
 import { Menu } from "./ui/Menu";
-import { Kbd } from "./ui/misc";
 
 export async function importViaDialog(): Promise<void> {
   const paths = await attempt("Couldn't open the file picker", () => pickAudioFiles());
@@ -52,15 +51,10 @@ export function ImportButton() {
 export function LibraryHeader({ actions }: { actions?: ReactNode }) {
   const route = useApp((s) => s.route);
   const navigate = useApp((s) => s.navigate);
-  const setSearchOpen = useApp((s) => s.setSearchOpen);
   return (
     <header className="border-b border-line px-6 pt-3.5">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="mr-auto text-[17px] font-semibold">Library</h1>
-        <Button icon={<Search className="size-3.5" />} onClick={() => setSearchOpen(true)} title={`Search everything (${MOD}+K)`}>
-          Search
-          <Kbd className="ml-1">{MOD}K</Kbd>
-        </Button>
         <ImportButton />
       </div>
       <div className="mt-2 flex flex-wrap items-end gap-3">

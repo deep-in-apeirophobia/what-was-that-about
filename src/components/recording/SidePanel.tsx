@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { X } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { scopeKey, useChats } from "../../store/chat";
 import { useRecording, type PanelTab } from "../../store/recording";
 import { AskTab } from "./AskTab";
@@ -8,14 +8,38 @@ import { NotesTab } from "./NotesTab";
 import { OverviewTab } from "./OverviewTab";
 import { RelatedTab } from "./RelatedTab";
 
-const BASE_TABS: { id: PanelTab; label: string }[] = [
+const TABS: { id: PanelTab; label: string }[] = [
   { id: "ask", label: "Ask AI" },
   { id: "notes", label: "Notes" },
   { id: "overview", label: "Summary" },
   { id: "docs", label: "Docs" },
 ];
-// "Related" only exists while the user is looking at related moments for a sentence.
-const RELATED_TAB = { id: "related" as PanelTab, label: "Related" };
+
+const ASIDE = "flex w-[340px] shrink-0 flex-col border-l border-line bg-surface/60 xl:w-[400px] 2xl:w-[440px]";
+
+/** "Find related" takes over the panel until the user goes back; it is not a tab. */
+function RelatedView() {
+  const closeRelated = useRecording((s) => s.closeRelated);
+  const back = useRecording((s) => TABS.find((t) => t.id === s.relatedReturnTab)?.label ?? "Ask AI");
+  return (
+    <aside className={ASIDE} aria-label="Related moments">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-2">
+        <button
+          type="button"
+          onClick={closeRelated}
+          className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg"
+        >
+          <ArrowLeft className="size-3.5" />
+          Back to {back}
+        </button>
+        <span className="ml-auto pr-2 text-[12.5px] font-semibold">Related moments</span>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <RelatedTab />
+      </div>
+    </aside>
+  );
+}
 
 export function SidePanel() {
   const tab = useRecording((s) => s.tab);
@@ -27,29 +51,30 @@ export function SidePanel() {
   const threadCount = loadedThreads ?? detailThreads;
   const noteCount = useRecording((s) => s.detail?.notes.length ?? 0);
   const hasRelated = useRecording((s) => !!s.related);
-  const closeRelated = useRecording((s) => s.closeRelated);
-  const TABS = hasRelated ? [...BASE_TABS, RELATED_TAB] : BASE_TABS;
+
+  if (tab === "related" && hasRelated) return <RelatedView />;
+  const current = tab === "related" ? "ask" : tab;
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     e.preventDefault();
     e.stopPropagation();
-    const i = TABS.findIndex((t) => t.id === tab);
+    const i = TABS.findIndex((t) => t.id === current);
     const next = TABS[(i + (e.key === "ArrowRight" ? 1 : -1) + TABS.length) % TABS.length];
     setTab(next.id);
     document.getElementById(`panel-tab-${next.id}`)?.focus();
   };
 
   return (
-    <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-surface/60 xl:w-[400px] 2xl:w-[440px]" aria-label="Recording details">
+    <aside className={ASIDE} aria-label="Recording details">
       <div
         role="tablist"
         aria-label="Panels"
-        className="flex h-10 shrink-0 items-stretch overflow-x-auto border-b border-line px-2 [scrollbar-width:none] xl:gap-0.5"
+        className="flex h-10 shrink-0 items-stretch border-b border-line px-2 xl:gap-0.5"
         onKeyDown={onKeyDown}
       >
         {TABS.map((t) => {
-          const selected = t.id === tab;
+          const selected = t.id === current;
           const count = t.id === "docs" ? docCount : t.id === "ask" ? threadCount : t.id === "notes" ? noteCount : 0;
           return (
             <button
@@ -68,36 +93,21 @@ export function SidePanel() {
             >
               {t.label}
               {count > 0 && <span className="rounded bg-sunken px-1 text-[10.5px] text-faint tabular-nums">{count}</span>}
-              {t.id === "related" && (
-                // Mouse shortcut; the panel itself has a real "Close" button for keyboards.
-                <span
-                  aria-hidden
-                  title="Close"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeRelated();
-                  }}
-                  className="-mr-1 ml-0.5 rounded p-0.5 text-faint hover:bg-hover hover:text-fg"
-                >
-                  <X className="size-3" />
-                </span>
-              )}
               {selected && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent" />}
             </button>
           );
         })}
       </div>
       <div
-        id={`panel-${tab}`}
+        id={`panel-${current}`}
         role="tabpanel"
-        aria-labelledby={`panel-tab-${tab}`}
-        className={clsx("min-h-0 flex-1", tab === "ask" ? "flex flex-col" : "overflow-y-auto")}
+        aria-labelledby={`panel-tab-${current}`}
+        className={clsx("min-h-0 flex-1", current === "ask" ? "flex flex-col" : "overflow-y-auto")}
       >
-        {tab === "overview" && <OverviewTab />}
-        {tab === "notes" && <NotesTab />}
-        {tab === "ask" && <AskTab />}
-        {tab === "docs" && <DocsTab />}
-        {tab === "related" && hasRelated && <RelatedTab />}
+        {current === "overview" && <OverviewTab />}
+        {current === "notes" && <NotesTab />}
+        {current === "ask" && <AskTab />}
+        {current === "docs" && <DocsTab />}
       </div>
     </aside>
   );

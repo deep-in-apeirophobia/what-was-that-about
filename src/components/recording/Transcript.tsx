@@ -16,7 +16,8 @@ import { FONT_SIZES, useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { attempt, toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
-import { Spinner } from "../ui/misc";
+import { Kbd, Spinner } from "../ui/misc";
+import { isOverlayOpen } from "../ui/Dialog";
 import { NoteComposer } from "../notes/NoteComposer";
 import { NoteCard } from "../notes/NoteCard";
 import { NO_RANGES, SegmentRow, type SegmentHandlers } from "./SegmentRow";
@@ -462,6 +463,24 @@ export function Transcript() {
     if (span) useRecording.getState().startNote({ start: span.start, end: span.end, anchorSegmentId: span.lastId });
   };
 
+  // N: add a note to the selected text, or else to the sentence that's playing.
+  const noteKey = useRef<() => void>(() => {});
+  noteKey.current = () => {
+    if (selAction) return addNoteFromSelection();
+    const seg = segments[activeIndex >= 0 ? activeIndex : 0];
+    if (seg) useRecording.getState().startNote({ start: seg.start, end: seg.end, anchorSegmentId: seg.id });
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key.toLowerCase() !== "n" || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isTypingTarget(e.target) || isOverlayOpen()) return;
+      e.preventDefault();
+      noteKey.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const handlers = useMemo<SegmentHandlers>(
     () => ({
       play: (seg: Segment) => {
@@ -680,6 +699,7 @@ export function Transcript() {
                 <StickyNote className="size-3.5 text-accent" aria-hidden />
                 Add note
                 {selSpan && <span className="text-faint tabular-nums">· {formatTimeRange(selSpan.start, selSpan.end)}</span>}
+                <Kbd className="ms-1">N</Kbd>
               </button>
             )}
           </div>

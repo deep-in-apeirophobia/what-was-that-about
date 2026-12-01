@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Sparkles, X } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { formatTime } from "../../lib/format";
 import type { SearchHit } from "../../lib/types";
 import { useApp } from "../../store/app";
@@ -73,21 +73,13 @@ function HitRow({ hit, currentId }: { hit: SearchHit; currentId: string }) {
 export function RelatedTab() {
   const related = useRecording((s) => s.related);
   const id = useRecording((s) => s.id)!;
-  const closeRelated = useRecording((s) => s.closeRelated);
 
   if (!related) return null;
 
   return (
     <div>
       <SemanticSearchOffer />
-      <PanelSection
-        title="Related to"
-        action={
-          <Button size="sm" variant="ghost" icon={<X className="size-3" />} onClick={closeRelated}>
-            Close
-          </Button>
-        }
-      >
+      <PanelSection title="Related to">
         <button
           type="button"
           onClick={() => seekToSegment(related.segmentId, true)}

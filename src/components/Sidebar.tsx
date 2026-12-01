@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import clsx from "clsx";
-import { ArrowDownToLine, AudioLines, CircleHelp, Library, MessagesSquare, PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
+import { ArrowDownToLine, AudioLines, CircleHelp, Library, MessagesSquare, PanelLeftClose, PanelLeftOpen, Search, Settings } from "lucide-react";
 import { formatDate, formatDuration } from "../lib/format";
 import { isTauri } from "../lib/api";
+import { MOD } from "../lib/platform";
 import { selectSidebarCollapsed, useApp, type Route } from "../store/app";
 import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
@@ -125,6 +126,7 @@ export function Sidebar() {
   const route = useApp((s) => s.route);
   const navigate = useApp((s) => s.navigate);
   const setShortcutsOpen = useApp((s) => s.setShortcutsOpen);
+  const setSearchOpen = useApp((s) => s.setSearchOpen);
   const models = useModels((s) => s.models);
   const modelsLoaded = useModels((s) => s.loaded);
   const installing = useModels((s) => Object.keys(s.progress).length > 0);
@@ -190,6 +192,9 @@ export function Sidebar() {
         </button>
         <div className={clsx("flex items-center gap-1", collapsed ? "flex-col" : "ml-auto")}>
           <UpdateReady collapsed={collapsed} />
+          <IconButton label={`Search all recordings (${MOD}+K)`} onClick={() => setSearchOpen(true)} size="sm">
+            <Search className="size-4" />
+          </IconButton>
           <IconButton label="Keyboard shortcuts (?)" onClick={() => setShortcutsOpen(true)} size="sm">
             <CircleHelp className="size-4" />
           </IconButton>
