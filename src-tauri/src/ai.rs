@@ -260,7 +260,7 @@ impl<'a> Ai<'a> {
         let s = app.state::<AppState>().settings();
         Ok(Self {
             app,
-            client: llm::Client::new(&s.openrouter_api_key)?,
+            client: llm::Client::new(&s.openrouter_api_key)?.with_effort(&s.llm_effort),
             model: s.llm_model,
             job,
             usage: Mutex::new(None),

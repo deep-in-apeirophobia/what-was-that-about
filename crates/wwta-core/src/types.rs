@@ -422,6 +422,9 @@ pub struct TagSummary {
 pub struct Settings {
     pub openrouter_api_key: String,
     pub llm_model: String,
+    /// Reasoning effort sent with chat model requests: "default" (the model's own),
+    /// "low", "medium" or "high".
+    pub llm_effort: String,
     pub embedding_model: String,
     /// "auto" | "en" | "fa"
     pub ai_language: String,
@@ -452,6 +455,7 @@ impl Default for Settings {
         Self {
             openrouter_api_key: String::new(),
             llm_model: "deepseek/deepseek-v4-flash".into(),
+            llm_effort: "default".into(),
             embedding_model: "baai/bge-m3".into(),
             ai_language: "auto".into(),
             default_model_id: "shenava-koochik".into(),
@@ -519,6 +523,9 @@ pub struct LlmModelInfo {
     /// Takes tool definitions, which Ask and Docs need.
     #[serde(default)]
     pub tools: bool,
+    /// Takes a reasoning effort.
+    #[serde(default)]
+    pub reasoning: bool,
 }
 
 impl LlmModelInfo {

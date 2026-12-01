@@ -20,11 +20,14 @@ interface LibraryState {
   progress: Record<string, ProgressInfo>;
   /** AI transcript fixes started from this window, by recording id. */
   fixing: Record<string, FixingInfo>;
+  /** AI analyses (including the fix that runs first) started from this window, by recording id. */
+  analyzing: Record<string, true>;
   refresh: () => Promise<void>;
   upsert: (r: Recording) => void;
   remove: (id: string) => void;
   applyProgress: (p: TranscriptionProgress) => void;
   setFixing: (id: string, info: FixingInfo | null) => void;
+  setAnalyzing: (id: string, on: boolean) => void;
   applyFixProgress: (p: FixProgress) => void;
   importPaths: (paths: string[]) => Promise<Recording[]>;
   importLink: (url: string) => Promise<Recording | null>;
@@ -38,6 +41,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   loaded: false,
   progress: {},
   fixing: {},
+  analyzing: {},
 
   refresh: async () => {
     const list = await attempt("Couldn't load your library", () => api.listRecordings());
@@ -88,6 +92,14 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       if (info) fixing[id] = info;
       else delete fixing[id];
       return { fixing };
+    }),
+
+  setAnalyzing: (id, on) =>
+    set((s) => {
+      const analyzing = { ...s.analyzing };
+      if (on) analyzing[id] = true;
+      else delete analyzing[id];
+      return { analyzing };
     }),
 
   applyFixProgress: (p) => {

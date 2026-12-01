@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronUp, Crosshair, Highlighter, Search, StickyNote, Tag as TagIcon, WandSparkles, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Crosshair, Highlighter, Search, StickyNote, Tag as TagIcon, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatTime, pluralize } from "../../lib/format";
 import { layoutNotes, spanOfSegments } from "../../lib/notes";
@@ -12,14 +12,13 @@ import { MOD } from "../../lib/platform";
 import { useLibrary } from "../../store/library";
 import { usePlayer } from "../../store/player";
 import { FONT_SIZES, useRecording } from "../../store/recording";
-import { hasApiKey, useSettings } from "../../store/settings";
 import { attempt, toast } from "../../store/toasts";
-import { Button, IconButton } from "../ui/Button";
+import { IconButton } from "../ui/Button";
 import { Spinner } from "../ui/misc";
 import { NoteComposer } from "../notes/NoteComposer";
 import { NoteCard } from "../notes/NoteCard";
 import { NO_RANGES, SegmentRow, type SegmentHandlers } from "./SegmentRow";
-import { cancelFixTranscript, copyMomentLink, fixTranscript, goToNote, revertTranscriptFixes, seekToSegment } from "./actions";
+import { cancelFixTranscript, copyMomentLink, goToNote, revertTranscriptFixes, seekToSegment } from "./actions";
 import { DecodePanel, TranscribeCta, TranscriptionErrorCard, TranscriptionProgressCard } from "./StatusPanels";
 
 function FindBar({
@@ -211,36 +210,18 @@ function FixTooltip({ container }: { container: React.RefObject<HTMLElement | nu
   );
 }
 
-/** Run the AI fix, or show its progress with a stop button. */
-function FixControls({ recordingId, canFix }: { recordingId: string; canFix: boolean }) {
+/** Progress of a running AI fix, with a stop button. Fixes start from the Analyze button. */
+function FixProgress({ recordingId }: { recordingId: string }) {
   const fixing = useLibrary((s) => s.fixing[recordingId]);
-  const keyOk = useSettings((s) => hasApiKey(s.settings));
-  if (fixing) {
-    return (
-      <span className="flex items-center gap-1 text-[12px] text-muted" aria-live="polite">
-        <Spinner className="size-3.5" />
-        <span className="tabular-nums">Fixing{fixing.total ? ` ${fixing.done}/${fixing.total}` : "…"}</span>
-        <IconButton label="Stop fixing (keeps the corrections made so far)" size="xs" onClick={() => void cancelFixTranscript(recordingId)}>
-          <X className="size-3.5" />
-        </IconButton>
-      </span>
-    );
-  }
+  if (!fixing) return null;
   return (
-    <Button
-      size="sm"
-      variant="ghost"
-      icon={<WandSparkles className="size-3.5" />}
-      disabled={!canFix || !keyOk}
-      title={
-        keyOk
-          ? "Correct speech recognition errors with the AI model. The recognized text is kept: hover a fix to see it."
-          : "Add an OpenRouter key in Settings first"
-      }
-      onClick={() => void fixTranscript(recordingId)}
-    >
-      Fix with AI
-    </Button>
+    <span className="flex items-center gap-1 text-[12px] text-muted" aria-live="polite">
+      <Spinner className="size-3.5" />
+      <span className="tabular-nums">Fixing{fixing.total ? ` ${fixing.done}/${fixing.total}` : "…"}</span>
+      <IconButton label="Stop fixing (keeps the corrections made so far)" size="xs" onClick={() => void cancelFixTranscript(recordingId)}>
+        <X className="size-3.5" />
+      </IconButton>
+    </span>
   );
 }
 
@@ -544,7 +525,7 @@ export function Transcript() {
           </span>
         )}
         <div className="ml-auto flex items-center gap-0.5">
-          {hasText && <FixControls recordingId={recording.id} canFix={recording.status === "ready"} />}
+          {hasText && <FixProgress recordingId={recording.id} />}
           {fixedCount > 0 && (
             <IconButton
               label={highlightFixes ? "Hide AI fix highlights" : "Highlight AI fixes"}

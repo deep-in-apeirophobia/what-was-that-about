@@ -356,6 +356,7 @@ pub struct Client {
     http: reqwest::Client,
     key: String,
     base: String,
+    effort: Option<String>,
 }
 
 impl Client {
@@ -378,7 +379,24 @@ impl Client {
             http,
             key: key.trim().to_string(),
             base: base.trim_end_matches('/').to_string(),
+            effort: None,
         })
+    }
+
+    /// Ask chat requests for this reasoning effort; "default" (or empty) leaves it to the model.
+    pub fn with_effort(mut self, effort: &str) -> Self {
+        let e = effort.trim();
+        self.effort = (!e.is_empty() && e != "default").then(|| e.to_string());
+        self
+    }
+
+    /// The `reasoning` request object: the effort, if set, plus `extra`.
+    fn reasoning(&self, extra: Value) -> Option<Value> {
+        let mut r = extra;
+        if let Some(e) = &self.effort {
+            r["effort"] = e.as_str().into();
+        }
+        (r.as_object().is_some_and(|o| !o.is_empty())).then_some(r)
     }
 
     fn req(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
@@ -436,7 +454,7 @@ impl Client {
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": 0.2,
-            "reasoning": { "exclude": true },
+            "reasoning": self.reasoning(json!({ "exclude": true })),
             "usage": { "include": true },
         });
         if json_mode {
@@ -478,6 +496,9 @@ impl Client {
             // hiding them doesn't save tokens (only `delta.content` is shown)
             "usage": { "include": true },
         });
+        if let Some(r) = self.reasoning(json!({})) {
+            body["reasoning"] = r;
+        }
         if !req.tools.is_empty() {
             body["tools"] = req.tools.into();
             if let Some(choice) = req.tool_choice {
@@ -610,6 +631,9 @@ pub async fn list_models() -> Result<Vec<LlmModelInfo>> {
             tools: m["supported_parameters"]
                 .as_array()
                 .is_none_or(|a| a.iter().any(|x| x == "tools")),
+            reasoning: m["supported_parameters"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|x| x == "reasoning")),
         })
         .filter(|m| !m.id.is_empty())
         .collect();
@@ -1357,7 +1381,23 @@ mod tests {
             input_modalities: modalities.iter().map(|m| m.to_string()).collect(),
             created: Some(created),
             tools: true,
+            reasoning: false,
         }
+    }
+
+    #[test]
+    fn sends_a_reasoning_effort_only_when_one_is_chosen() {
+        let c = Client::with_base("key", "http://localhost").unwrap();
+        let exclude = serde_json::json!({ "exclude": true });
+        assert_eq!(c.reasoning(exclude.clone()), Some(exclude));
+        assert_eq!(c.reasoning(serde_json::json!({})), None);
+        let c = c.with_effort("default");
+        assert_eq!(c.reasoning(serde_json::json!({})), None);
+        let c = c.with_effort("high");
+        assert_eq!(
+            c.reasoning(serde_json::json!({ "exclude": true })),
+            Some(serde_json::json!({ "exclude": true, "effort": "high" }))
+        );
     }
 
     #[test]
