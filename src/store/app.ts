@@ -21,6 +21,7 @@ export interface SeekRequest {
 
 const LS = {
   sidebar: "wwta.sidebarCollapsed",
+  panel: "wwta.recordingPanelHidden",
   onboarding: "wwta.onboardingDismissed",
 };
 
@@ -41,7 +42,13 @@ function writeBool(key: string, v: boolean): void {
 
 interface AppState {
   route: Route;
+  /** The user's choice for wide windows (persisted). */
   sidebarCollapsed: boolean;
+  /** Window narrower than the breakpoint: the sidebar is collapsed unless opened. */
+  narrow: boolean;
+  narrowSidebarOpen: boolean;
+  /** The recording's side panel (Ask AI, Notes, …) is hidden (persisted). */
+  panelHidden: boolean;
   searchOpen: boolean;
   shortcutsOpen: boolean;
   linkDialogOpen: boolean;
@@ -58,6 +65,8 @@ interface AppState {
   openRecording: (id: string, seek?: Omit<SeekRequest, "recordingId" | "nonce">) => void;
   takeSeek: (recordingId: string) => SeekRequest | null;
   toggleSidebar: () => void;
+  setNarrow: (narrow: boolean) => void;
+  togglePanel: () => void;
   setSearchOpen: (open: boolean) => void;
   setLinkDialogOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
@@ -73,6 +82,9 @@ let nonce = 0;
 export const useApp = create<AppState>((set, get) => ({
   route: { name: "library" },
   sidebarCollapsed: readBool(LS.sidebar),
+  narrow: false,
+  narrowSidebarOpen: false,
+  panelHidden: readBool(LS.panel),
   searchOpen: false,
   linkDialogOpen: false,
   shortcutsOpen: false,
@@ -96,8 +108,15 @@ export const useApp = create<AppState>((set, get) => ({
   },
   toggleSidebar: () =>
     set((s) => {
+      if (s.narrow) return { narrowSidebarOpen: !s.narrowSidebarOpen };
       writeBool(LS.sidebar, !s.sidebarCollapsed);
       return { sidebarCollapsed: !s.sidebarCollapsed };
+    }),
+  setNarrow: (narrow) => set((s) => (s.narrow === narrow ? s : { narrow, narrowSidebarOpen: false })),
+  togglePanel: () =>
+    set((s) => {
+      writeBool(LS.panel, !s.panelHidden);
+      return { panelHidden: !s.panelHidden };
     }),
   setSearchOpen: (searchOpen) => set({ searchOpen }),
   setLinkDialogOpen: (linkDialogOpen) => set({ linkDialogOpen }),
@@ -116,3 +135,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
   setDark: (dark) => set({ dark }),
 }));
+
+/** Whether the sidebar is shown collapsed right now. */
+export const selectSidebarCollapsed = (s: Pick<AppState, "narrow" | "narrowSidebarOpen" | "sidebarCollapsed">): boolean =>
+  s.narrow ? !s.narrowSidebarOpen : s.sidebarCollapsed;

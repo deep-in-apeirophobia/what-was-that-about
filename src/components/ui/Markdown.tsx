@@ -37,7 +37,7 @@ function MarkdownImpl({ content, className, onCite, renderCite }: MarkdownProps)
               dir="ltr"
               onClick={() => onCite(cite)}
               className="mx-0.5 inline-flex h-[18px] -translate-y-px items-center rounded-md bg-accent-soft px-1.5 align-middle text-[11px] font-semibold text-accent tabular-nums no-underline transition hover:brightness-95 dark:hover:brightness-125"
-              title="Play this part"
+              title="Play this moment"
             >
               {renderCite ? renderCite(cite, children) : children}
             </button>

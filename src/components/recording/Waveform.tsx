@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import WaveSurfer from "wavesurfer.js";
 import RegionsPlugin from "wavesurfer.js/dist/plugins/regions.esm.js";
-import { formatTimeRange } from "../../lib/format";
+import { formatTime, formatTimeRange } from "../../lib/format";
 import { noteColor, notePreview } from "../../lib/notes";
 import type { Chapter, Note, Waveform as WaveformData } from "../../lib/types";
 import { usePlayer } from "../../store/player";
@@ -31,6 +31,9 @@ const LABEL_STYLE = [
   "width: fit-content",
   "pointer-events: auto",
   "cursor: pointer",
+  "display: block",
+  "border: 0",
+  "text-align: start",
 ].join(";");
 
 // A dot at the bottom of the waveform (chapter labels sit at the top), centered on the
@@ -45,6 +48,8 @@ const PIN_STYLE = [
   "box-shadow: 0 0 0 1.5px var(--surface), 0 1px 2px rgb(0 0 0 / 0.25)",
   "pointer-events: auto",
   "cursor: pointer",
+  "border: 0",
+  "padding: 0",
 ].join(";");
 
 function cssVar(name: string): string {
@@ -61,10 +66,13 @@ function drawChapters(regions: Regions, chapters: readonly Chapter[], previous: 
   chapters.forEach((c, i) => {
     if (!(c.end > c.start)) return;
     // Wavesurfer renders inside a shadow root, so page CSS doesn't reach these.
-    const label = document.createElement("div");
+    // Buttons, so chapters can be reached and opened with the keyboard.
+    const label = document.createElement("button");
+    label.type = "button";
     label.style.cssText = LABEL_STYLE;
     label.textContent = c.title;
     label.title = c.title;
+    label.setAttribute("aria-label", `Chapter: ${c.title}, ${formatTime(c.start)}`);
     label.dir = "auto";
     label.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -90,9 +98,11 @@ function drawNotes(regions: Regions, notes: readonly Note[], previous: readonly 
   previous.forEach((r) => r.remove());
   return notes.map((n) => {
     const color = noteColor(n.color);
-    const pin = document.createElement("div");
+    const pin = document.createElement("button");
+    pin.type = "button";
     pin.style.cssText = `${PIN_STYLE};background:${color}`;
     pin.title = `${formatTimeRange(n.start, n.end)} · ${notePreview(n.body, 90)}`;
+    pin.setAttribute("aria-label", `Note at ${formatTimeRange(n.start, n.end)}: ${notePreview(n.body, 90)}`);
     // Keep wavesurfer's drag-to-seek from starting under the pin.
     pin.addEventListener("pointerdown", (e) => e.stopPropagation());
     pin.addEventListener("click", (e) => {

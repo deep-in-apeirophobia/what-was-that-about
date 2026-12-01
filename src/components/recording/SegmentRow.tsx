@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { Check, Copy, Link, Network, Pencil, Play, StickyNote, Undo2, X } from "lucide-react";
+import { Check, Copy, Link, MoreHorizontal, Network, Pencil, Play, StickyNote, Undo2, X } from "lucide-react";
 import { diffFix, segmentWordRanges, type FixPiece } from "../../lib/fixes";
 import { formatTime, pluralize } from "../../lib/format";
 import { noteColor } from "../../lib/notes";
@@ -9,6 +9,7 @@ import { splitByRanges } from "../../lib/text";
 import type { Note, Segment } from "../../lib/types";
 import { usePlayer } from "../../store/player";
 import { textareaClass } from "../ui/misc";
+import { Menu } from "../ui/Menu";
 
 export const NO_RANGES: [number, number][] = [];
 
@@ -291,49 +292,48 @@ function SegmentRowImpl({
       )}
 
       {!editing && (
+        // English UI chrome: always left-to-right, at the right edge of the row.
         <div
-          className="pointer-events-none absolute -top-3 end-3 z-[1] flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 opacity-0 shadow-card transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
+          dir="ltr"
+          className="pointer-events-none absolute -top-3 right-3 z-[1] flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 opacity-0 shadow-card transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
         >
-          <RowAction label="Play from here" onClick={() => handlers.play(seg)}>
-            <Play className="size-3.5" />
-          </RowAction>
-          <RowAction label="Copy sentence" onClick={() => handlers.copy(seg)}>
-            <Copy className="size-3.5" />
-          </RowAction>
-          <RowAction label="Find related moments" onClick={() => handlers.related(seg)}>
-            <Network className="size-3.5" />
-          </RowAction>
-          <RowAction label="Add note" onClick={() => handlers.addNote(seg)}>
+          <button
+            type="button"
+            onClick={() => handlers.addNote(seg)}
+            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-muted hover:bg-hover hover:text-fg"
+          >
             <StickyNote className="size-3.5" />
-          </RowAction>
-          <RowAction label="Copy link to this moment" onClick={() => handlers.copyLink(seg)}>
-            <Link className="size-3.5" />
-          </RowAction>
-          <RowAction label="Edit text" onClick={() => setEditing(seg.id)}>
-            <Pencil className="size-3.5" />
-          </RowAction>
-          {fixed && (
-            <RowAction label="Restore the original text (undo the AI fix)" onClick={() => handlers.restoreOriginal(seg)}>
-              <Undo2 className="size-3.5" />
-            </RowAction>
-          )}
+            Add note
+          </button>
+          <Menu
+            align="end"
+            items={[
+              { key: "play", label: "Play from here", icon: <Play className="size-3.5" />, onSelect: () => handlers.play(seg) },
+              { key: "related", label: "Find related moments", icon: <Network className="size-3.5" />, onSelect: () => handlers.related(seg) },
+              "separator",
+              { key: "copy", label: "Copy sentence", icon: <Copy className="size-3.5" />, onSelect: () => handlers.copy(seg) },
+              { key: "link", label: "Copy link to this moment", icon: <Link className="size-3.5" />, onSelect: () => handlers.copyLink(seg) },
+              "separator",
+              { key: "edit", label: "Edit text", icon: <Pencil className="size-3.5" />, onSelect: () => setEditing(seg.id) },
+              ...(fixed
+                ? [{ key: "restore", label: "Undo the AI fix", icon: <Undo2 className="size-3.5" />, onSelect: () => handlers.restoreOriginal(seg) }]
+                : []),
+            ]}
+            trigger={(p) => (
+              <button
+                {...p}
+                type="button"
+                aria-label="More actions for this sentence"
+                title="More actions"
+                className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"
+              >
+                <MoreHorizontal className="size-4" />
+              </button>
+            )}
+          />
         </div>
       )}
     </div>
-  );
-}
-
-function RowAction({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-      className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
-    >
-      {children}
-    </button>
   );
 }
 

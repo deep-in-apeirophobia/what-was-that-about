@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronUp, Crosshair, Highlighter, Search, StickyNote, Tag as TagIcon, WandSparkles, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Crosshair, Highlighter, PanelRight, Search, StickyNote, Tag as TagIcon, WandSparkles, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatTime, pluralize } from "../../lib/format";
 import { layoutNotes, spanOfSegments } from "../../lib/notes";
@@ -9,6 +9,7 @@ import { segmentIdsInRange } from "../../lib/selection";
 import { detectDirection, findMatches } from "../../lib/text";
 import type { Chapter, Note, Segment } from "../../lib/types";
 import { MOD } from "../../lib/platform";
+import { useApp } from "../../store/app";
 import { useLibrary } from "../../store/library";
 import { usePlayer } from "../../store/player";
 import { FONT_SIZES, useRecording } from "../../store/recording";
@@ -417,7 +418,7 @@ export function Transcript() {
       const rects = range.getClientRects();
       const last = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
       const box = content.getBoundingClientRect();
-      const x = Math.max(56, Math.min(box.width - 56, clientX - box.left));
+      const x = Math.max(100, Math.min(box.width - 100, clientX - box.left));
       setSelAction({ ids, x, y: last.bottom - box.top + 6 });
     });
   };
@@ -530,6 +531,8 @@ export function Transcript() {
     </NoteSlot>
   );
 
+  const panelHidden = useApp((s) => s.panelHidden);
+  const togglePanel = useApp((s) => s.togglePanel);
   const fontIdx = FONT_SIZES.indexOf(fontSize as (typeof FONT_SIZES)[number]);
   const running = recording.status === "queued" || recording.status === "transcribing";
 
@@ -581,6 +584,10 @@ export function Transcript() {
             disabled={fontIdx >= FONT_SIZES.length - 1}
           >
             <span className="text-[13px] font-semibold">A+</span>
+          </IconButton>
+          <div className="mx-1 h-4 w-px bg-line" />
+          <IconButton label={panelHidden ? "Show side panel" : "Hide side panel"} size="sm" active={!panelHidden} onClick={togglePanel}>
+            <PanelRight className="size-3.5" />
           </IconButton>
         </div>
       </div>

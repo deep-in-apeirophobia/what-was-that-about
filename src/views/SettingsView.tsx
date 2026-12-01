@@ -109,6 +109,7 @@ function ApiKeyField({ value, onSave }: { value: string; onSave: (v: string) => 
           Save
         </Button>
       </div>
+      {dirty && !result && <p className="text-[12px] text-warn">Not saved yet. Press Save or Enter to keep this key.</p>}
       {result && (
         <div className={clsx("rounded-lg px-3 py-2 text-[12.5px]", result.ok ? "bg-ok-soft text-ok" : "bg-danger-soft text-danger")}>
           {result.text}
@@ -132,6 +133,8 @@ function LlmPicker({ value, onChange }: { value: string; onChange: (id: string) 
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [custom, setCustom] = useState("");
+  // The full catalogue is for people who want something other than the quick picks.
+  const [browsing, setBrowsing] = useState(() => !QUICK_PICKS.includes(value));
 
   const load = () => {
     setError(null);
@@ -180,94 +183,102 @@ function LlmPicker({ value, onChange }: { value: string; onChange: (id: string) 
 
       {byId(value) && <p className="text-[11.5px] text-faint">{attachmentHint(byId(value)!)}</p>}
 
-      <div className="overflow-hidden rounded-lg border border-line">
-        <div className="relative border-b border-line">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-          <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Search OpenRouter models…"
-            aria-label="Search language models"
-            className="h-8 w-full bg-transparent pr-2.5 pl-8 text-[13px] outline-none placeholder:text-faint"
-          />
-        </div>
-        <div className="max-h-56 overflow-y-auto" role="listbox" aria-label="Language models">
-          {models == null ? (
-            <div className="flex justify-center py-5">
-              <Spinner />
+      {!browsing ? (
+        <button type="button" className="text-[12.5px] font-medium text-accent hover:underline" onClick={() => setBrowsing(true)}>
+          Choose another model…
+        </button>
+      ) : (
+        <>
+          <div className="overflow-hidden rounded-lg border border-line">
+            <div className="relative border-b border-line">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Search OpenRouter models…"
+                aria-label="Search language models"
+                className="h-8 w-full bg-transparent pr-2.5 pl-8 text-[13px] outline-none placeholder:text-faint"
+              />
             </div>
-          ) : error ? (
-            <div className="flex items-center justify-between gap-3 px-3 py-3 text-[12.5px] text-danger">
-              <span>Couldn't load the model list: {error}</span>
-              <Button size="sm" icon={<RefreshCw className="size-3" />} onClick={load}>
-                Retry
-              </Button>
+            <div className="max-h-56 overflow-y-auto" role="listbox" aria-label="Language models">
+              {models == null ? (
+                <div className="flex justify-center py-5">
+                  <Spinner />
+                </div>
+              ) : error ? (
+                <div className="flex items-center justify-between gap-3 px-3 py-3 text-[12.5px] text-danger">
+                  <span>Couldn't load the model list: {error}</span>
+                  <Button size="sm" icon={<RefreshCw className="size-3" />} onClick={load}>
+                    Retry
+                  </Button>
+                </div>
+              ) : visible.length === 0 ? (
+                <div className="px-3 py-4 text-center text-[12.5px] text-muted">No models match.</div>
+              ) : (
+                visible.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="option"
+                    aria-selected={m.id === value}
+                    onClick={() => onChange(m.id)}
+                    className={clsx(
+                      "flex w-full items-center gap-3 px-3 py-1.5 text-left text-[12.5px]",
+                      m.id === value ? "bg-accent-soft" : "hover:bg-hover",
+                    )}
+                  >
+                    <Check className={clsx("size-3.5 shrink-0 text-accent", m.id !== value && "invisible")} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate font-medium">{m.name}</span>
+                        {m.inputModalities?.includes("image") && (
+                          <ImageIcon className="size-3 shrink-0 text-faint" aria-label="Accepts images" />
+                        )}
+                        {m.inputModalities?.includes("audio") && (
+                          <AudioLines className="size-3 shrink-0 text-faint" aria-label="Accepts audio" />
+                        )}
+                      </span>
+                      <span className="block truncate font-mono text-[11px] text-faint">{m.id}</span>
+                    </span>
+                    <span className="shrink-0 text-right text-[11.5px] text-muted tabular-nums">
+                      {formatPrice(m.promptPrice)} / {formatPrice(m.completionPrice)}
+                      <span className="block text-[10.5px] text-faint">in / out per 1M</span>
+                    </span>
+                  </button>
+                ))
+              )}
             </div>
-          ) : visible.length === 0 ? (
-            <div className="px-3 py-4 text-center text-[12.5px] text-muted">No models match.</div>
-          ) : (
-            visible.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                role="option"
-                aria-selected={m.id === value}
-                onClick={() => onChange(m.id)}
-                className={clsx(
-                  "flex w-full items-center gap-3 px-3 py-1.5 text-left text-[12.5px]",
-                  m.id === value ? "bg-accent-soft" : "hover:bg-hover",
-                )}
-              >
-                <Check className={clsx("size-3.5 shrink-0 text-accent", m.id !== value && "invisible")} />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5">
-                    <span className="truncate font-medium">{m.name}</span>
-                    {m.inputModalities?.includes("image") && (
-                      <ImageIcon className="size-3 shrink-0 text-faint" aria-label="Accepts images" />
-                    )}
-                    {m.inputModalities?.includes("audio") && (
-                      <AudioLines className="size-3 shrink-0 text-faint" aria-label="Accepts audio" />
-                    )}
-                  </span>
-                  <span className="block truncate font-mono text-[11px] text-faint">{m.id}</span>
-                </span>
-                <span className="shrink-0 text-right text-[11.5px] text-muted tabular-nums">
-                  {formatPrice(m.promptPrice)} / {formatPrice(m.completionPrice)}
-                  <span className="block text-[10.5px] text-faint">in / out per 1M</span>
-                </span>
-              </button>
-            ))
-          )}
-        </div>
-      </div>
-      <div className="flex items-center gap-2">
-        <input
-          value={custom}
-          onChange={(e) => setCustom(e.target.value)}
-          placeholder="…or type any model id, e.g. vendor/model-name"
-          aria-label="Custom model id"
-          spellCheck={false}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && custom.trim()) {
-              onChange(custom.trim());
-              setCustom("");
-            }
-          }}
-          className={clsx(inputClass, "font-mono")}
-        />
-        <Button
-          disabled={!custom.trim()}
-          onClick={() => {
-            onChange(custom.trim());
-            setCustom("");
-          }}
-        >
-          Use
-        </Button>
-      </div>
-      <div className="text-[12px] text-muted">
-        Current: <span className="font-mono">{value}</span>
-      </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              value={custom}
+              onChange={(e) => setCustom(e.target.value)}
+              placeholder="…or type any model id, e.g. vendor/model-name"
+              aria-label="Custom model id"
+              spellCheck={false}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && custom.trim()) {
+                  onChange(custom.trim());
+                  setCustom("");
+                }
+              }}
+              className={clsx(inputClass, "font-mono")}
+            />
+            <Button
+              disabled={!custom.trim()}
+              onClick={() => {
+                onChange(custom.trim());
+                setCustom("");
+              }}
+            >
+              Use
+            </Button>
+          </div>
+          <div className="text-[12px] text-muted">
+            Current: <span className="font-mono">{value}</span>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -449,7 +460,7 @@ export function SettingsView() {
       <header className="flex items-center border-b border-line px-6 py-3.5">
         <div className="mr-auto">
           <h1 className="text-[17px] font-semibold">Settings</h1>
-          <p className="text-[12.5px] text-muted">Changes are saved automatically.</p>
+          <p className="text-[12.5px] text-muted">Changes take effect right away.</p>
         </div>
         <span className="flex items-center gap-1.5 text-[12px] text-faint" aria-live="polite">
           {saving ? (
@@ -496,15 +507,6 @@ export function SettingsView() {
             <Row label="Language model" stacked description="Cheaper models work well for summaries and Q&A. Prices are USD per million tokens.">
               <LlmPicker value={settings.llmModel} onChange={(llmModel) => void update({ llmModel })} />
             </Row>
-            <Row label="Embedding model" htmlFor="embedding-model" description="Used for semantic search. Changing it requires re-indexing.">
-              <TextSetting
-                id="embedding-model"
-                value={settings.embeddingModel}
-                placeholder="baai/bge-m3"
-                onSave={(v) => void update({ embeddingModel: v || "baai/bge-m3" })}
-                className="w-64 font-mono"
-              />
-            </Row>
             <Row label="AI output language" description="“Auto” answers in the language of the recording.">
               <Segmented<AiLanguage>
                 label="AI output language"
@@ -522,6 +524,15 @@ export function SettingsView() {
                 label="Analyze automatically"
                 checked={settings.autoAnalyze}
                 onChange={(autoAnalyze) => void update({ autoAnalyze })}
+              />
+            </Row>
+            <Row label="Embedding model" htmlFor="embedding-model" description="Used for semantic search. Changing it requires re-indexing.">
+              <TextSetting
+                id="embedding-model"
+                value={settings.embeddingModel}
+                placeholder="baai/bge-m3"
+                onSave={(v) => void update({ embeddingModel: v || "baai/bge-m3" })}
+                className="w-64 font-mono"
               />
             </Row>
           </Section>

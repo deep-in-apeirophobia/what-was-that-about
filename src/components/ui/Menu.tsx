@@ -83,6 +83,7 @@ export function Menu({ trigger, items, align = "start", side = "bottom", classNa
           ref={list}
           id={id}
           role="menu"
+          dir="ltr"
           onKeyDown={onListKey}
           className={clsx(
             "absolute z-40 min-w-[200px] max-h-[60vh] overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-pop animate-pop-in",
@@ -119,7 +120,7 @@ export function Menu({ trigger, items, align = "start", side = "bottom", classNa
                 ) : (
                   item.icon && <span className="shrink-0 text-muted [&>svg]:size-4">{item.icon}</span>
                 )}
-                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                <span className="min-w-0 flex-1 truncate text-start" dir="auto">{item.label}</span>
                 {item.hint && <span className="shrink-0 text-[11.5px] text-faint">{item.hint}</span>}
               </button>
             );

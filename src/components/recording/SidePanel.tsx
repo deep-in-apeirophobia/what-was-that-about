@@ -41,7 +41,7 @@ export function SidePanel() {
   };
 
   return (
-    <aside className="flex w-[400px] shrink-0 flex-col border-l border-line bg-surface/60 xl:w-[440px]" aria-label="Recording details">
+    <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-surface/60 xl:w-[400px] 2xl:w-[440px]" aria-label="Recording details">
       <div
         role="tablist"
         aria-label="Panels"

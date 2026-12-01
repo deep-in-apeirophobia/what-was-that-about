@@ -107,6 +107,19 @@ export function useTheme(): void {
   }, [theme]);
 }
 
+/** Below this width the sidebar collapses on its own, to leave room for the transcript. */
+const NARROW_QUERY = "(max-width: 1279px)";
+
+export function useNarrowWindow(): void {
+  useEffect(() => {
+    const mq = window.matchMedia(NARROW_QUERY);
+    const apply = () => useApp.getState().setNarrow(mq.matches);
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, []);
+}
+
 /** Whole-window file drag & drop → import, or attach when dropped on an Ask chat. */
 export function useFileDrop(): void {
   useSubscriptions(() => [

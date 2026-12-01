@@ -88,6 +88,7 @@ export function RecordingView({ id }: { id: string }) {
   const waveform = useRecording((s) => s.waveform);
   const waveformError = useRecording((s) => s.waveformError);
   const navigate = useApp((s) => s.navigate);
+  const panelHidden = useApp((s) => s.panelHidden);
 
   useEffect(() => {
     void open(id);
@@ -128,7 +129,7 @@ export function RecordingView({ id }: { id: string }) {
         <section className="flex min-w-0 flex-1 flex-col" aria-label="Transcript">
           <Transcript />
         </section>
-        <SidePanel />
+        {!panelHidden && <SidePanel />}
       </div>
       <PlayerBar
         recording={detail.recording}

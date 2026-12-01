@@ -144,15 +144,6 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
                 <span title="Speech model used">{modelName}</span>
               </>
             )}
-            {analysis && (
-              <>
-                <span className="text-faint">·</span>
-                <span className="flex items-center gap-1" title="AI analysis">
-                  <Sparkles className="size-3 text-accent" />
-                  {analysis.model.split("/").pop()}
-                </span>
-              </>
-            )}
             <StatusBadge recording={recording} progress={progress} />
           </div>
         </div>
@@ -165,9 +156,9 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
           ) : recording.status !== "needsDecode" && recording.status !== "new" ? (
             <TranscribeButton recording={recording} />
           ) : null}
-          {ready && (
+          {ready && !analysis && (
             <Button
-              variant={analysis ? "secondary" : "primary"}
+              variant="primary"
               icon={<Sparkles className="size-3.5" />}
               loading={analyzing}
               disabled={!keyOk}
@@ -178,7 +169,7 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
                 setAnalyzing(false);
               }}
             >
-              {analysis ? "Re-analyze" : "Analyze with AI"}
+              Analyze with AI
             </Button>
           )}
           <Menu

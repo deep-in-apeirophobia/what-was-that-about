@@ -18,6 +18,7 @@ import {
   useFileDrop,
   useGlobalShortcuts,
   useInitialLoad,
+  useNarrowWindow,
   useTheme,
 } from "./hooks/useAppEffects";
 
@@ -45,6 +46,7 @@ export default function App() {
   useInitialLoad();
   useBackendEvents();
   useTheme();
+  useNarrowWindow();
   useFileDrop();
   useGlobalShortcuts();
 

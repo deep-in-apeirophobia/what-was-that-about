@@ -16,7 +16,7 @@ import {
   StickyNote,
   Tags,
 } from "lucide-react";
-import { useApp, type Route } from "../store/app";
+import { selectSidebarCollapsed, useApp, type Route } from "../store/app";
 import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
 import { isTauri } from "../lib/api";
@@ -131,7 +131,7 @@ function RecentList() {
 }
 
 export function Sidebar() {
-  const collapsed = useApp((s) => s.sidebarCollapsed);
+  const collapsed = useApp(selectSidebarCollapsed);
   const toggle = useApp((s) => s.toggleSidebar);
   const setSearchOpen = useApp((s) => s.setSearchOpen);
   const setShortcutsOpen = useApp((s) => s.setShortcutsOpen);
