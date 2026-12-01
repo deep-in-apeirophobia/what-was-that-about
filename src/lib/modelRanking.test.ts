@@ -88,6 +88,21 @@ describe("default model", () => {
     expect(resolveDefaultModel([], { defaultModelId: "", transcriptionLanguage: "en" })).toBeNull();
   });
 
+  it("needs a margin before an estimate counts as real time", () => {
+    // en-b is more accurate but only estimated at 1.1×: too close to call
+    expect(resolveDefaultModel(installed, { defaultModelId: "", transcriptionLanguage: "en" }, [est("en-a", 20), est("en-b", 1.1)])?.id).toBe("en-a");
+    // measured at 1.1×, it does keep up
+    const measured = { ...est("en-b", 1.1), measured: true };
+    expect(resolveDefaultModel(installed, { defaultModelId: "", transcriptionLanguage: "en" }, [est("en-a", 20), measured])?.id).toBe("en-b");
+  });
+
+  it("breaks ties like the backend: fastest by raw speed, ties to the more accurate", () => {
+    const s = { defaultModelId: "", transcriptionLanguage: "en" };
+    expect(resolveDefaultModel(installed, s, [est("en-a", 0.5), est("en-b", 0.5)])?.id).toBe("en-b");
+    // nothing keeps up: the faster raw speed wins, measured or not
+    expect(resolveDefaultModel(installed, s, [{ ...est("en-b", 0.8), measured: true }, est("en-a", 0.9)])?.id).toBe("en-a");
+  });
+
   it("prefers a model that keeps up with real time on this computer", () => {
     const estimates = [est("en-a", 20), est("en-b", 0.4)];
     expect(resolveDefaultModel(installed, { defaultModelId: "", transcriptionLanguage: "en" }, estimates)?.id).toBe("en-a");

@@ -15,7 +15,8 @@ the app downloads them on first use, or you can import files you downloaded your
 Pick the language you transcribe in (**Models**, **Settings** or the first-run screen; English
 by default). The app then lists the models for that language, ranked by accuracy and by what
 runs well on your computer, and marks the one it recommends: the most accurate model that
-transcribes faster than real time here (an hour of audio in under an hour). Unless you pick
+transcribes faster than real time here (an hour of audio in under an hour; while a speed is
+only estimated, it needs a 1.3× margin to count). Unless you pick
 a default model, that's the one transcriptions use; a default you pick applies whenever the
 language is one it handles, and the app never falls back to a model for another language. Each model shows
 its accuracy for your language and how long an hour of audio takes on this computer, at first

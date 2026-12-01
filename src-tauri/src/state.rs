@@ -104,23 +104,13 @@ pub struct AppState {
     pub llm_models: tokio::sync::Mutex<Option<Vec<wwta_core::types::LlmModelInfo>>>,
 }
 
-pub fn load_settings(path: &Path) -> Settings {
-    let Some(json) = std::fs::read(path)
+/// Load settings; `earlier_install` marks an install from a build before languages (see
+/// `Settings::from_stored`).
+pub fn load_settings(path: &Path, earlier_install: bool) -> Settings {
+    let json = std::fs::read(path)
         .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-    else {
-        return Settings::default();
-    };
-    let mut s: Settings = serde_json::from_value(json.clone()).unwrap_or_default();
-    // Settings from builds that only transcribed Persian: keep those users on Persian, and
-    // keep the model that was the implicit default then.
-    if json.get("transcriptionLanguage").is_none() {
-        s.transcription_language = "fa".into();
-        if json.get("defaultModelId").is_none() {
-            s.default_model_id = "shenava-koochik".into();
-        }
-    }
-    s
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    Settings::from_stored(json, earlier_install)
 }
 
 pub fn store_settings(path: &Path, s: &Settings) -> Result<()> {

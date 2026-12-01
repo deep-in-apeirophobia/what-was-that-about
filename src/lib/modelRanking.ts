@@ -21,8 +21,15 @@ export function scoreFor(model: ModelInfo, lang: string): ModelLanguage | null {
   return model.languages.find((l) => l.code === lang && l.errorRate != null) ?? null;
 }
 
+/**
+ * An estimated speed must reach this before the app counts on it keeping up with real time
+ * (estimates can be off by a third); measured speeds count as they are. Keep in sync with
+ * `hardware::ESTIMATE_MARGIN`.
+ */
+export const ESTIMATE_MARGIN = 1.3;
+
 const usable = (e: ModelEstimate | null) => !e || (e.fit !== "unavailable" && e.fit !== "tooBig");
-const realtime = (e: ModelEstimate | null) => (e ? usable(e) && e.speed >= 1 : null);
+const realtime = (e: ModelEstimate | null) => (e ? usable(e) && e.speed >= (e.measured ? 1 : ESTIMATE_MARGIN) : null);
 
 /**
  * Models for `lang`, ranked: the recommended one first, then the rest by accuracy (models

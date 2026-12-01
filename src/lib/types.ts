@@ -72,8 +72,9 @@ export interface ModelEstimate {
 export interface Hardware {
   cpuName: string | null;
   cpuThreads: number;
-  /** CPU benchmark score (GFLOP/s). */
+  /** CPU benchmark score (GFLOP/s) with `benchThreads` threads. */
   cpuScore: number;
+  benchThreads: number;
   ramBytes: number;
   /** GPUs whisper.cpp can use, the one it picks first. */
   gpus: GpuDevice[];

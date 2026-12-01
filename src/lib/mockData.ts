@@ -552,6 +552,7 @@ export function mockHardwareReport(useGpu: boolean): HardwareReport {
       cpuName: "AMD Ryzen 7 7840HS w/ Radeon 780M Graphics",
       cpuThreads: 16,
       cpuScore: 190,
+      benchThreads: 15,
       ramBytes: 32_000_000_000,
       gpus: MOCK_SYSTEM.gpuDevices,
       whisperRuntime: true,

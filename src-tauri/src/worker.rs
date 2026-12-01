@@ -344,10 +344,14 @@ pub fn default_model(state: &AppState) -> Option<&'static str> {
         |id| {
             let hw = hw.as_ref()?;
             let spec = models::spec(id)?;
-            let e = wwta_core::hardware::estimate(&spec, hw, s.use_gpu, |d| {
-                crate::sysinfo::measured_speed(&state.paths.data, id, d)
-            });
-            matches!(e.fit, Fit::Fast | Fit::Good | Fit::Slow).then_some(e.speed)
+            let e = wwta_core::hardware::estimate(
+                &spec,
+                hw,
+                crate::sysinfo::setup(&s),
+                crate::sysinfo::installed_size(&state.paths.models, id),
+                |key| crate::sysinfo::measured_speed(&state.paths.data, id, key),
+            );
+            matches!(e.fit, Fit::Fast | Fit::Good | Fit::Slow).then_some((e.speed, e.measured))
         },
     )
 }
@@ -580,7 +584,10 @@ fn run_job(
     };
 
     if model_id.is_empty() {
-        bail!("No speech model is installed. Install one from the Models page.");
+        bail!(
+            "None of the installed speech models handles the language set in Settings. Install \
+             one from the Models page, or pick a model from the menu next to Transcribe."
+        );
     }
     let spec = models::spec(model_id).ok_or_else(|| anyhow!("unknown model {model_id}"))?;
     let model_file = models::model_file(&state.paths.models, spec.id).ok_or_else(|| {
@@ -615,9 +622,13 @@ fn run_job(
     let device = engine.device();
     // estimate (for telemetry) only if the hardware was analyzed: never benchmark mid-job
     let estimate = crate::sysinfo::hardware_if_ready().map(|hw| {
-        wwta_core::hardware::estimate(&spec, &hw, opts.use_gpu, |d| {
-            crate::sysinfo::measured_speed(&state.paths.data, spec.id, d)
-        })
+        wwta_core::hardware::estimate(
+            &spec,
+            &hw,
+            crate::sysinfo::setup(&settings),
+            crate::sysinfo::installed_size(&state.paths.models, spec.id),
+            |key| crate::sysinfo::measured_speed(&state.paths.data, spec.id, key),
+        )
     });
     progress(
         app,
@@ -670,7 +681,7 @@ fn run_job(
             crate::sysinfo::record_speed(
                 &state.paths.data,
                 spec.id,
-                device_kind(&device),
+                &crate::sysinfo::setup(&settings).speed_key(device_kind(&device)),
                 (secs / took) as f32,
             );
         }

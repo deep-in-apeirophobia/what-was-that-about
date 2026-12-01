@@ -114,6 +114,7 @@ export function ModelsView() {
   const settings = useSettings((s) => s.settings);
   const patch = useSettings((s) => s.patch);
   const report = useHardware((s) => s.report);
+  const hardwareFailed = useHardware((s) => s.failed);
   const loadHardware = useHardware((s) => s.load);
   const [othersOpen, setOthersOpen] = useState(false);
   const language = settings?.transcriptionLanguage ?? "en";
@@ -155,7 +156,15 @@ export function ModelsView() {
                   (realtimeCount > 0
                     ? `${realtimeCount} of them can transcribe a recording in less time than it lasts here.`
                     : "None of them can keep up with real time on this computer, so transcriptions will take longer than the recordings.")}{" "}
-                {!report && <Spinner className="inline size-3" />}
+                {!report && !hardwareFailed && <Spinner className="inline size-3" />}
+                {!report && hardwareFailed && (
+                  <span className="text-faint">
+                    Couldn't analyze this computer, so there are no time estimates.{" "}
+                    <button type="button" className="text-accent hover:underline" onClick={() => void loadHardware()}>
+                      Try again
+                    </button>
+                  </span>
+                )}
                 {report && <span className="text-faint">Speeds are estimated until you transcribe with a model; then they're measured.</span>}
               </p>
               {ranked.map((r) => (
@@ -182,13 +191,15 @@ export function ModelsView() {
                   </button>
                   {othersOpen && (
                     <div className="mt-3 space-y-4">
+                      <p className="text-[12.5px] text-muted">
+                        These don't handle {languageName(language)}. To transcribe with one, switch the language at the top of this page.
+                      </p>
                       {others.map((m) => (
                         <ModelCard
                           key={m.id}
                           model={m}
                           ranked={{ model: m, score: null, estimate: report?.estimates.find((e) => e.modelId === m.id) ?? null, recommended: false, realtime: null }}
                           isDefault={defaultModel?.id === m.id}
-                          onMakeDefault={() => void patch({ defaultModelId: m.id })}
                         />
                       ))}
                     </div>

@@ -15,6 +15,11 @@ use serde::{Deserialize, Serialize};
 use crate::models::ModelSpec;
 use crate::types::GpuDevice;
 
+/// An estimated speed must reach this many times real time before the app counts on it keeping
+/// up with real time (estimates can be off by a third); measured speeds count as they are.
+/// Keep in sync with `ESTIMATE_MARGIN` in src/lib/modelRanking.ts.
+pub const ESTIMATE_MARGIN: f32 = 1.3;
+
 /// `cpu_benchmark` score of the reference CPU (GFLOP/s, 7 threads; median of nine runs).
 pub const REFERENCE_CPU_SCORE: f32 = 150.0;
 
@@ -264,8 +269,10 @@ pub struct Estimate {
 pub struct Hardware {
     pub cpu_name: Option<String>,
     pub cpu_threads: u32,
-    /// `cpu_benchmark` with the threads transcription uses.
+    /// `cpu_benchmark` with `bench_threads` threads (what automatic threading uses).
     pub cpu_score: f32,
+    #[serde(default)]
+    pub bench_threads: u32,
     pub ram_bytes: u64,
     /// GPUs whisper.cpp can use, the one it picks first.
     pub gpus: Vec<GpuDevice>,
@@ -295,13 +302,48 @@ pub fn vram_suffices(need: u64, vram: u64) -> bool {
 
 /// Estimate how fast `spec` transcribes on `hw`. `use_gpu` is the user's GPU setting;
 /// `measured` returns a speed measured here before on a device ("gpu" or "cpu").
+/// How transcription is set up (from the settings).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Setup {
+    pub use_gpu: bool,
+    /// CPU threads (0: automatic, which the benchmark measures).
+    pub threads: u32,
+}
+
+impl Setup {
+    /// Key measured speeds are stored under: the device, plus the thread count when it isn't
+    /// automatic (a speed measured with 2 threads says little about 15).
+    pub fn speed_key(&self, device: &str) -> String {
+        match (device, self.threads) {
+            ("cpu", t) if t > 0 => format!("cpu-{t}t"),
+            (d, _) => d.to_string(),
+        }
+    }
+}
+
+/// Estimate how fast `spec` transcribes on `hw` with `setup`. `installed_bytes` is the size of
+/// the installed model file, if any (an F16 conversion needs more GPU memory than the catalog
+/// figure); `measured` returns a speed measured here before under a `Setup::speed_key`.
 pub fn estimate(
     spec: &ModelSpec,
     hw: &Hardware,
-    use_gpu: bool,
+    setup: Setup,
+    installed_bytes: Option<u64>,
     measured: impl Fn(&str) -> Option<f32>,
 ) -> Estimate {
+    let use_gpu = setup.use_gpu;
     let perf = &spec.perf;
+    // the same rule as the Whisper loader: weights plus buffers take ~1.5× the file
+    let gpu_need = perf
+        .mem_bytes
+        .max(installed_bytes.map(|b| b * 3 / 2).unwrap_or(0));
+    // fewer threads than the benchmark used: proportionally slower (more: no faster)
+    let cpu_speed = perf.cpu_speed
+        * hw.cpu_factor()
+        * match (setup.threads, hw.bench_threads) {
+            (t, b) if t > 0 && b > t => t as f32 / b as f32,
+            _ => 1.0,
+        };
     let gpu = (use_gpu && perf.gpu_speed.is_some())
         .then(|| hw.gpus.first())
         .flatten();
@@ -319,19 +361,19 @@ pub fn estimate(
     let (device, mut speed) = match gpu {
         Some(g) => {
             let vram = g.memory_bytes.unwrap_or(0);
-            if !vram_suffices(perf.mem_bytes, vram) {
+            if !vram_suffices(gpu_need, vram) {
                 note = Some(format!(
                     "Needs about {:.1} GB of GPU memory; runs on the CPU instead",
-                    perf.mem_bytes as f64 / GB
+                    gpu_need as f64 / GB
                 ));
-                ("cpu", perf.cpu_speed * hw.cpu_factor())
+                ("cpu", cpu_speed)
             } else {
                 ("gpu", perf.gpu_speed.unwrap_or(0.0) * gpu_factor(g))
             }
         }
-        None => ("cpu", perf.cpu_speed * hw.cpu_factor()),
+        None => ("cpu", cpu_speed),
     };
-    let measured = measured(device);
+    let measured = measured(&setup.speed_key(device));
     let is_measured = measured.is_some();
     if let Some(m) = measured {
         speed = m;
@@ -373,16 +415,19 @@ pub struct HardwareReport {
 pub const REFERENCE_MACHINE: &str =
     "an 8-vCPU AMD EPYC cloud server (CPU models) and an NVIDIA RTX 3070 Laptop GPU (GPU models)";
 
+/// `installed` gives a model's installed file size; `measured` a speed by model id and
+/// `Setup::speed_key`.
 pub fn report(
     hw: &Hardware,
-    use_gpu: bool,
+    setup: Setup,
+    installed: impl Fn(&str) -> Option<u64>,
     measured: impl Fn(&str, &str) -> Option<f32>,
 ) -> HardwareReport {
     HardwareReport {
         hardware: hw.clone(),
         estimates: crate::models::catalog()
             .iter()
-            .map(|m| estimate(m, hw, use_gpu, |device| measured(m.id, device)))
+            .map(|m| estimate(m, hw, setup, installed(m.id), |key| measured(m.id, key)))
             .collect(),
         reference: REFERENCE_MACHINE.into(),
     }
@@ -426,6 +471,7 @@ mod tests {
             cpu_name: Some("AMD Ryzen 7 5800H with Radeon Graphics".into()),
             cpu_threads: 16,
             cpu_score: REFERENCE_CPU_SCORE,
+            bench_threads: 15,
             ram_bytes: 16_000_000_000,
             gpus: vec![gpu("NVIDIA GeForce RTX 3070 Laptop GPU", true, 8)],
             whisper_runtime: true,
@@ -436,21 +482,57 @@ mod tests {
     fn estimates_follow_hardware() {
         let taraneh = crate::models::spec("taraneh-wlarge").unwrap();
         let hw = reference();
-        let e = estimate(&taraneh, &hw, true, |_| None);
+        let e = estimate(
+            &taraneh,
+            &hw,
+            Setup {
+                use_gpu: true,
+                threads: 0,
+            },
+            None,
+            |_| None,
+        );
         assert_eq!(e.device, "gpu");
         assert_eq!(e.fit, Fit::Fast);
         // GPU turned off: the CPU is slower than real time for a large Whisper model
-        let e = estimate(&taraneh, &hw, false, |_| None);
+        let e = estimate(
+            &taraneh,
+            &hw,
+            Setup {
+                use_gpu: false,
+                threads: 0,
+            },
+            None,
+            |_| None,
+        );
         assert_eq!((e.device.as_str(), e.fit), ("cpu", Fit::Slow));
         // a measurement replaces the estimate
-        let e = estimate(&taraneh, &hw, false, |d| (d == "cpu").then_some(1.4));
+        let e = estimate(
+            &taraneh,
+            &hw,
+            Setup {
+                use_gpu: false,
+                threads: 0,
+            },
+            None,
+            |d| (d == "cpu").then_some(1.4),
+        );
         assert!(e.measured && e.speed == 1.4 && e.fit == Fit::Good);
         // too little GPU memory falls back to the CPU
         let small = Hardware {
             gpus: vec![gpu("NVIDIA GeForce GTX 1050", true, 2)],
             ..reference()
         };
-        let e = estimate(&taraneh, &small, true, |_| None);
+        let e = estimate(
+            &taraneh,
+            &small,
+            Setup {
+                use_gpu: true,
+                threads: 0,
+            },
+            None,
+            |_| None,
+        );
         assert_eq!(e.device, "cpu");
         assert!(e.note.is_some());
         // no whisper runtime (Windows without Vulkan)
@@ -460,7 +542,17 @@ mod tests {
             ..reference()
         };
         assert_eq!(
-            estimate(&taraneh, &none, true, |_| None).fit,
+            estimate(
+                &taraneh,
+                &none,
+                Setup {
+                    use_gpu: true,
+                    threads: 0
+                },
+                None,
+                |_| None
+            )
+            .fit,
             Fit::Unavailable
         );
         // little RAM
@@ -469,15 +561,78 @@ mod tests {
             ..none.clone()
         };
         let shenava = crate::models::spec("shenava-koochik").unwrap();
-        assert_eq!(estimate(&shenava, &tiny, true, |_| None).fit, Fit::TooBig);
+        assert_eq!(
+            estimate(
+                &shenava,
+                &tiny,
+                Setup {
+                    use_gpu: true,
+                    threads: 0
+                },
+                None,
+                |_| None
+            )
+            .fit,
+            Fit::TooBig
+        );
         // half as fast a CPU, half the speed
         let slow_cpu = Hardware {
             cpu_score: REFERENCE_CPU_SCORE / 2.0,
             ..reference()
         };
-        let a = estimate(&shenava, &reference(), true, |_| None).speed;
-        let b = estimate(&shenava, &slow_cpu, true, |_| None).speed;
+        let a = estimate(
+            &shenava,
+            &reference(),
+            Setup {
+                use_gpu: true,
+                threads: 0,
+            },
+            None,
+            |_| None,
+        )
+        .speed;
+        let b = estimate(
+            &shenava,
+            &slow_cpu,
+            Setup {
+                use_gpu: true,
+                threads: 0,
+            },
+            None,
+            |_| None,
+        )
+        .speed;
         assert!((a / b - 2.0).abs() < 0.1, "{a} {b}");
+        // a third of the threads the benchmark used: a third of the speed; measured speeds are
+        // kept per thread count
+        let few = Setup {
+            use_gpu: false,
+            threads: 5,
+        };
+        let c = estimate(&shenava, &reference(), few, None, |_| None).speed;
+        assert!((a / c - 3.0).abs() < 0.2, "{a} {c}");
+        assert_eq!(few.speed_key("cpu"), "cpu-5t");
+        let m = estimate(&shenava, &reference(), few, None, |k| {
+            (k == "cpu-5t").then_some(4.0)
+        });
+        assert!(m.measured && m.speed == 4.0);
+        // an F16 Taraneh (3.1 GB) doesn't fit a 4 GB GPU even though the catalog's Q8 does
+        let gpu4 = Hardware {
+            gpus: vec![gpu("NVIDIA GeForce RTX 3050", true, 4)],
+            ..reference()
+        };
+        let on = Setup {
+            use_gpu: true,
+            threads: 0,
+        };
+        assert_eq!(
+            estimate(&taraneh, &gpu4, on, Some(1_660_000_000), |_| None).device,
+            "gpu"
+        );
+        assert_eq!(
+            estimate(&taraneh, &gpu4, on, Some(3_100_000_000), |_| None).device,
+            "cpu"
+        );
     }
 
     #[test]

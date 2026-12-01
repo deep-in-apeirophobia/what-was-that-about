@@ -744,7 +744,11 @@ export function SettingsView() {
               <Switch
                 label="Share anonymous usage statistics"
                 checked={settings.analyticsEnabled}
-                onChange={(analyticsEnabled) => void update({ analyticsEnabled })}
+                onChange={(analyticsEnabled) => {
+                  // a choice made here counts as having seen the switch (hardware profile consent)
+                  useApp.getState().markStatsNoticeSeen();
+                  void update({ analyticsEnabled });
+                }}
               />
             </Row>
             <Row

@@ -253,6 +253,11 @@ function AiStep({ onNext }: { onNext: () => void }) {
 function TelemetryNotice() {
   const settings = useSettings((s) => s.settings);
   const patch = useSettings((s) => s.patch);
+  const markSeen = useApp((s) => s.markStatsNoticeSeen);
+  const shown = !!settings;
+  useEffect(() => {
+    if (shown) markSeen();
+  }, [shown, markSeen]);
   if (!settings) return null;
   const on = settings.analyticsEnabled && settings.crashReportsEnabled;
   return (

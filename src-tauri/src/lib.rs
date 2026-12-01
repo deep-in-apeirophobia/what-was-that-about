@@ -71,7 +71,20 @@ pub fn run() {
                     let _ = scope.allow_file(p);
                 }
             }
-            let settings = load_settings(&paths.settings);
+            // Builds before languages were Persian-only and may never have saved settings:
+            // recordings or an installed Persian model mark such an install.
+            let earlier_install = !db.list_recordings()?.is_empty()
+                || ["shenava-koochik", "taraneh-wlarge"]
+                    .iter()
+                    .any(|id| wwta_core::models::read_manifest(&paths.models, id).is_some());
+            let settings = load_settings(&paths.settings, earlier_install);
+            // Save on first launch, so a later launch never mistakes this install (once it has
+            // recordings) for one from a Persian-only build.
+            if !paths.settings.exists() {
+                if let Err(e) = crate::state::store_settings(&paths.settings, &settings) {
+                    log::warn!("couldn't save the initial settings: {e:#}");
+                }
+            }
             let analytics =
                 telemetry::Analytics::new(&paths.data, settings.analytics_enabled && analytics_on);
             analytics.spawn_flusher();

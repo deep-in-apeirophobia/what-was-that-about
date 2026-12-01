@@ -578,16 +578,21 @@ pub fn ranked_for(language: &str) -> Vec<ModelSpec> {
     v
 }
 
-/// Model to transcribe in `language` with when none is chosen (mirrors `resolveDefaultModel`
-/// in the UI). Only installed models that handle the language qualify: `preferred` when it is
-/// one of them, else the most accurate one that runs at least as fast as real time here
-/// (`speed` gives the estimated speed, None when unknown), else the fastest. None when no
-/// installed model handles the language.
+/// Model to transcribe in `language` with when none is chosen. Mirrors `resolveDefaultModel`
+/// and `rankModels` in src/lib/modelRanking.ts exactly, so the UI shows the model that runs.
+///
+/// Only installed models that handle the language qualify: `preferred` when it is one of them;
+/// else, in accuracy order, the first with a published score that keeps up with real time, then
+/// the first that keeps up at all, then the fastest (ties go to the more accurate), and without
+/// any estimates the most accurate. `speed` gives a usable model's speed and whether it was
+/// measured (None: unknown, or the model can't run here); an estimate must reach
+/// `hardware::ESTIMATE_MARGIN` to count as real time. None when no installed model handles
+/// the language.
 pub fn resolve_default(
     preferred: &str,
     language: &str,
     installed: impl Fn(&str) -> bool,
-    speed: impl Fn(&str) -> Option<f32>,
+    speed: impl Fn(&str) -> Option<(f32, bool)>,
 ) -> Option<&'static str> {
     // speech models only: a speaker model id is never a default
     let candidates: Vec<ModelSpec> = ranked_for(language)
@@ -597,21 +602,31 @@ pub fn resolve_default(
     if let Some(m) = candidates.iter().find(|m| m.id == preferred) {
         return Some(m.id);
     }
-    let realtime = |m: &&ModelSpec| speed(m.id).is_some_and(|s| s >= 1.0);
+    let realtime = |m: &&ModelSpec| {
+        speed(m.id).is_some_and(|(s, measured)| {
+            s >= if measured {
+                1.0
+            } else {
+                crate::hardware::ESTIMATE_MARGIN
+            }
+        })
+    };
+    let fastest = || {
+        candidates
+            .iter()
+            .filter_map(|m| speed(m.id).map(|(s, _)| (m, s)))
+            // strictly faster replaces, so ties keep the more accurate (earlier) model
+            .fold(None::<(&ModelSpec, f32)>, |best, (m, s)| match best {
+                Some((_, b)) if s <= b => best,
+                _ => Some((m, s)),
+            })
+            .map(|(m, _)| m)
+    };
     candidates
         .iter()
         .find(|m| realtime(m) && m.score(language).is_some())
         .or_else(|| candidates.iter().find(realtime))
-        .or_else(|| {
-            candidates
-                .iter()
-                .filter(|m| speed(m.id).is_some())
-                .max_by(|a, b| {
-                    speed(a.id)
-                        .unwrap_or(0.0)
-                        .total_cmp(&speed(b.id).unwrap_or(0.0))
-                })
-        })
+        .or_else(fastest)
         .or(candidates.first())
         .map(|m| m.id)
 }
@@ -1412,15 +1427,48 @@ mod tests {
             Some("parakeet-tdt-0.6b-v2")
         );
         // with estimates: the most accurate model that keeps up with real time
-        let cpu_only = |id: &str| Some(if id == "taraneh-wlarge" { 0.4 } else { 30.0 });
+        let cpu_only = |id: &str| Some((if id == "taraneh-wlarge" { 0.4 } else { 30.0 }, false));
         assert_eq!(
             resolve_default("", "fa", installed, cpu_only),
             Some("shenava-koochik")
         );
-        // nothing slow enough to keep up: the fastest
-        let slow = |id: &str| Some(if id == "taraneh-wlarge" { 0.5 } else { 0.8 });
+        // nothing keeps up: the fastest
+        let slow = |id: &str| Some((if id == "taraneh-wlarge" { 0.5 } else { 0.8 }, false));
         assert_eq!(
             resolve_default("", "fa", installed, slow),
+            Some("shenava-koochik")
+        );
+        // an estimate needs the margin; a measurement doesn't
+        let close = |id: &str| Some((if id == "taraneh-wlarge" { 1.1 } else { 30.0 }, false));
+        assert_eq!(
+            resolve_default("", "fa", installed, close),
+            Some("shenava-koochik")
+        );
+        let measured = |id: &str| {
+            Some((
+                if id == "taraneh-wlarge" { 1.1 } else { 30.0 },
+                id == "taraneh-wlarge",
+            ))
+        };
+        assert_eq!(
+            resolve_default("", "fa", installed, measured),
+            Some("taraneh-wlarge")
+        );
+        // fastest by raw speed, ties to the more accurate (Taraneh ranks first for Persian)
+        let tie = |_: &str| Some((0.5, false));
+        assert_eq!(
+            resolve_default("", "fa", installed, tie),
+            Some("taraneh-wlarge")
+        );
+        let mixed = |id: &str| {
+            Some(if id == "taraneh-wlarge" {
+                (0.8, true)
+            } else {
+                (0.9, false)
+            })
+        };
+        assert_eq!(
+            resolve_default("", "fa", installed, mixed),
             Some("shenava-koochik")
         );
         // no installed model handles the language: none (never a wrong-language model)

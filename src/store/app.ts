@@ -22,6 +22,7 @@ export interface SeekRequest {
 const LS = {
   sidebar: "wwta.sidebarCollapsed",
   onboarding: "wwta.onboardingDismissed",
+  statsNotice: "wwta.statsNoticeSeen",
 };
 
 function readBool(key: string): boolean {
@@ -46,6 +47,9 @@ interface AppState {
   shortcutsOpen: boolean;
   linkDialogOpen: boolean;
   onboardingDismissed: boolean;
+  /** The user has seen the usage-statistics switch (first-run notice or Settings → Privacy). */
+  statsNoticeSeen: boolean;
+  markStatsNoticeSeen: () => void;
   /** Seek to apply once the target recording's view is ready. */
   pendingSeek: SeekRequest | null;
   dragging: boolean;
@@ -77,6 +81,12 @@ export const useApp = create<AppState>((set, get) => ({
   linkDialogOpen: false,
   shortcutsOpen: false,
   onboardingDismissed: readBool(LS.onboarding),
+  statsNoticeSeen: readBool(LS.statsNotice),
+  markStatsNoticeSeen: () => {
+    if (useApp.getState().statsNoticeSeen) return;
+    writeBool(LS.statsNotice, true);
+    set({ statsNoticeSeen: true });
+  },
   pendingSeek: null,
   dragging: false,
   dragOverChat: false,

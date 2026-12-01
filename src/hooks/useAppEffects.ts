@@ -101,16 +101,17 @@ export function useInitialLoad(): void {
 }
 
 /**
- * Share the hardware profile with usage statistics once the user has seen the statistics switch
- * (the first-run screen is done) and statistics are on, including when they turn it on later.
- * The backend sends it once per app version and computer.
+ * Share the hardware profile with usage statistics only once the user has seen the statistics
+ * switch (the first-run notice or Settings → Privacy; skipping setup doesn't count) and
+ * statistics are on, including when they turn them on later. The backend sends it once per app
+ * version and computer.
  */
 export function useHardwareProfile(): void {
-  const dismissed = useApp((s) => s.onboardingDismissed);
+  const seen = useApp((s) => s.statsNoticeSeen);
   const analytics = useSettings((s) => s.settings?.analyticsEnabled);
   useEffect(() => {
-    if (dismissed && analytics) void api.sendHardwareProfile().catch((e) => console.warn("hardware profile", e));
-  }, [dismissed, analytics]);
+    if (seen && analytics) void api.sendHardwareProfile().catch((e) => console.warn("hardware profile", e));
+  }, [seen, analytics]);
 }
 
 /** Apply settings.theme ("system" follows the OS) to <html>. */

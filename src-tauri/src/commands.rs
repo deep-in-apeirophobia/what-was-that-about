@@ -57,10 +57,9 @@ pub fn get_system_info(state: State<'_, AppState>) -> SystemInfo {
 pub async fn get_hardware_report(app: AppHandle) -> CmdResult<wwta_core::hardware::HardwareReport> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let hw = crate::sysinfo::hardware(&state.paths.data);
-        wwta_core::hardware::report(&hw, state.settings().use_gpu, |model, device| {
-            crate::sysinfo::measured_speed(&state.paths.data, model, device)
-        })
+        let busy = state.worker.current.lock().unwrap().is_some();
+        let hw = crate::sysinfo::hardware(&state.paths.data, busy);
+        crate::sysinfo::report(&state, &hw)
     })
     .await
     .map_err(err)
@@ -204,7 +203,8 @@ pub async fn send_hardware_profile(app: AppHandle) -> CmdResult<()> {
         if !s.analytics_enabled || !state.analytics.active() {
             return;
         }
-        let hw = crate::sysinfo::hardware(&state.paths.data);
+        let busy = state.worker.current.lock().unwrap().is_some();
+        let hw = crate::sysinfo::hardware(&state.paths.data, busy);
         let key = crate::sysinfo::hardware_key(hw.cpu_name.as_deref(), hw.cpu_threads);
         let marker = state.paths.data.join("hardware-profile.json");
         let sent = std::fs::read(&marker)
@@ -223,9 +223,7 @@ pub async fn send_hardware_profile(app: AppHandle) -> CmdResult<()> {
         if sent {
             return;
         }
-        let report = wwta_core::hardware::report(&hw, s.use_gpu, |m, d| {
-            crate::sysinfo::measured_speed(&state.paths.data, m, d)
-        });
+        let report = crate::sysinfo::report(&state, &hw);
         a.capture(
             "hardware profile",
             serde_json::json!({

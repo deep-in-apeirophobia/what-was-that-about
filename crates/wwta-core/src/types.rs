@@ -620,6 +620,32 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// Settings from the stored `settings.json` (None: no file). Builds before languages only
+    /// transcribed Persian, so their users stay on Persian with the model that was the implicit
+    /// default then. That covers files without `transcriptionLanguage`, and installs from those
+    /// builds that never saved settings (`earlier_install`: they have recordings or a Persian
+    /// model installed).
+    pub fn from_stored(json: Option<serde_json::Value>, earlier_install: bool) -> Self {
+        let mut s: Settings = json
+            .clone()
+            .and_then(|j| serde_json::from_value(j).ok())
+            .unwrap_or_default();
+        let has = |key: &str| json.as_ref().is_some_and(|j| j.get(key).is_some());
+        let from_persian_build = match &json {
+            Some(_) => !has("transcriptionLanguage"),
+            None => earlier_install,
+        };
+        if from_persian_build {
+            s.transcription_language = "fa".into();
+            if !has("defaultModelId") {
+                s.default_model_id = "shenava-koochik".into();
+            }
+        }
+        s
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuDevice {
@@ -696,4 +722,36 @@ pub struct LlmStreamEvent {
 
 pub fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn new_installs_start_in_english() {
+        let s = Settings::from_stored(None, false);
+        assert_eq!(s.transcription_language, "en");
+        assert_eq!(s.default_model_id, "");
+    }
+
+    #[test]
+    fn persian_builds_stay_persian() {
+        let lang_and_model =
+            |s: &Settings| (s.transcription_language.clone(), s.default_model_id.clone());
+        // a settings file from before languages
+        let s = Settings::from_stored(Some(json!({ "useGpu": false })), false);
+        assert_eq!(lang_and_model(&s), ("fa".into(), "shenava-koochik".into()));
+        assert!(!s.use_gpu);
+        // ...with a default the user picked
+        let s = Settings::from_stored(Some(json!({ "defaultModelId": "taraneh-wlarge" })), true);
+        assert_eq!(lang_and_model(&s), ("fa".into(), "taraneh-wlarge".into()));
+        // an earlier install that never saved settings
+        let s = Settings::from_stored(None, true);
+        assert_eq!(lang_and_model(&s), ("fa".into(), "shenava-koochik".into()));
+        // current settings are taken as they are
+        let s = Settings::from_stored(Some(json!({ "transcriptionLanguage": "de" })), true);
+        assert_eq!(lang_and_model(&s), ("de".into(), String::new()));
+    }
 }

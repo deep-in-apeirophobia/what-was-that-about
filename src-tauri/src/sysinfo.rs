@@ -81,8 +81,9 @@ static HARDWARE: OnceLock<wwta_core::hardware::Hardware> = OnceLock::new();
 
 /// This computer's hardware for speed estimates. The CPU benchmark (about half a second at
 /// full load) runs once per app version and CPU, the first time something needs estimates;
-/// the result is kept in `hardware.json`.
-pub fn hardware(data_dir: &std::path::Path) -> wwta_core::hardware::Hardware {
+/// the result is kept in `hardware.json`, unless `busy` (a transcription competing for the
+/// CPU): then the score serves this session only and the next launch measures again.
+pub fn hardware(data_dir: &std::path::Path, busy: bool) -> wwta_core::hardware::Hardware {
     use wwta_core::hardware::{self, Hardware};
     HARDWARE
         .get_or_init(|| {
@@ -107,10 +108,12 @@ pub fn hardware(data_dir: &std::path::Path) -> wwta_core::hardware::Hardware {
                         )
                     })
                     .fold(0f32, f32::max);
-                let _ = std::fs::write(
-                    &path,
-                    serde_json::json!({ "key": key, "cpuScore": s }).to_string(),
-                );
+                if !busy {
+                    let _ = std::fs::write(
+                        &path,
+                        serde_json::json!({ "key": key, "cpuScore": s }).to_string(),
+                    );
+                }
                 s
             });
             let whisper_runtime = wwta_core::asr::whisper::runtime_available();
@@ -120,6 +123,7 @@ pub fn hardware(data_dir: &std::path::Path) -> wwta_core::hardware::Hardware {
                     .map(|n| n.get() as u32)
                     .unwrap_or(1),
                 cpu_score,
+                bench_threads: threads,
                 ram_bytes: total_memory(),
                 gpus: if whisper_runtime && wwta_core::asr::whisper::GPU_BACKEND != "none" {
                     gpu_devices_cached()
@@ -130,6 +134,34 @@ pub fn hardware(data_dir: &std::path::Path) -> wwta_core::hardware::Hardware {
             }
         })
         .clone()
+}
+
+/// Transcription setup from the settings, for estimates.
+pub fn setup(s: &wwta_core::types::Settings) -> wwta_core::hardware::Setup {
+    wwta_core::hardware::Setup {
+        use_gpu: s.use_gpu,
+        threads: s.threads,
+    }
+}
+
+/// Size of a model's installed main file (what the Whisper loader sizes GPU memory by).
+pub fn installed_size(models_root: &std::path::Path, id: &str) -> Option<u64> {
+    let file = wwta_core::models::model_file(models_root, id)?;
+    std::fs::metadata(file).ok().map(|m| m.len())
+}
+
+/// Hardware report for the current settings and installed models.
+pub fn report(
+    state: &crate::state::AppState,
+    hw: &wwta_core::hardware::Hardware,
+) -> wwta_core::hardware::HardwareReport {
+    let s = state.settings();
+    wwta_core::hardware::report(
+        hw,
+        setup(&s),
+        |id| installed_size(&state.paths.models, id),
+        |model, key| measured_speed(&state.paths.data, model, key),
+    )
 }
 
 /// The hardware summary if it was already computed (never starts the benchmark, e.g. during a
@@ -160,7 +192,8 @@ fn read_speeds(data_dir: &std::path::Path) -> Speeds {
         .unwrap_or_default()
 }
 
-/// Speed measured on this computer for a model on a device ("gpu" or "cpu").
+/// Speed measured on this computer for a model under a `Setup::speed_key` ("gpu", "cpu" or
+/// "cpu-4t").
 pub fn measured_speed(data_dir: &std::path::Path, model: &str, device: &str) -> Option<f32> {
     read_speeds(data_dir)
         .get(&format!("{model}|{device}"))
