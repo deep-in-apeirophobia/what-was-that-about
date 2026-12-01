@@ -25,6 +25,10 @@ import type {
   SearchHit,
   Segment,
   Settings,
+  SpeakerProfile,
+  SpeakerProgress,
+  SpeakerScope,
+  SpeakerUpdate,
   SystemInfo,
   TagSummary,
   TranscriptionProgress,
@@ -70,6 +74,7 @@ export const EVENTS = {
   transcriptionProgress: "transcription://progress",
   llmStream: "llm://stream",
   transcriptFix: "transcript://fix-progress",
+  speakerProgress: "speakers://progress",
   /** Payload: Recording — emitted whenever a recording row changes. */
   recordingUpdated: "library://recording-updated",
   /** Payload: string (recording id) */
@@ -83,6 +88,7 @@ export const onTranscriptionProgress = (cb: (p: TranscriptionProgress) => void) 
   listen(EVENTS.transcriptionProgress, cb);
 export const onLlmStream = (cb: (p: LlmStreamEvent) => void) => listen(EVENTS.llmStream, cb);
 export const onFixProgress = (cb: (p: FixProgress) => void) => listen(EVENTS.transcriptFix, cb);
+export const onSpeakerProgress = (cb: (p: SpeakerProgress) => void) => listen(EVENTS.speakerProgress, cb);
 export const onRecordingUpdated = (cb: (r: Recording) => void) => listen(EVENTS.recordingUpdated, cb);
 export const onRecordingDeleted = (cb: (id: string) => void) => listen(EVENTS.recordingDeleted, cb);
 export const onUpdateStatus = (cb: (s: UpdateStatus) => void) => listen(EVENTS.updateStatus, cb);
@@ -148,6 +154,29 @@ export const api = {
   exportTranscript: (id: string, format: ExportFormat, path: string) =>
     invoke<void>("export_transcript", { id, format, path }),
 
+  // ---- speakers
+  /** Queue speaker detection of a transcribed recording (no re-transcription). Progress on
+   *  `speakers://progress`; the transcript reloads when it's done. */
+  detectSpeakers: (id: string) => invoke<void>("detect_speakers", { id }),
+  cancelSpeakers: (id: string) => invoke<void>("cancel_speakers", { id }),
+  /** Re-cluster the stored voice embeddings (instant). `count` null = automatic. */
+  setSpeakerCount: (id: string, count: number | null) => invoke<SpeakerUpdate>("set_speaker_count", { id, count }),
+  mergeSpeakers: (id: string, from: number, into: number) => invoke<SpeakerUpdate>("merge_speakers", { id, from, into }),
+  splitSpeaker: (id: string, speaker: number) => invoke<SpeakerUpdate>("split_speaker", { id, speaker }),
+  /** Give a sentence to another speaker by hand (`speaker` null = a new speaker). */
+  setSegmentSpeaker: (id: string, segmentId: number, speaker: number | null) =>
+    invoke<SpeakerUpdate>("set_segment_speaker", { id, segmentId, speaker }),
+  /** Name a speaker ("" = unnamed). With `remember`, the voice is saved under the name and
+   *  speakers with that voice in other recordings get named too. */
+  renameSpeaker: (id: string, speaker: number, name: string, remember: boolean) =>
+    invoke<SpeakerUpdate>("rename_speaker", { id, speaker, name, remember }),
+  /** Name the unnamed speakers from what is said in the recording (AI). */
+  nameSpeakers: (id: string) => invoke<SpeakerUpdate>("name_speakers", { id }),
+  clearSpeakers: (id: string) => invoke<SpeakerUpdate>("clear_speakers", { id }),
+  listSpeakerProfiles: () => invoke<SpeakerProfile[]>("list_speaker_profiles"),
+  renameSpeakerProfile: (profileId: string, name: string) => invoke<void>("rename_speaker_profile", { profileId, name }),
+  deleteSpeakerProfile: (profileId: string) => invoke<void>("delete_speaker_profile", { profileId }),
+
   // ---- notes
   addNote: (recordingId: string, start: number, end: number, body: string, color: NoteColor | null) =>
     invoke<Note>("add_note", { recordingId, start, end, body, color }),
@@ -188,9 +217,16 @@ export const api = {
   indexEmbeddings: (id: string) => invoke<void>("index_embeddings", { id }),
   /** Ask a question in a thread (`threadId` null starts a new one). Streams tokens and status
    *  on `llm://stream` with the given requestId; resolves with the thread and both stored
-   *  messages. `recordingId` null = ask the whole library. */
-  ask: (recordingId: string | null, threadId: string | null, question: string, attachmentIds: string[], requestId: string) =>
-    invoke<AskResult>("ask", { recordingId, threadId, question, attachmentIds, requestId }),
+   *  messages. `recordingId` null = ask the whole library. `speakerScope` limits what the
+   *  model can read to some speakers (enforced by its tools). */
+  ask: (
+    recordingId: string | null,
+    threadId: string | null,
+    question: string,
+    attachmentIds: string[],
+    requestId: string,
+    speakerScope: SpeakerScope | null = null,
+  ) => invoke<AskResult>("ask", { recordingId, threadId, question, attachmentIds, requestId, speakerScope }),
   /** Conversations of a recording (or the library when null), most recent first. */
   listChatThreads: (recordingId: string | null) => invoke<ChatThread[]>("list_chat_threads", { recordingId }),
   listChatMessages: (threadId: string) => invoke<ChatMessage[]>("list_chat_messages", { threadId }),
@@ -215,9 +251,10 @@ export const api = {
   /** Drop an attachment that wasn't sent. */
   discardChatAttachment: (id: string) => invoke<void>("discard_chat_attachment", { id }),
   /** Generate an interactive HTML doc. Streams on `llm://stream`. `skill` names the design
-   *  guide of a template (e.g. "quiz") so the model gets it up front. */
-  generateDoc: (id: string, prompt: string, skill: string | null, requestId: string) =>
-    invoke<Doc>("generate_doc", { id, prompt, skill, requestId }),
+   *  guide of a template (e.g. "quiz") so the model gets it up front. `speakers` limits it to
+   *  what those speakers said (empty = everyone). */
+  generateDoc: (id: string, prompt: string, skill: string | null, requestId: string, speakers: number[] = []) =>
+    invoke<Doc>("generate_doc", { id, prompt, skill, requestId, speakers }),
   /** Revise an existing doc with an instruction. */
   reviseDoc: (docId: string, instruction: string, requestId: string) =>
     invoke<Doc>("revise_doc", { docId, instruction, requestId }),

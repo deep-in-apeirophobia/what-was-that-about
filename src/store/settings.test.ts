@@ -10,6 +10,7 @@ const { useToasts } = await import("./toasts");
 const base: Settings = {
   openrouterApiKey: "",
   llmModel: "deepseek/deepseek-v4-flash",
+  llmEffort: "default",
   embeddingModel: "baai/bge-m3",
   aiLanguage: "auto",
   transcriptionLanguage: "en",
@@ -23,6 +24,8 @@ const base: Settings = {
   persianDigits: true,
   preciseWordTimings: false,
   autoAnalyze: true,
+  detectSpeakers: true,
+  speakerModelId: "speakers-campplus-voxceleb",
   analyticsEnabled: true,
   crashReportsEnabled: true,
   autoUpdate: true,

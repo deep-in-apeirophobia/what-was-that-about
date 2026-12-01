@@ -171,6 +171,7 @@ mod tests {
             text: text.into(),
             words: vec![],
             original_text: None,
+            speaker: None,
         }
     }
 

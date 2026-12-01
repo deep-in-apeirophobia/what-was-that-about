@@ -4,7 +4,7 @@ import { MAX_ATTACHMENTS, attachmentKind, prepareImage } from "../lib/attachment
 import { TRANSCRIPTION_SAMPLE_RATE, decodeBytesForTranscription, decodeForTranscription, resampleTo16k } from "../lib/audio";
 import { errorMessage } from "../lib/errors";
 import { fileName, mediaUrl, newRequestId } from "../lib/platform";
-import type { ChatAttachment, ChatMessage, ChatThread } from "../lib/types";
+import type { ChatAttachment, ChatMessage, ChatThread, SpeakerScope } from "../lib/types";
 import { useStreams } from "./streams";
 import { attempt, toast } from "./toasts";
 
@@ -54,6 +54,8 @@ export interface ScopeChat {
   drafts: DraftAttachment[];
   /** Bumped by every change to the thread list, so slower list fetches don't undo it. */
   rev: number;
+  /** Limit answers to what some speakers said (null = everyone). */
+  speakerScope: SpeakerScope | null;
 }
 
 export const EMPTY_CHAT: ScopeChat = {
@@ -65,6 +67,7 @@ export const EMPTY_CHAT: ScopeChat = {
   pending: null,
   drafts: [],
   rev: 0,
+  speakerScope: null,
 };
 
 interface ChatsState {
@@ -86,6 +89,7 @@ interface ChatsState {
   /** Attach a voice recording (mono samples at any rate). */
   attachVoice: (scope: ChatScope, samples: Float32Array, sampleRate: number) => Promise<void>;
   discardDraft: (scope: ChatScope, key: string) => void;
+  setSpeakerScope: (scope: ChatScope, speakerScope: SpeakerScope | null) => void;
 }
 
 let draftSeq = 0;
@@ -194,7 +198,7 @@ export const useChats = create<ChatsState>((set, get) => {
       // the sent files leave the composer (so they can't be removed mid-answer)
       patch(scope, () => ({ pending: { requestId, threadId, question: q, attachments, drafts }, drafts: [] }));
       try {
-        const r = await api.ask(scope, threadId, q, attachments.map((a) => a.id), requestId);
+        const r = await api.ask(scope, threadId, q, attachments.map((a) => a.id), requestId, c.speakerScope);
         const id = r.thread.id;
         let reload = false;
         patch(scope, (cur) => {
@@ -303,6 +307,11 @@ export const useChats = create<ChatsState>((set, get) => {
       const d = chat(scope).drafts.find((x) => x.key === key);
       patch(scope, (c) => ({ drafts: c.drafts.filter((x) => x.key !== key) }));
       if (d?.attachment) void api.discardChatAttachment(d.attachment.id).catch(() => {});
+    },
+
+    setSpeakerScope: (scope, speakerScope) => {
+      const empty = !speakerScope || (!speakerScope.speakers.length && !speakerScope.profiles.length);
+      patch(scope, () => ({ speakerScope: empty ? null : speakerScope }));
     },
   };
 });

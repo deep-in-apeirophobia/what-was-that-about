@@ -97,6 +97,9 @@ impl Sherpa {
             ModelKind::WhisperHf | ModelKind::WhisperGgml => {
                 bail!("{} is a whisper.cpp model", spec.name)
             }
+            ModelKind::SpeakerEmbedding => {
+                bail!("{} is a speaker model, not a speech recognizer", spec.name)
+            }
         };
         config.model_config.num_threads = threads;
         config.model_config.provider = Some("cpu".into());
@@ -182,6 +185,7 @@ impl Engine for Sherpa {
                     text,
                     words,
                     original_text: None,
+                    speaker: None,
                 });
             }
             out.extend(new.iter().cloned());

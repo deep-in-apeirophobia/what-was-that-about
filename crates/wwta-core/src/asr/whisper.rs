@@ -427,6 +427,7 @@ impl Engine for Whisper {
                     text,
                     words,
                     original_text: None,
+                    speaker: None,
                 });
             }
             // If the model ended the window early (last aligned word well before the window

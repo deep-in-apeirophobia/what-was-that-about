@@ -2,6 +2,7 @@
 //! models through whisper.cpp) -> post-processing (Persian digits, sentence splitting, ids).
 
 pub mod sherpa;
+pub mod speaker;
 pub mod vad;
 pub mod whisper;
 

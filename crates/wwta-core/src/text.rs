@@ -395,6 +395,7 @@ pub fn split_segments(segments: Vec<Segment>, max_secs: f64) -> Vec<Segment> {
                 text: join_words(p.iter().map(|w| w.text.as_str())),
                 words: p,
                 original_text: None,
+                speaker: None,
             });
         }
     }
@@ -478,6 +479,7 @@ mod tests {
                 },
             ],
             original_text: None,
+            speaker: None,
         };
         itn_segment(&mut seg);
         assert_eq!(seg.text, "۲۵ نفر");
@@ -512,6 +514,7 @@ mod tests {
                 w(4.1, 4.5, "می‌زنیم؟"),
             ],
             original_text: None,
+            speaker: None,
         };
         let out = split_segments(vec![seg], 30.0);
         assert_eq!(out.len(), 2);
@@ -531,6 +534,7 @@ mod tests {
                 })
                 .collect(),
             original_text: None,
+            speaker: None,
         };
         let out = split_segments(vec![long], 8.0);
         assert!(out.len() >= 3);
@@ -566,6 +570,7 @@ mod tests {
             text: String::new(),
             words,
             original_text: None,
+            speaker: None,
         };
         let out = split_segments(vec![seg], 30.0);
         assert_eq!(out.len(), 2);

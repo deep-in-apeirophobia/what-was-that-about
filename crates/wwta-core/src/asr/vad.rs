@@ -16,11 +16,22 @@ pub fn speech_regions(
     max_speech_secs: f32,
     cancel: &Arc<AtomicBool>,
 ) -> Result<Vec<(usize, usize)>> {
+    speech_regions_split(samples, model, max_speech_secs, 0.35, cancel)
+}
+
+/// Like [`speech_regions`], splitting at pauses of `min_silence_secs` or longer.
+pub fn speech_regions_split(
+    samples: &[f32],
+    model: &Path,
+    max_speech_secs: f32,
+    min_silence_secs: f32,
+    cancel: &Arc<AtomicBool>,
+) -> Result<Vec<(usize, usize)>> {
     let cfg = VadModelConfig {
         silero_vad: SileroVadModelConfig {
             model: Some(model.to_string_lossy().into_owned()),
             threshold: 0.4,
-            min_silence_duration: 0.35,
+            min_silence_duration: min_silence_secs,
             min_speech_duration: 0.2,
             window_size: 512,
             max_speech_duration: max_speech_secs,

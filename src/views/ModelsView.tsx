@@ -108,6 +108,7 @@ function SystemPanel() {
 
 export function ModelsView() {
   const models = useModels((s) => s.models);
+  const speakerModels = useModels((s) => s.speakerModels);
   const loaded = useModels((s) => s.loaded);
   const refresh = useModels((s) => s.refresh);
   const settings = useSettings((s) => s.settings);
@@ -194,6 +195,20 @@ export function ModelsView() {
                   )}
                 </section>
               )}
+            </>
+          )}
+          {loaded && speakerModels.length > 0 && (
+            <>
+              <div className="pt-4">
+                <h2 className="text-[14px] font-semibold">Speaker detection</h2>
+                <p className="text-[12.5px] text-muted">
+                  Optional. Tells voices apart so transcripts show who speaks when, and recognizes people you name in other
+                  recordings. Runs on the CPU after transcription.
+                </p>
+              </div>
+              {speakerModels.map((m) => (
+                <ModelCard key={m.id} model={m} />
+              ))}
             </>
           )}
           <SystemPanel />

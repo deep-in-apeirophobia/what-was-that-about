@@ -114,6 +114,8 @@ video is ignored.
 ### AI features (optional, OpenRouter)
 
 Paste an [OpenRouter](https://openrouter.ai/keys) API key in **Settings** and pick a model.
+The model and its reasoning effort can also be changed from the Analyze button's dropdown;
+both apply to every AI feature.
 Ask and Docs need a model that supports tool calling; the model list only shows those.
 Cheap defaults: `deepseek/deepseek-v4-flash`, `openai/gpt-6-luna`, `anthropic/claude-haiku-5.5`.
 A one-hour recording is roughly 40k tokens, a fraction of a cent with these models.
@@ -140,7 +142,9 @@ A one-hour recording is roughly 40k tokens, a fraction of a cent with these mode
   section into notes that keep segment ids, so citations still work; the notes are cached per
   recording and redone only for edited sections.
 - **Fix transcript:** the model corrects recognition errors (misheard words, half-spaces,
-  spelling, punctuation) and keeps the spoken style. The recognized text is kept: corrected
+  spelling, punctuation) and keeps the spoken style. Analyze runs the fix first when the
+  transcript has no AI fixes yet; the Analyze button's menu runs the fix or the analysis on
+  its own. The recognized text is kept: corrected
   words are highlighted (toggle in the transcript toolbar), hovering one shows what was heard,
   and a sentence or the whole transcript can be restored. Search, AI answers and exports use
   the corrected text; JSON exports also include the recognized text.

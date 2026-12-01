@@ -1,13 +1,15 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { Check, Copy, Link, Network, Pencil, Play, StickyNote, Undo2, X } from "lucide-react";
+import { Check, Copy, Link, Network, Pencil, Play, StickyNote, Undo2, UserPlus, X } from "lucide-react";
 import { diffFix, segmentWordRanges, type FixPiece } from "../../lib/fixes";
 import { formatTime, pluralize } from "../../lib/format";
 import { noteColor } from "../../lib/notes";
 import { findContainingIndex } from "../../lib/segments";
+import { speakerColor, speakerLabel, speakerName } from "../../lib/speakers";
 import { splitByRanges } from "../../lib/text";
-import type { Note, Segment } from "../../lib/types";
+import type { Note, Segment, Speaker } from "../../lib/types";
 import { usePlayer } from "../../store/player";
+import { Menu, type MenuEntry } from "../ui/Menu";
 import { textareaClass } from "../ui/misc";
 
 export const NO_RANGES: [number, number][] = [];
@@ -22,6 +24,77 @@ export interface SegmentHandlers {
   showNote: (note: Note) => void;
   /** Put back the recognized text of an AI-fixed sentence. */
   restoreOriginal: (seg: Segment) => void;
+  /** Give the sentence to another speaker (null = a new one). */
+  setSpeaker: (seg: Segment, speaker: number | null) => void;
+  /** Right-click on a sentence. */
+  contextMenu: (seg: Segment, at: { x: number; y: number }) => void;
+}
+
+/** Menu items that move a sentence to another speaker. */
+export function speakerItems(seg: Segment, speakers: Speaker[], handlers: Pick<SegmentHandlers, "setSpeaker">): MenuEntry[] {
+  return [
+    { heading: "This sentence is by" },
+    ...speakers.map((s) => ({
+      key: `s${s.id}`,
+      label: (
+        <span className="flex items-center gap-2">
+          <span className="size-2 shrink-0 rounded-full" style={{ background: speakerColor(s.id) }} aria-hidden />
+          <span dir="auto" className="truncate font-fa">
+            {speakerLabel(s)}
+          </span>
+        </span>
+      ),
+      checked: seg.speaker === s.id,
+      onSelect: () => seg.speaker !== s.id && handlers.setSpeaker(seg, s.id),
+    })),
+    "separator",
+    { key: "new", label: "Someone else (new speaker)", icon: <UserPlus />, onSelect: () => handlers.setSpeaker(seg, null) },
+  ];
+}
+
+/** The speaker's name above a sentence where the speaker changes; opens the reassign menu. */
+function SpeakerTag({
+  seg,
+  speaker,
+  speakers,
+  alsoSpeaking,
+  handlers,
+}: {
+  seg: Segment;
+  speaker: Speaker;
+  speakers: Speaker[];
+  alsoSpeaking: number[];
+  handlers: SegmentHandlers;
+}) {
+  return (
+    <div className="flex items-center gap-2 pt-1 font-sans text-[12px] leading-5">
+      <Menu
+        trigger={(p) => (
+          <button
+            type="button"
+            {...p}
+            title="Change who says this sentence"
+            className="inline-flex items-center gap-1.5 rounded-md px-1 -mx-1 font-semibold hover:bg-hover"
+            style={{ color: speakerColor(speaker.id) }}
+          >
+            <span dir="auto" className="font-fa">
+              {speakerLabel(speaker)}
+            </span>
+          </button>
+        )}
+        items={speakerItems(seg, speakers, handlers)}
+      />
+      {alsoSpeaking.length > 0 && (
+        <span
+          dir="ltr"
+          className="rounded px-1 text-[11px] leading-4 text-faint ring-1 ring-line"
+          title={`Also heard in this sentence: ${alsoSpeaking.map((id) => speakerName(speakers, id)).join(", ")}`}
+        >
+          +{alsoSpeaking.length}
+        </span>
+      )}
+    </div>
+  );
 }
 
 /** Active-row text with the word being spoken highlighted (only this row re-renders per word). */
@@ -176,6 +249,14 @@ export interface SegmentRowProps {
   noteBadge?: boolean;
   /** Mark the words an AI fix changed. */
   highlightFixes: boolean;
+  /** Who says it (null until speakers are detected). */
+  speaker?: Speaker | null;
+  /** Name the speaker above the text (it changes here). */
+  showSpeaker?: boolean;
+  /** Speakers of the recording, for reassigning the sentence. */
+  speakers?: Speaker[];
+  /** Other voices heard inside the sentence. */
+  alsoSpeaking?: number[];
 }
 
 /** Colored bars in the margin, one per note (up to three). */
@@ -203,6 +284,10 @@ function SegmentRowImpl({
   notes,
   noteBadge,
   highlightFixes,
+  speaker = null,
+  showSpeaker = false,
+  speakers = [],
+  alsoSpeaking = [],
 }: SegmentRowProps) {
   const hasWords = seg.words.length > 0;
   const fixed = seg.originalText != null;
@@ -221,6 +306,11 @@ function SegmentRowImpl({
     <div
       data-seg-index={index}
       data-seg-id={seg.id}
+      onContextMenu={(e) => {
+        if (editing) return; // the edit box keeps the system menu (paste)
+        e.preventDefault();
+        handlers.contextMenu(seg, { x: e.clientX, y: e.clientY });
+      }}
       className={clsx(
         "group relative flex gap-3 rounded-xl px-3 py-1.5 transition-colors duration-200",
         active ? "bg-active-row" : tagged ? "bg-ok-soft/50 hover:bg-ok-soft/80" : "hover:bg-hover/50",
@@ -229,7 +319,14 @@ function SegmentRowImpl({
       )}
     >
       {notes && <NoteMarkers notes={notes} />}
-      <div className="mt-[0.55em] flex h-fit w-11 shrink-0 flex-col items-start gap-1">
+      {speaker && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-1.5 start-0.5 w-[3px] rounded-full opacity-70"
+          style={{ background: speakerColor(speaker.id) }}
+        />
+      )}
+      <div className={clsx("flex h-fit w-11 shrink-0 flex-col items-start gap-1", showSpeaker && speaker ? "mt-[calc(0.55em+1.5rem)]" : "mt-[0.55em]")}>
         <button
           type="button"
           onClick={() => handlers.play(seg)}
@@ -261,32 +358,37 @@ function SegmentRowImpl({
       {editing ? (
         <EditBox seg={seg} save={handlers.save} onDone={() => setEditing(null)} />
       ) : (
-        <div
-          role="button"
-          tabIndex={0}
-          dir="auto"
-          data-seg-text
-          onClick={clickText}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              handlers.play(seg);
-            }
-          }}
-          className={clsx(
-            "min-w-0 flex-1 cursor-pointer font-fa leading-[1.9] outline-none focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-accent/40",
-            active ? "text-fg" : "text-fg/85",
+        <div className="min-w-0 flex-1">
+          {showSpeaker && speaker && (
+            <SpeakerTag seg={seg} speaker={speaker} speakers={speakers} alsoSpeaking={alsoSpeaking} handlers={handlers} />
           )}
-        >
-          {findRanges.length ? (
-            <FindText text={seg.text} ranges={findRanges} current={currentFind} />
-          ) : fixPieces ? (
-            active && hasWords ? <FixKaraokeText seg={seg} pieces={fixPieces} /> : <FixText pieces={fixPieces} />
-          ) : active && hasWords ? (
-            <KaraokeText seg={seg} />
-          ) : (
-            seg.text
-          )}
+          <div
+            role="button"
+            tabIndex={0}
+            dir="auto"
+            data-seg-text
+            onClick={clickText}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handlers.play(seg);
+              }
+            }}
+            className={clsx(
+              "min-w-0 flex-1 cursor-pointer font-fa leading-[1.9] outline-none focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-accent/40",
+              active ? "text-fg" : "text-fg/85",
+            )}
+          >
+            {findRanges.length ? (
+              <FindText text={seg.text} ranges={findRanges} current={currentFind} />
+            ) : fixPieces ? (
+              active && hasWords ? <FixKaraokeText seg={seg} pieces={fixPieces} /> : <FixText pieces={fixPieces} />
+            ) : active && hasWords ? (
+              <KaraokeText seg={seg} />
+            ) : (
+              seg.text
+            )}
+          </div>
         </div>
       )}
 

@@ -32,16 +32,13 @@ pub enum ModelKind {
     WhisperHf,
     /// Ready-made whisper.cpp GGML file
     WhisperGgml,
+    /// Speaker embedding ONNX model for sherpa-onnx (speaker detection): one .onnx
+    SpeakerEmbedding,
 }
 
 impl ModelKind {
     pub fn is_whisper(self) -> bool {
         matches!(self, Self::WhisperHf | Self::WhisperGgml)
-    }
-
-    /// Installed as downloaded through sherpa-onnx (no conversion).
-    pub fn is_sherpa(self) -> bool {
-        !self.is_whisper()
     }
 }
 
@@ -588,7 +585,11 @@ pub fn resolve_default(
     language: &str,
     installed: impl Fn(&str) -> bool,
 ) -> Option<&'static str> {
-    if let Some(m) = spec(preferred).filter(|m| installed(m.id)) {
+    // speech models only: a speaker model id is never a default
+    if let Some(m) = catalog()
+        .into_iter()
+        .find(|m| m.id == preferred && installed(m.id))
+    {
         return Some(m.id);
     }
     ranked_for(language)
@@ -598,8 +599,69 @@ pub fn resolve_default(
         .find(|id| installed(id))
 }
 
+/// Speaker detection model used unless the settings pick another.
+pub const DEFAULT_SPEAKER_MODEL: &str = "speakers-campplus-voxceleb";
+
+const SPEAKER_REPO: &str = "csukuangfj/speaker-embedding-models";
+const SPEAKER_REV: &str = "a8055d6daef723a6a4ecf4de233708575bf4994f";
+
+/// Voice embedding models for speaker detection (not speech recognizers, so not in
+/// [`catalog`]).
+pub fn speaker_catalog() -> Vec<ModelSpec> {
+    vec![ModelSpec {
+        id: DEFAULT_SPEAKER_MODEL,
+        name: "CAM++ speaker embeddings",
+        engine: EngineKind::Speakers,
+        kind: ModelKind::SpeakerEmbedding,
+        description:
+            "Tells voices apart so transcripts show who speaks when, and recognizes people \
+            you name in other recordings. 3D-Speaker's CAM++ trained on VoxCeleb (many languages; \
+            tested on Persian). Runs on the CPU, over 100× faster than real time. 30 MB.",
+        license: "Apache-2.0",
+        license_note: None,
+        recommended_for: "Speaker detection",
+        homepage: "https://modelscope.cn/models/iic/speech_campplus_sv_en_voxceleb_16k",
+        params: "7M",
+        languages: &[],
+        other_languages: &[],
+        perf: Perf {
+            cpu_speed: 100.0,
+            gpu_speed: None,
+            mem_bytes: 300_000_000,
+        },
+        files: vec![FileSpec {
+            name: "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
+            url: hf(
+                SPEAKER_REPO,
+                SPEAKER_REV,
+                "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
+            ),
+            size: 29_596_979,
+            sha256: Some("98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"),
+        }],
+        disk_bytes: 29_596_979,
+        alignment_heads: &[],
+    }]
+}
+
+/// Every installable model: speech recognizers and speaker models.
+pub fn all_models() -> Vec<ModelSpec> {
+    let mut v = catalog();
+    v.extend(speaker_catalog());
+    v
+}
+
 pub fn spec(id: &str) -> Option<ModelSpec> {
-    catalog().into_iter().find(|m| m.id == id)
+    all_models().into_iter().find(|m| m.id == id)
+}
+
+/// Clustering and voice matching thresholds of a speaker model, tuned on Persian
+/// conversations (see the README).
+pub fn speaker_thresholds(_id: &str) -> crate::speakers::Thresholds {
+    crate::speakers::Thresholds {
+        cluster: 0.55,
+        profile: 0.75,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1079,7 +1141,8 @@ pub fn import_files(
         | ModelKind::SherpaTransducer
         | ModelKind::SherpaFireRed
         | ModelKind::SherpaQwen3
-        | ModelKind::SherpaCohere => {
+        | ModelKind::SherpaCohere
+        | ModelKind::SpeakerEmbedding => {
             let onnx_count = spec
                 .files
                 .iter()
@@ -1120,6 +1183,22 @@ pub fn import_files(
                         "{} has the wrong size; the download may be incomplete",
                         f.name
                     );
+                }
+                if let Some(expected) = f.sha256 {
+                    progress(ModelProgress {
+                        model_id: spec.id.into(),
+                        stage: ModelProgressStage::Verifying,
+                        file: Some(f.name.into()),
+                        done_bytes: 0,
+                        total_bytes: len,
+                        message: Some("Checking file integrity…".into()),
+                    });
+                    if sha256_file(p, cancel)? != expected {
+                        bail!(
+                            "{} is corrupted (checksum mismatch); please download it again",
+                            f.name
+                        );
+                    }
                 }
                 progress(ModelProgress {
                     model_id: spec.id.into(),
@@ -1326,6 +1405,7 @@ mod tests {
                 }
                 ModelKind::WhisperGgml => assert_eq!(m.files.len(), 1),
                 ModelKind::WhisperHf => {}
+                ModelKind::SpeakerEmbedding => panic!("{} is a speaker model", m.id),
             }
             for f in &m.files {
                 if f.size > 50_000_000 {
@@ -1341,6 +1421,33 @@ mod tests {
                 assert!(m.supports(l.code));
             }
         }
+    }
+
+    #[test]
+    fn speaker_models_are_separate_from_speech_models() {
+        assert!(catalog().iter().all(|m| m.engine != EngineKind::Speakers));
+        let s = spec(DEFAULT_SPEAKER_MODEL).unwrap();
+        assert_eq!(s.kind, ModelKind::SpeakerEmbedding);
+        assert!(s.files.iter().all(|f| f.sha256.is_some()
+            && f.url.starts_with("https://huggingface.co/")
+            && f.url.contains(SPEAKER_REV)));
+        // manual import checks size and checksum, and installs under the release name
+        let root = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        let wrong = src.path().join("model.onnx");
+        std::fs::write(&wrong, b"not a model").unwrap();
+        let cancel = AtomicBool::new(false);
+        let err = import_files(
+            root.path(),
+            &s,
+            &[wrong],
+            ggml::OutType::Q8_0,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("wrong size"), "{err}");
+        assert!(model_file(root.path(), s.id).is_none());
     }
 
     #[test]
@@ -1365,6 +1472,7 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("wrong size"), "{err}");
         spec.files[0].size = 4;
+        spec.files[0].sha256 = None;
         assert!(read_manifest(root.path(), spec.id).is_none());
         import_files(
             root.path(),
@@ -1399,6 +1507,7 @@ mod tests {
             let p = src.path().join(name);
             std::fs::write(&p, b"x").unwrap();
             f.size = 1;
+            f.sha256 = None;
             paths.push(p);
         }
         let cancel = AtomicBool::new(false);

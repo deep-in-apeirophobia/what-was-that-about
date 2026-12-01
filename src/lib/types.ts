@@ -2,8 +2,9 @@
 // Field names are camelCase on the wire (serde `rename_all = "camelCase"`).
 // Keep this file in sync with `crates/wwta-core/src/types.rs`.
 
-/** whisper.cpp (GPU or CPU) or sherpa-onnx (CPU). */
-export type EngineKind = "whisper" | "onnx";
+/** whisper.cpp (GPU or CPU) or sherpa-onnx (CPU); "speakers": a voice embedding model for
+ *  speaker detection, not a speech recognizer. */
+export type EngineKind = "whisper" | "onnx" | "speakers";
 
 export type ModelStatus =
   | "notInstalled"
@@ -161,6 +162,58 @@ export interface Segment {
   words: Word[];
   /** What speech recognition produced, when an AI fix changed `text`. */
   originalText?: string | null;
+  /** Who speaks (a `Speaker.id` of the recording), once speakers were detected. */
+  speaker?: number | null;
+}
+
+/** A voice in one recording. Ids are stable ("Speaker 3" stays 3 when others are merged). */
+export interface Speaker {
+  id: number;
+  /** Empty when unnamed; shown as "Speaker {id + 1}". */
+  name: string;
+  /** The saved voice this speaker is linked to. */
+  profileId: string | null;
+  /** Named from a saved voice, not by the user. */
+  autoNamed: boolean;
+  /** Named by the AI from what is said in the recording ("I'm Dr. Ahmadi"). */
+  aiNamed: boolean;
+  /** Why the AI chose the name. */
+  nameReason?: string;
+  speechSec: number;
+  segmentCount: number;
+}
+
+/** Who speaks when (finer than segments: a segment can hold a change). */
+export interface SpeakerTurn {
+  start: number;
+  end: number;
+  speaker: number;
+}
+
+/** A voice the user named, recognized again in other recordings. */
+export interface SpeakerProfile {
+  id: string;
+  name: string;
+  /** Speaker model the voice print was made with. */
+  model: string;
+  recordingCount: number;
+  createdAt: string;
+}
+
+/** Limits what Ask and Docs may read to some speakers. Empty lists = no limit. */
+export interface SpeakerScope {
+  /** Speakers of the recording (Ask about a recording, Docs). */
+  speakers: number[];
+  /** Saved voices (Ask your library). */
+  profiles: string[];
+}
+
+/** Result of a speaker change (rename, merge, count…), for the open transcript. */
+export interface SpeakerUpdate {
+  speakers: Speaker[];
+  speakerTurns: SpeakerTurn[];
+  /** [segment id, speaker] for every segment. */
+  segmentSpeakers: [number, number | null][];
 }
 
 export interface Chapter {
@@ -263,6 +316,8 @@ export interface Doc {
   model: string;
   createdAt: string;
   updatedAt: string;
+  /** Speakers the doc was limited to (empty = everyone). */
+  speakers: number[];
 }
 
 /** Palette keys for note colors (the UI maps them to theme colors). */
@@ -298,6 +353,9 @@ export interface RecordingDetail {
   threads: ChatThread[];
   /** True when semantic (embedding) search is available for this recording. */
   embeddingsIndexed: boolean;
+  /** Detected speakers (empty until speaker detection ran). */
+  speakers: Speaker[];
+  speakerTurns: SpeakerTurn[];
 }
 
 export interface Waveform {
@@ -326,6 +384,25 @@ export interface TranscriptionProgress {
   message: string | null;
   /** Newly finalized segments since the last event (live preview). */
   newSegments: Segment[];
+}
+
+export type SpeakerStage =
+  | "queued"
+  | "decoding"
+  | "loadingModel"
+  | "embedding"
+  | "clustering"
+  | "done"
+  | "error"
+  | "cancelled";
+
+/** Event `speakers://progress`: speaker detection of one recording. */
+export interface SpeakerProgress {
+  recordingId: string;
+  stage: SpeakerStage;
+  /** 0..1 for the current stage */
+  progress: number;
+  message: string | null;
 }
 
 /** Event `transcript://fix-progress` — one batch of an AI transcript fix finished. */
@@ -373,10 +450,13 @@ export interface TagSummary {
 export type AiLanguage = "auto" | "en" | "fa";
 export type Theme = "system" | "light" | "dark";
 export type WhisperQuant = "q8_0" | "f16";
+/** Reasoning effort for the language model; "default" leaves it to the model. */
+export type LlmEffort = "default" | "low" | "medium" | "high";
 
 export interface Settings {
   openrouterApiKey: string;
   llmModel: string;
+  llmEffort: LlmEffort;
   embeddingModel: string;
   aiLanguage: AiLanguage;
   /** Language the user transcribes in (ISO 639-1, or "auto"); filters and ranks models. */
@@ -397,6 +477,9 @@ export interface Settings {
   preciseWordTimings: boolean;
   /** Automatically run AI analysis after a transcription finishes (needs API key). */
   autoAnalyze: boolean;
+  /** Detect speakers after each transcription (when a speaker model is installed). */
+  detectSpeakers: boolean;
+  speakerModelId: string;
   /** Anonymous usage statistics (PostHog): counts, models, formats, durations. Never content. */
   analyticsEnabled: boolean;
   /** Crash and error reports (Sentry). Turning it on takes effect after a restart. */
@@ -468,6 +551,8 @@ export interface LlmModelInfo {
   inputModalities: string[];
   /** Unix seconds when OpenRouter added the model. */
   created: number | null;
+  /** Takes a reasoning effort. */
+  reasoning?: boolean;
 }
 
 export type AnalysisPart = "summary" | "chapters" | "tags";
