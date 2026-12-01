@@ -1,4 +1,5 @@
 import clsx from "clsx";
+import { X } from "lucide-react";
 import { scopeKey, useChats } from "../../store/chat";
 import { useRecording, type PanelTab } from "../../store/recording";
 import { AskTab } from "./AskTab";
@@ -6,16 +7,15 @@ import { DocsTab } from "./DocsTab";
 import { NotesTab } from "./NotesTab";
 import { OverviewTab } from "./OverviewTab";
 import { RelatedTab } from "./RelatedTab";
-import { TopicsTab } from "./TopicsTab";
 
-const TABS: { id: PanelTab; label: string }[] = [
-  { id: "overview", label: "Overview" },
+const BASE_TABS: { id: PanelTab; label: string }[] = [
+  { id: "ask", label: "Ask AI" },
   { id: "notes", label: "Notes" },
-  { id: "topics", label: "Topics" },
-  { id: "ask", label: "Ask" },
+  { id: "overview", label: "Summary" },
   { id: "docs", label: "Docs" },
-  { id: "related", label: "Related" },
 ];
+// "Related" only exists while the user is looking at related moments for a sentence.
+const RELATED_TAB = { id: "related" as PanelTab, label: "Related" };
 
 export function SidePanel() {
   const tab = useRecording((s) => s.tab);
@@ -27,6 +27,8 @@ export function SidePanel() {
   const threadCount = loadedThreads ?? detailThreads;
   const noteCount = useRecording((s) => s.detail?.notes.length ?? 0);
   const hasRelated = useRecording((s) => !!s.related);
+  const closeRelated = useRecording((s) => s.closeRelated);
+  const TABS = hasRelated ? [...BASE_TABS, RELATED_TAB] : BASE_TABS;
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -66,7 +68,21 @@ export function SidePanel() {
             >
               {t.label}
               {count > 0 && <span className="rounded bg-sunken px-1 text-[10.5px] text-faint tabular-nums">{count}</span>}
-              {t.id === "related" && hasRelated && !selected && <span className="size-1.5 rounded-full bg-accent" />}
+              {t.id === "related" && (
+                <span
+                  role="button"
+                  tabIndex={-1}
+                  aria-label="Close related moments"
+                  title="Close"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closeRelated();
+                  }}
+                  className="-mr-1 ml-0.5 rounded p-0.5 text-faint hover:bg-hover hover:text-fg"
+                >
+                  <X className="size-3" />
+                </span>
+              )}
               {selected && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent" />}
             </button>
           );
@@ -80,10 +96,9 @@ export function SidePanel() {
       >
         {tab === "overview" && <OverviewTab />}
         {tab === "notes" && <NotesTab />}
-        {tab === "topics" && <TopicsTab />}
         {tab === "ask" && <AskTab />}
         {tab === "docs" && <DocsTab />}
-        {tab === "related" && <RelatedTab />}
+        {tab === "related" && hasRelated && <RelatedTab />}
       </div>
     </aside>
   );

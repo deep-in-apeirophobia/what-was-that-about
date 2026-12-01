@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { Network, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { formatTime } from "../../lib/format";
 import type { SearchHit } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { Button } from "../ui/Button";
-import { Badge, EmptyState, Spinner } from "../ui/misc";
+import { Badge, Spinner } from "../ui/misc";
 import { PanelSection } from "./AiCta";
 import { enableSemanticSearch, seekToSegment } from "./actions";
 
@@ -75,17 +75,7 @@ export function RelatedTab() {
   const related = useRecording((s) => s.related);
   const id = useRecording((s) => s.id)!;
 
-  if (!related) {
-    return (
-      <>
-        <SemanticSearchOffer />
-        <EmptyState icon={<Network />} title="Find related moments">
-          Hover a sentence in the transcript and choose <b className="font-medium text-fg">Find related</b> to see similar moments across your whole
-          library.
-        </EmptyState>
-      </>
-    );
-  }
+  if (!related) return null;
 
   return (
     <div>

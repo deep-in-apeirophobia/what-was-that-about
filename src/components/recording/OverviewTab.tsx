@@ -3,7 +3,7 @@ import clsx from "clsx";
 import { CheckSquare, RefreshCw, Sparkles } from "lucide-react";
 import { formatTime } from "../../lib/format";
 import { findActiveIndex } from "../../lib/segments";
-import type { Chapter } from "../../lib/types";
+import type { Chapter, Tag } from "../../lib/types";
 import { usePlayer } from "../../store/player";
 import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
@@ -43,6 +43,38 @@ function ChapterList({ chapters }: { chapters: Chapter[] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+function TopicChips({ tags }: { tags: Tag[] }) {
+  const selectedTag = useRecording((s) => s.selectedTag);
+  const selectTag = useRecording((s) => s.selectTag);
+  const sorted = [...tags].sort((a, b) => b.segments.length - a.segments.length);
+  return (
+    <>
+      <div className="flex flex-wrap gap-1.5">
+        {sorted.map((t) => {
+          const on = t.name === selectedTag;
+          return (
+            <button
+              key={t.name}
+              type="button"
+              aria-pressed={on}
+              onClick={() => selectTag(on ? null : t.name)}
+              title={t.description}
+              className={clsx(
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px] transition-colors",
+                on ? "border-ok bg-ok-soft text-ok" : "border-line bg-surface text-muted hover:border-line-strong hover:text-fg",
+              )}
+            >
+              <span dir="auto">{t.name}</span>
+              <span className={clsx("text-[11px] tabular-nums", on ? "text-ok" : "text-faint")}>{t.segments.length}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-2.5 text-[12px] text-faint">Pick a topic to highlight where it comes up in the transcript.</p>
+    </>
   );
 }
 
@@ -129,6 +161,12 @@ export function OverviewTab() {
       {analysis.chapters.length > 0 && (
         <PanelSection title="Chapters">
           <ChapterList chapters={analysis.chapters} />
+        </PanelSection>
+      )}
+
+      {analysis.tags.length > 0 && (
+        <PanelSection title="Topics">
+          <TopicChips tags={analysis.tags} />
         </PanelSection>
       )}
 
