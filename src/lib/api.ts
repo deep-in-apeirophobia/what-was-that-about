@@ -13,6 +13,8 @@ import type {
   ChatThread,
   Doc,
   ExportFormat,
+  ExportOptions,
+  ExportPreview,
   FixProgress,
   FixSummary,
   LlmModelInfo,
@@ -148,8 +150,11 @@ export const api = {
   getWaveform: (id: string) => invoke<Waveform>("get_waveform", { id }),
   /** Writes a 16-bit WAV copy for webviews that cannot play the original format. */
   preparePlaybackWav: (id: string) => invoke<string>("prepare_playback_wav", { id }),
-  exportTranscript: (id: string, format: ExportFormat, path: string) =>
-    invoke<void>("export_transcript", { id, format, path }),
+  exportTranscript: (id: string, format: ExportFormat, path: string, options: ExportOptions) =>
+    invoke<void>("export_transcript", { id, format, path, options }),
+  /** What an export would contain, cut to its first `limit` segments. */
+  previewExport: (id: string, format: ExportFormat, options: ExportOptions, limit: number) =>
+    invoke<ExportPreview>("preview_export", { id, format, options, limit }),
 
   // ---- speakers
   /** Queue speaker detection of a transcribed recording (no re-transcription). Progress on

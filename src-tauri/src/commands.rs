@@ -927,33 +927,105 @@ pub async fn prepare_playback_wav(app: AppHandle, id: String) -> CmdResult<Strin
     Ok(p)
 }
 
+/// One recording's data for an export.
+struct ExportData {
+    rec: Recording,
+    segs: Vec<Segment>,
+    analysis: Option<Analysis>,
+    notes: Vec<Note>,
+    speakers: Vec<Speaker>,
+}
+
+impl ExportData {
+    fn load(state: &AppState, id: &str) -> CmdResult<Self> {
+        let db = state.db.lock().unwrap();
+        Ok(Self {
+            rec: db.recording(id).map_err(anyhow_err)?,
+            segs: db.segments(id).map_err(anyhow_err)?,
+            analysis: db.analysis(id).map_err(anyhow_err)?,
+            notes: db.notes(id).map_err(anyhow_err)?,
+            speakers: db.speakers(id).map_err(anyhow_err)?,
+        })
+    }
+
+    /// The export source, with only the first `limit` segments.
+    fn source(&self, limit: usize) -> export::Source<'_> {
+        export::Source {
+            title: &self.rec.title,
+            duration_sec: self.rec.duration_sec,
+            created_at: &self.rec.created_at,
+            segments: &self.segs,
+            limit,
+            analysis: self.analysis.as_ref(),
+            notes: &self.notes,
+            speakers: &self.speakers,
+        }
+    }
+}
+
+fn export_format(format: &str) -> CmdResult<export::Format> {
+    export::Format::parse(format).ok_or_else(|| format!("unknown export format {format}"))
+}
+
 #[tauri::command]
-pub fn export_transcript(
+pub async fn export_transcript(
     state: State<'_, AppState>,
     id: String,
     format: String,
     path: String,
+    options: Option<export::ExportOptions>,
 ) -> CmdResult<()> {
-    let db = state.db.lock().unwrap();
-    let rec = db.recording(&id).map_err(anyhow_err)?;
-    let segs = db.segments(&id).map_err(anyhow_err)?;
-    let analysis = db.analysis(&id).map_err(anyhow_err)?;
-    let notes = db.notes(&id).map_err(anyhow_err)?;
-    let speakers = db.speakers(&id).map_err(anyhow_err)?;
-    let body = export::render(
-        &format,
-        &rec.title,
-        &segs,
-        analysis.as_ref(),
-        &notes,
-        &speakers,
-    )
-    .ok_or("unknown export format")?;
+    let format = export_format(&format)?;
+    let options = options.unwrap_or_default();
+    let data = ExportData::load(&state, &id)?;
     state.analytics.capture(
         "transcript exported",
-        serde_json::json!({ "format": format, "segments": segs.len(), "with_notes": !notes.is_empty() }),
+        serde_json::json!({
+            "format": format.as_str(),
+            "segments": data.segs.len(),
+            "with_notes": options.notes && !data.notes.is_empty(),
+            "timestamps": options.timestamps,
+            "speakers": options.speakers && !data.speakers.is_empty(),
+            "analysis": options.analysis && data.analysis.is_some(),
+        }),
     );
-    std::fs::write(&path, body).map_err(err)
+    // a long PDF takes a moment to lay out; keep it off the main thread
+    tauri::async_runtime::spawn_blocking(move || -> CmdResult<()> {
+        let body =
+            export::render(format, &data.source(usize::MAX), &options).map_err(anyhow_err)?;
+        std::fs::write(&path, body).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportPreview {
+    #[serde(flatten)]
+    preview: export::Preview,
+    /// Segments in the preview, out of `total`.
+    shown: usize,
+    total: usize,
+}
+
+/// What an export would contain, for the export dialog: its first `limit` segments.
+#[tauri::command]
+pub fn preview_export(
+    state: State<'_, AppState>,
+    id: String,
+    format: String,
+    options: Option<export::ExportOptions>,
+    limit: Option<usize>,
+) -> CmdResult<ExportPreview> {
+    let format = export_format(&format)?;
+    let data = ExportData::load(&state, &id)?;
+    let src = data.source(limit.unwrap_or(usize::MAX));
+    Ok(ExportPreview {
+        shown: src.shown().len(),
+        total: data.segs.len(),
+        preview: export::preview(format, &src, &options.unwrap_or_default()),
+    })
 }
 
 // ------------------------------------------------------------------ notes
