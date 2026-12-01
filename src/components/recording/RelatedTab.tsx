@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { Sparkles } from "lucide-react";
+import { Sparkles, X } from "lucide-react";
 import { formatTime } from "../../lib/format";
 import type { SearchHit } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { Button } from "../ui/Button";
-import { Badge, Spinner } from "../ui/misc";
+import { Spinner } from "../ui/misc";
 import { PanelSection } from "./AiCta";
 import { enableSemanticSearch, seekToSegment } from "./actions";
 
@@ -62,7 +62,6 @@ function HitRow({ hit, currentId }: { hit: SearchHit; currentId: string }) {
         <span className="min-w-0 flex-1 truncate text-faint" dir="auto">
           {same ? "This recording" : hit.recordingTitle}
         </span>
-        <Badge tone={hit.kind === "semantic" ? "accent" : "neutral"}>{Math.round(hit.score * 100)}%</Badge>
       </span>
       <span className="font-fa text-[13px] leading-relaxed" dir="auto">
         {hit.text}
@@ -74,13 +73,21 @@ function HitRow({ hit, currentId }: { hit: SearchHit; currentId: string }) {
 export function RelatedTab() {
   const related = useRecording((s) => s.related);
   const id = useRecording((s) => s.id)!;
+  const closeRelated = useRecording((s) => s.closeRelated);
 
   if (!related) return null;
 
   return (
     <div>
       <SemanticSearchOffer />
-      <PanelSection title="Related to">
+      <PanelSection
+        title="Related to"
+        action={
+          <Button size="sm" variant="ghost" icon={<X className="size-3" />} onClick={closeRelated}>
+            Close
+          </Button>
+        }
+      >
         <button
           type="button"
           onClick={() => seekToSegment(related.segmentId, true)}

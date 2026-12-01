@@ -225,7 +225,7 @@ export function PlayerBar({
   };
 
   return (
-    <div data-player-keys className="shrink-0 border-t border-line bg-surface px-5 pt-2.5 pb-3">
+    <div className="shrink-0 border-t border-line bg-surface px-5 pt-2.5 pb-3">
       <audio ref={ref} src={source.url ?? undefined} preload="metadata" />
       <div className="relative min-h-[44px]">
         {waveform && el ? (
@@ -263,7 +263,7 @@ export function PlayerBar({
           <IconButton label="Back 5 seconds (←)" onClick={() => skip(-5)}>
             <RotateCcw className="size-4" />
           </IconButton>
-          <IconButton label={playing ? "Pause (Space)" : "Play (Space)"} onClick={toggle} variant="primary" size="lg" disabled={!source.url}>
+          <IconButton label={playing ? "Pause (Space)" : "Play (Space)"} onClick={toggle} variant="primary" size="lg" disabled={!source.url} data-player-keys>
             {playing ? <Pause className="size-4.5" fill="currentColor" /> : <Play className="size-4.5 translate-x-px" fill="currentColor" />}
           </IconButton>
           <IconButton label="Forward 5 seconds (→)" onClick={() => skip(5)}>

@@ -11,7 +11,7 @@ import { Button } from "../components/ui/Button";
 import { Menu } from "../components/ui/Menu";
 import { ProgressBar, Segmented, Spinner, inputClass } from "../components/ui/misc";
 import { StatusBadge, isRunning, overallProgress } from "../components/RecordingStatus";
-import { importViaDialog } from "../components/Sidebar";
+import { LibraryHeader, importViaDialog } from "../components/LibraryHeader";
 
 type Sort = "newest" | "oldest" | "title" | "longest";
 const SORTS: { value: Sort; label: string }[] = [
@@ -161,50 +161,43 @@ export function LibraryView() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-3.5">
-        <div className="mr-auto">
-          <h1 className="text-[17px] font-semibold">Library</h1>
-          <p className="text-[12.5px] text-muted">
-            {loaded ? `${pluralize(recordings.length, "recording")}` : "Loading…"}
-          </p>
-        </div>
-        {recordings.length > 0 && (
-          <>
-            <div className="relative w-64">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-              <input
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="Filter by title, tag…"
-                aria-label="Filter recordings"
-                dir="auto"
-                className={clsx(inputClass, "pl-8")}
+      <LibraryHeader
+        actions={
+          recordings.length > 0 && (
+            <>
+              <div className="relative w-56">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+                <input
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  placeholder="Filter by title, tag…"
+                  aria-label="Filter recordings"
+                  dir="auto"
+                  className={clsx(inputClass, "pl-8")}
+                />
+              </div>
+              <Menu
+                align="end"
+                items={SORTS.map((s) => ({ key: s.value, label: s.label, checked: s.value === sort, onSelect: () => setSort(s.value) }))}
+                trigger={(p) => (
+                  <Button {...p} icon={<ArrowUpDown className="size-3.5" />}>
+                    {SORTS.find((s) => s.value === sort)?.label}
+                  </Button>
+                )}
               />
-            </div>
-            <Menu
-              align="end"
-              items={SORTS.map((s) => ({ key: s.value, label: s.label, checked: s.value === sort, onSelect: () => setSort(s.value) }))}
-              trigger={(p) => (
-                <Button {...p} icon={<ArrowUpDown className="size-3.5" />}>
-                  {SORTS.find((s) => s.value === sort)?.label}
-                </Button>
-              )}
-            />
-            <Segmented
-              label="Layout"
-              value={layout}
-              onChange={setLayoutPersist}
-              options={[
-                { value: "grid", label: <LayoutGrid className="size-3.5" aria-label="Grid" /> },
-                { value: "list", label: <List className="size-3.5" aria-label="List" /> },
-              ]}
-            />
-          </>
-        )}
-        <Button variant="primary" icon={<Plus className="size-3.5" />} onClick={() => void importViaDialog()}>
-          Import
-        </Button>
-      </header>
+              <Segmented
+                label="Layout"
+                value={layout}
+                onChange={setLayoutPersist}
+                options={[
+                  { value: "grid", label: <LayoutGrid className="size-3.5" aria-label="Grid" /> },
+                  { value: "list", label: <List className="size-3.5" aria-label="List" /> },
+                ]}
+              />
+            </>
+          )
+        }
+      />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {needsModel && (
@@ -238,7 +231,7 @@ export function LibraryView() {
               <div className="mt-1 max-w-sm text-[13px] text-muted">
                 or click to choose files. Meetings, lectures, podcasts, voice notes — MP3, M4A, WAV, OPUS, MP4, MKV and more.
               </div>
-              <span className="mt-5 inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-[13px] font-medium text-accent-fg shadow-sm">
+              <span className="mt-5 inline-flex h-9 items-center gap-2 rounded-lg bg-accent-solid px-4 text-[13px] font-medium text-accent-fg shadow-sm">
                 <Plus className="size-4" /> Import audio
               </span>
             </button>

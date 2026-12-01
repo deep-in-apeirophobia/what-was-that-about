@@ -37,8 +37,8 @@ function usePlayerShortcuts() {
       // Waveform labels live in a shadow root; look at the element that really has focus.
       const t = (e.composedPath()[0] ?? e.target) as HTMLElement | null;
       if (e.key === " " || e.code === "Space") {
-        // A focused control owns Space, except the player's own controls and transcript
-        // sentences, where Space still means play/pause.
+        // A focused control owns Space, except the Play button and transcript sentences,
+        // where Space still means play/pause.
         if (t instanceof HTMLElement && t.closest(CONTROLS) && (!t.closest("[data-player-keys]") || t.closest("[role=menu]"))) return;
         e.preventDefault();
         player.toggle();

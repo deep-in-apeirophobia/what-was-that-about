@@ -213,6 +213,7 @@ export function Waveform({
     return () => cancelAnimationFrame(id);
   }, [dark]);
 
-  // Mouse-only affordance; keyboard users seek with the player controls and arrow keys.
-  return <div ref={container} className="w-full" aria-hidden="true" />;
+  // Seeking by clicking the wave is mouse-only (keyboard users have the arrow keys), but the
+  // chapter labels and note pins inside are real buttons, so the group stays exposed.
+  return <div ref={container} className="w-full" role="group" aria-label="Waveform: chapters and notes" />;
 }

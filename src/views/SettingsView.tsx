@@ -6,6 +6,7 @@ import { errorMessage } from "../lib/errors";
 import { formatPrice } from "../lib/format";
 import { openExternal } from "../lib/platform";
 import type { AiLanguage, LlmModelInfo, Settings, Theme, UpdateChannel, UpdateStatus, WhisperQuant } from "../lib/types";
+import { useApp } from "../store/app";
 import { useModels } from "../store/models";
 import { useSettings } from "../store/settings";
 import { toast } from "../store/toasts";
@@ -456,11 +457,17 @@ function UpdatesSection({ settings, update }: { settings: Settings; update: (p: 
   );
 }
 
+function speechModelsSummary(models: { name: string; status: string }[]): string {
+  const ready = models.filter((m) => m.status === "ready").map((m) => m.name);
+  return ready.length ? `Installed: ${ready.join(", ")}.` : "None installed yet. Install one to transcribe recordings.";
+}
+
 export function SettingsView() {
   const settings = useSettings((s) => s.settings);
   const system = useSettings((s) => s.system);
   const patch = useSettings((s) => s.patch);
   const models = useModels((s) => s.models);
+  const navigate = useApp((s) => s.navigate);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
@@ -555,7 +562,10 @@ export function SettingsView() {
             </Row>
           </Section>
 
-          <Section title="Transcription">
+          <Section title="Transcription" description="Speech models run on this computer; audio never leaves it.">
+            <Row label="Speech models" description={speechModelsSummary(models)}>
+              <Button onClick={() => navigate({ name: "models" })}>Manage models</Button>
+            </Row>
             <Row label="Default speech model" htmlFor="default-model">
               <select
                 id="default-model"

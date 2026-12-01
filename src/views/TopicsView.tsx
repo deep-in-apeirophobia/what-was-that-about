@@ -9,6 +9,7 @@ import type { SearchHit, TagSummary } from "../lib/types";
 import { useApp } from "../store/app";
 import { useLibrary } from "../store/library";
 import { EmptyState, Segmented, Spinner, inputClass } from "../components/ui/misc";
+import { LibraryHeader } from "../components/LibraryHeader";
 
 type Layout = "cloud" | "list";
 
@@ -21,7 +22,7 @@ export function TopicsView({ initialTag }: { initialTag?: string }) {
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [hitsError, setHitsError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-  const [layout, setLayout] = useState<Layout>("cloud");
+  const [layout, setLayout] = useState<Layout>("list");
 
   // Tags change whenever an analysis finishes; refetch when the library changes.
   const analysisKey = recordings.map((r) => `${r.id}:${r.hasAnalysis ? r.tags.join(",") : ""}`).join("|");
@@ -77,36 +78,34 @@ export function TopicsView({ initialTag }: { initialTag?: string }) {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center gap-3 border-b border-line px-6 py-3.5">
-        <div className="mr-auto">
-          <h1 className="text-[17px] font-semibold">Topics</h1>
-          <p className="text-[12.5px] text-muted">What your recordings talk about, across the whole library.</p>
-        </div>
-        {tags && tags.length > 0 && (
-          <>
-            <div className="relative w-56">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-              <input
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="Filter topics…"
-                aria-label="Filter topics"
-                dir="auto"
-                className={clsx(inputClass, "pl-8")}
+      <LibraryHeader
+        actions={
+          tags && tags.length > 0 && (
+            <>
+              <div className="relative w-56">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+                <input
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  placeholder="Filter topics…"
+                  aria-label="Filter topics"
+                  dir="auto"
+                  className={clsx(inputClass, "pl-8")}
+                />
+              </div>
+              <Segmented
+                label="Layout"
+                value={layout}
+                onChange={setLayout}
+                options={[
+                  { value: "list", label: "List" },
+                  { value: "cloud", label: "Cloud" },
+                ]}
               />
-            </div>
-            <Segmented
-              label="Layout"
-              value={layout}
-              onChange={setLayout}
-              options={[
-                { value: "cloud", label: "Cloud" },
-                { value: "list", label: "List" },
-              ]}
-            />
-          </>
-        )}
-      </header>
+            </>
+          )
+        }
+      />
 
       <div className="flex min-h-0 flex-1">
         <div className="min-h-0 w-[min(460px,45%)] shrink-0 overflow-y-auto border-r border-line p-5">
@@ -133,7 +132,7 @@ export function TopicsView({ initialTag }: { initialTag?: string }) {
                     style={{ fontSize: `${12.5 + weight * 9}px` }}
                     className={clsx(
                       "rounded-lg px-2 py-0.5 font-medium transition-colors",
-                      selected === t.name ? "bg-accent text-accent-fg" : "text-fg/80 hover:bg-hover hover:text-fg",
+                      selected === t.name ? "bg-accent-solid text-accent-fg" : "text-fg/80 hover:bg-hover hover:text-fg",
                     )}
                     title={`${pluralize(t.segmentCount, "moment")} in ${pluralize(t.recordingCount, "recording")}`}
                     dir="auto"
@@ -212,7 +211,7 @@ export function TopicsView({ initialTag }: { initialTag?: string }) {
                             className="group flex w-full items-start gap-3 px-4 py-2.5 text-left hover:bg-hover/60"
                             aria-label={`Play from ${formatTime(h.start)}`}
                           >
-                            <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent group-hover:bg-accent group-hover:text-accent-fg">
+                            <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent group-hover:bg-accent-solid group-hover:text-accent-fg">
                               <Play className="size-3 translate-x-px" fill="currentColor" />
                             </span>
                             <span className="mt-1 w-11 shrink-0 text-[12px] text-accent tabular-nums">{formatTime(h.start)}</span>

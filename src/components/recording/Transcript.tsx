@@ -2,13 +2,13 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, Crosshair, Highlighter, PanelRight, Search, StickyNote, Tag as TagIcon, WandSparkles, X } from "lucide-react";
 import { api } from "../../lib/api";
-import { formatTime, pluralize } from "../../lib/format";
+import { formatTime, formatTimeRange, pluralize } from "../../lib/format";
 import { layoutNotes, spanOfSegments } from "../../lib/notes";
 import { findActiveIndex } from "../../lib/segments";
 import { segmentIdsInRange } from "../../lib/selection";
 import { detectDirection, findMatches } from "../../lib/text";
 import type { Chapter, Note, Segment } from "../../lib/types";
-import { MOD } from "../../lib/platform";
+import { MOD, isTypingTarget } from "../../lib/platform";
 import { useApp } from "../../store/app";
 import { useLibrary } from "../../store/library";
 import { usePlayer } from "../../store/player";
@@ -402,10 +402,9 @@ export function Transcript() {
     return () => clearTimeout(t);
   }, [noteReveal]);
 
-  // ---- "Add note" for a text selection
-  const onContentMouseUp = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest("[data-note-ui], [data-selection-action]")) return;
-    const clientX = e.clientX;
+  // ---- "Add note" for a text selection (mouse or keyboard)
+  /** Place the selection's "Add note" button; `clientX` is the pointer, else the selection's end. */
+  const updateSelAction = useCallback((clientX?: number) => {
     // Let the browser settle the selection first.
     requestAnimationFrame(() => {
       const content = contentRef.current;
@@ -418,10 +417,23 @@ export function Transcript() {
       const rects = range.getClientRects();
       const last = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
       const box = content.getBoundingClientRect();
-      const x = Math.max(100, Math.min(box.width - 100, clientX - box.left));
+      const px = clientX ?? (last.left + last.right) / 2;
+      const x = Math.max(110, Math.min(box.width - 110, px - box.left));
       setSelAction({ ids, x, y: last.bottom - box.top + 6 });
     });
+  }, []);
+  const onContentMouseUp = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest("[data-note-ui], [data-selection-action]")) return;
+    updateSelAction(e.clientX);
   };
+  useEffect(() => {
+    const onKeyUp = (e: KeyboardEvent) => {
+      const selecting = e.shiftKey || e.key === "Shift" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a");
+      if (selecting && !isTypingTarget(e.target)) updateSelAction();
+    };
+    window.addEventListener("keyup", onKeyUp);
+    return () => window.removeEventListener("keyup", onKeyUp);
+  }, [updateSelAction]);
 
   useEffect(() => {
     if (!selAction) return;
@@ -442,6 +454,7 @@ export function Transcript() {
 
   useEffect(() => setSelAction(null), [segments]);
 
+  const selSpan = selAction && spanOfSegments(segments, selAction.ids);
   const addNoteFromSelection = () => {
     const span = selAction && spanOfSegments(segments, selAction.ids);
     setSelAction(null);
@@ -622,6 +635,7 @@ export function Transcript() {
           <div
             ref={contentRef}
             dir={dir}
+            data-selecting={selAction ? "" : undefined}
             className="relative mx-auto max-w-3xl px-4 pt-3 pb-28"
             style={{ fontSize }}
             onMouseUp={onContentMouseUp}
@@ -665,7 +679,7 @@ export function Transcript() {
               >
                 <StickyNote className="size-3.5 text-accent" aria-hidden />
                 Add note
-                {selAction.ids.length > 1 && <span className="text-faint">· {pluralize(selAction.ids.length, "sentence")}</span>}
+                {selSpan && <span className="text-faint tabular-nums">· {formatTimeRange(selSpan.start, selSpan.end)}</span>}
               </button>
             )}
           </div>

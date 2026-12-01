@@ -147,7 +147,7 @@ function EditBox({ seg, onDone, save }: { seg: Segment; onDone: () => void; save
         <button
           type="button"
           onClick={() => void commit()}
-          className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-fg"
+          className="inline-flex items-center gap-1 rounded-md bg-accent-solid px-2 py-1 font-medium text-accent-fg"
         >
           <Check className="size-3" /> Save
         </button>
@@ -297,7 +297,7 @@ function SegmentRowImpl({
         // English UI chrome: always left-to-right, at the right edge of the row.
         <div
           dir="ltr"
-          className="pointer-events-none absolute -top-3 right-3 z-[1] flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 opacity-0 shadow-card transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
+          className="pointer-events-none absolute -top-3 right-3 z-[1] flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 opacity-0 shadow-card transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 in-[[data-selecting]]:hidden"
         >
           <button
             type="button"

@@ -21,6 +21,9 @@
   --faint: #77756e;
   --accent: #5b5bd6;
   --accent-hover: #4b4bc4;
+  /* Fill behind white text (primary buttons); 4.5:1 or better in both themes. */
+  --accent-solid: #5b5bd6;
+  --accent-solid-hover: #4b4bc4;
   --accent-soft: #ededfc;
   --accent-fg: #ffffff;
   --ok: #24855a;
@@ -59,6 +62,8 @@
   --faint: #878791;
   --accent: #8080f2;
   --accent-hover: #9393f5;
+  --accent-solid: #5f5fdc;
+  --accent-solid-hover: #5353cc;
   --accent-soft: #24244a;
   --accent-fg: #ffffff;
   --ok: #4cc38a;
@@ -98,6 +103,8 @@
   --color-faint: var(--faint);
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
+  --color-accent-solid: var(--accent-solid);
+  --color-accent-solid-hover: var(--accent-solid-hover);
   --color-accent-soft: var(--accent-soft);
   --color-accent-fg: var(--accent-fg);
   --color-ok: var(--ok);

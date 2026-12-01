@@ -8,7 +8,7 @@ export function DropOverlay() {
   return (
     <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-canvas/80 p-8 backdrop-blur-sm animate-fade-in">
       <div className="flex h-full w-full flex-col items-center justify-center rounded-3xl border-2 border-dashed border-accent bg-accent-soft/40">
-        <div className="flex size-16 items-center justify-center rounded-2xl bg-accent text-accent-fg shadow-card">
+        <div className="flex size-16 items-center justify-center rounded-2xl bg-accent-solid text-accent-fg shadow-card">
           {overChat ? <Paperclip className="size-8" /> : <FileAudio className="size-8" />}
         </div>
         <div className="mt-4 text-lg font-semibold">{overChat ? "Drop to attach to your question" : "Drop to import"}</div>

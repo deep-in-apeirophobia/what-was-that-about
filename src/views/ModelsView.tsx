@@ -1,7 +1,8 @@
 import { useEffect } from "react";
-import { Cpu, Folder, Gpu, HardDrive, MemoryStick, RefreshCw } from "lucide-react";
+import { ChevronRight, Cpu, Folder, Gpu, HardDrive, MemoryStick, RefreshCw } from "lucide-react";
 import { formatBytes } from "../lib/format";
 import { useModels } from "../store/models";
+import { useApp } from "../store/app";
 import { useSettings } from "../store/settings";
 import { Button } from "../components/ui/Button";
 import { Badge, Spinner } from "../components/ui/misc";
@@ -98,6 +99,7 @@ function SystemPanel() {
 }
 
 export function ModelsView() {
+  const navigate = useApp((s) => s.navigate);
   const models = useModels((s) => s.models);
   const loaded = useModels((s) => s.loaded);
   const refresh = useModels((s) => s.refresh);
@@ -111,6 +113,12 @@ export function ModelsView() {
   return (
     <div className="flex h-full flex-col">
       <header className="border-b border-line px-6 py-3.5">
+        <nav aria-label="Breadcrumb" className="mb-0.5 flex items-center gap-1 text-[12px] text-faint">
+          <button type="button" onClick={() => navigate({ name: "settings" })} className="hover:text-fg">
+            Settings
+          </button>
+          <ChevronRight className="size-3" />
+        </nav>
         <h1 className="text-[17px] font-semibold">Speech models</h1>
         <p className="text-[12.5px] text-muted">Models run locally — audio never leaves this computer. Install one or both.</p>
       </header>

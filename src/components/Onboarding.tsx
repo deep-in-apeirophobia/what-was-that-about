@@ -14,7 +14,7 @@ import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { Badge, inputClass, Spinner, Switch } from "./ui/misc";
 import { ManualInstall, ModelProgressView } from "./ModelCard";
-import { importViaDialog } from "./Sidebar";
+import { importViaDialog } from "./LibraryHeader";
 
 type Step = "model" | "ai" | "done";
 
@@ -332,7 +332,7 @@ export function Onboarding() {
     <Dialog open={open} onClose={close} size="lg" bare>
       <div className="flex flex-col">
         <div className="flex items-center gap-3 border-b border-line px-6 py-4">
-          <div className="flex size-9 items-center justify-center rounded-xl bg-accent text-accent-fg">
+          <div className="flex size-9 items-center justify-center rounded-xl bg-accent-solid text-accent-fg">
             <AudioLines className="size-5" />
           </div>
           <div className="min-w-0 flex-1">

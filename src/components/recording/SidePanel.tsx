@@ -69,10 +69,9 @@ export function SidePanel() {
               {t.label}
               {count > 0 && <span className="rounded bg-sunken px-1 text-[10.5px] text-faint tabular-nums">{count}</span>}
               {t.id === "related" && (
+                // Mouse shortcut; the panel itself has a real "Close" button for keyboards.
                 <span
-                  role="button"
-                  tabIndex={-1}
-                  aria-label="Close related moments"
+                  aria-hidden
                   title="Close"
                   onClick={(e) => {
                     e.stopPropagation();

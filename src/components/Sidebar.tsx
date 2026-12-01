@@ -1,30 +1,13 @@
 import type { ReactNode } from "react";
 import clsx from "clsx";
-import {
-  ArrowDownToLine,
-  AudioLines,
-  Boxes,
-  CircleHelp,
-  Library,
-  Link2,
-  MessagesSquare,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Search,
-  Settings,
-  StickyNote,
-  Tags,
-} from "lucide-react";
+import { ArrowDownToLine, AudioLines, CircleHelp, Library, MessagesSquare, PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
+import { formatDate, formatDuration } from "../lib/format";
+import { isTauri } from "../lib/api";
 import { selectSidebarCollapsed, useApp, type Route } from "../store/app";
 import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
-import { isTauri } from "../lib/api";
-import { MOD, pickAudioFiles } from "../lib/platform";
-import { attempt } from "../store/toasts";
 import { useUpdates } from "../store/updates";
 import { IconButton } from "./ui/Button";
-import { Kbd } from "./ui/misc";
 import { StatusDot, overallProgress } from "./RecordingStatus";
 
 /** Shown once an update has downloaded; installs it on click. */
@@ -40,8 +23,8 @@ function UpdateReady({ collapsed }: { collapsed: boolean }) {
       title={`Build ${status.available.build} is ready. ${label}.`}
       aria-label={label}
       className={clsx(
-        "flex h-7 items-center gap-1.5 rounded-md bg-accent-soft text-[12px] font-medium text-accent transition-colors hover:bg-accent hover:text-accent-fg",
-        collapsed ? "w-7 justify-center" : "mr-auto px-2",
+        "flex h-7 items-center gap-1.5 rounded-md bg-accent-soft text-[12px] font-medium text-accent transition-colors hover:bg-accent-solid hover:text-accent-fg",
+        collapsed ? "w-7 justify-center" : "px-2",
       )}
     >
       <ArrowDownToLine className="size-3.5 shrink-0" />
@@ -50,27 +33,21 @@ function UpdateReady({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-export async function importViaDialog(): Promise<void> {
-  const paths = await attempt("Couldn't open the file picker", () => pickAudioFiles());
-  if (paths?.length) await useLibrary.getState().importPaths(paths);
-}
-
-function NavItem({
+/** Library and Ask: the two places people start from. */
+function MainAction({
   icon,
   label,
   route,
+  active,
   collapsed,
-  badge,
 }: {
   icon: ReactNode;
   label: string;
   route: Route;
+  active: boolean;
   collapsed: boolean;
-  badge?: ReactNode;
 }) {
-  const current = useApp((s) => s.route);
   const navigate = useApp((s) => s.navigate);
-  const active = current.name === route.name;
   return (
     <button
       type="button"
@@ -79,53 +56,65 @@ function NavItem({
       title={collapsed ? label : undefined}
       aria-label={collapsed ? label : undefined}
       className={clsx(
-        "group flex h-8 w-full items-center gap-2.5 rounded-lg text-[13px] font-medium transition-colors",
-        collapsed ? "justify-center" : "px-2.5",
-        active ? "bg-hover text-fg" : "text-muted hover:bg-hover hover:text-fg",
+        "flex items-center rounded-xl border text-[13px] font-semibold transition-colors [&_svg]:size-[18px] [&_svg]:shrink-0",
+        collapsed ? "size-10 justify-center" : "h-[60px] flex-1 flex-col justify-center gap-1",
+        active
+          ? "border-accent/40 bg-accent-soft text-accent"
+          : "border-line bg-surface text-fg shadow-card hover:border-line-strong [&_svg]:text-muted",
       )}
     >
-      <span className={clsx("shrink-0 [&>svg]:size-4", active ? "text-accent" : "text-faint group-hover:text-muted")}>{icon}</span>
-      {!collapsed && <span className="flex-1 truncate text-left">{label}</span>}
-      {!collapsed && badge}
+      {icon}
+      {!collapsed && label}
     </button>
   );
 }
 
 function RecentList() {
   const recordings = useLibrary((s) => s.recordings);
+  const loaded = useLibrary((s) => s.loaded);
   const progress = useLibrary((s) => s.progress);
   const route = useApp((s) => s.route);
   const openRecording = useApp((s) => s.openRecording);
-  const recent = recordings.slice(0, 12);
-  if (!recent.length) return null;
   return (
-    <div className="mt-5 min-h-0 flex-1 overflow-y-auto">
-      <div className="px-2.5 pb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">Recent</div>
-      <ul className="space-y-px">
-        {recent.map((r) => {
-          const active = route.name === "recording" && route.id === r.id;
-          const pct = overallProgress(progress[r.id]);
-          return (
-            <li key={r.id}>
-              <button
-                type="button"
-                onClick={() => openRecording(r.id)}
-                aria-current={active ? "page" : undefined}
-                className={clsx(
-                  "flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors",
-                  active ? "bg-hover text-fg" : "text-muted hover:bg-hover hover:text-fg",
-                )}
-              >
-                <StatusDot recording={r} />
-                <span className="min-w-0 flex-1 truncate text-left" dir="auto">
-                  {r.title}
-                </span>
-                {pct != null && <span className="shrink-0 text-[11px] tabular-nums text-faint">{Math.round(pct * 100)}%</span>}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+    <div className="mt-5 flex min-h-0 flex-1 flex-col">
+      <h2 className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">Recent</h2>
+      {loaded && !recordings.length ? (
+        <p className="px-2.5 text-[12.5px] text-muted">Recordings you import show up here.</p>
+      ) : (
+        <ul className="-mx-1 min-h-0 flex-1 space-y-px overflow-y-auto px-1">
+          {recordings.map((r) => {
+            const active = route.name === "recording" && route.id === r.id;
+            const pct = overallProgress(progress[r.id]);
+            return (
+              <li key={r.id}>
+                <button
+                  type="button"
+                  onClick={() => openRecording(r.id)}
+                  aria-current={active ? "page" : undefined}
+                  className={clsx(
+                    "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
+                    active ? "bg-hover" : "hover:bg-hover",
+                  )}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className={clsx("block truncate text-[13px]", active ? "font-medium text-fg" : "text-fg/90")} dir="auto">
+                      {r.title}
+                    </span>
+                    <span className="block truncate text-[11.5px] text-faint tabular-nums">
+                      {[r.durationSec != null ? formatDuration(r.durationSec) : null, formatDate(r.createdAt)].filter(Boolean).join(" · ")}
+                    </span>
+                  </span>
+                  {pct != null ? (
+                    <span className="shrink-0 text-[11px] tabular-nums text-accent">{Math.round(pct * 100)}%</span>
+                  ) : (
+                    r.status !== "ready" && <StatusDot recording={r} />
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
@@ -133,27 +122,26 @@ function RecentList() {
 export function Sidebar() {
   const collapsed = useApp(selectSidebarCollapsed);
   const toggle = useApp((s) => s.toggleSidebar);
-  const setSearchOpen = useApp((s) => s.setSearchOpen);
+  const route = useApp((s) => s.route);
+  const navigate = useApp((s) => s.navigate);
   const setShortcutsOpen = useApp((s) => s.setShortcutsOpen);
   const models = useModels((s) => s.models);
   const modelsLoaded = useModels((s) => s.loaded);
   const installing = useModels((s) => Object.keys(s.progress).length > 0);
+  const needsSetup = modelsLoaded && !hasReadyModel(models);
 
-  const modelsBadge = installing ? (
-    <span className="size-1.5 animate-pulse rounded-full bg-accent" aria-label="Installing" />
-  ) : modelsLoaded && !hasReadyModel(models) ? (
-    <span className="rounded bg-warn-soft px-1.5 text-[10.5px] font-semibold text-warn">Setup</span>
-  ) : null;
+  const inLibrary = route.name === "library" || route.name === "notes" || route.name === "topics";
+  const inSettings = route.name === "settings" || route.name === "models";
 
   return (
     <aside
       className={clsx(
         "flex h-full shrink-0 flex-col border-r border-line bg-sunken/60 py-3 transition-[width] duration-200",
-        collapsed ? "w-[60px] px-2" : "w-[248px] px-3",
+        collapsed ? "w-[60px] items-center px-2" : "w-[248px] px-3",
       )}
     >
       <div className={clsx("mb-4 flex items-center", collapsed ? "flex-col gap-2" : "gap-2 px-1")}>
-        <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg shadow-sm">
+        <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent-solid text-accent-fg shadow-sm">
           <AudioLines className="size-4" />
         </div>
         {!collapsed && (
@@ -167,69 +155,45 @@ export function Sidebar() {
         </IconButton>
       </div>
 
-      <button
-        type="button"
-        onClick={() => void importViaDialog()}
-        title={collapsed ? "Import audio" : undefined}
-        aria-label={collapsed ? "Import audio" : undefined}
-        className={clsx(
-          "flex h-9 items-center justify-center gap-2 rounded-lg bg-accent text-[13px] font-medium text-accent-fg shadow-sm transition-colors hover:bg-accent-hover",
-          collapsed ? "w-full" : "w-full px-3",
-        )}
-      >
-        <Plus className="size-4" />
-        {!collapsed && "Import audio"}
-      </button>
-
-      <button
-        type="button"
-        onClick={() => useApp.getState().setLinkDialogOpen(true)}
-        title="Import an Adobe Connect recording from its link"
-        aria-label={collapsed ? "Import Adobe Connect link" : undefined}
-        className={clsx(
-          "mt-1.5 flex h-7 items-center gap-1.5 rounded-md text-[12px] text-muted transition-colors hover:bg-hover hover:text-fg",
-          collapsed ? "w-full justify-center" : "w-full px-2",
-        )}
-      >
-        <Link2 className="size-3.5 shrink-0" />
-        {!collapsed && "Adobe Connect link…"}
-      </button>
-
-      <button
-        type="button"
-        onClick={() => setSearchOpen(true)}
-        title={collapsed ? `Search (${MOD}+K)` : undefined}
-        aria-label={collapsed ? "Search" : undefined}
-        className={clsx(
-          "mt-2 flex h-8 items-center gap-2 rounded-lg border border-line bg-surface text-[13px] text-faint transition-colors hover:border-line-strong hover:text-muted",
-          collapsed ? "justify-center" : "px-2.5",
-        )}
-      >
-        <Search className="size-3.5 shrink-0" />
-        {!collapsed && (
-          <>
-            <span className="flex-1 text-left">Search everything…</span>
-            <Kbd>{MOD}K</Kbd>
-          </>
-        )}
-      </button>
-
-      <nav className="mt-4 space-y-px" aria-label="Main">
-        <NavItem icon={<Library />} label="Library" route={{ name: "library" }} collapsed={collapsed} />
-        <NavItem icon={<Tags />} label="Topics" route={{ name: "topics" }} collapsed={collapsed} />
-        <NavItem icon={<StickyNote />} label="Notes" route={{ name: "notes" }} collapsed={collapsed} />
-        <NavItem icon={<MessagesSquare />} label="Ask library" route={{ name: "ask" }} collapsed={collapsed} />
-        <NavItem icon={<Boxes />} label="Models" route={{ name: "models" }} collapsed={collapsed} badge={modelsBadge} />
-        <NavItem icon={<Settings />} label="Settings" route={{ name: "settings" }} collapsed={collapsed} />
+      <nav aria-label="Main" className={clsx("flex gap-2", collapsed && "flex-col")}>
+        <MainAction icon={<Library />} label="Library" route={{ name: "library" }} active={inLibrary} collapsed={collapsed} />
+        <MainAction icon={<MessagesSquare />} label="Ask" route={{ name: "ask" }} active={route.name === "ask"} collapsed={collapsed} />
       </nav>
 
       {!collapsed ? <RecentList /> : <div className="flex-1" />}
 
-      <div className={clsx("mt-2 flex items-center gap-1", collapsed ? "flex-col justify-center" : "justify-end")}>
-        <UpdateReady collapsed={collapsed} />
-        <IconButton label="Keyboard shortcuts (?)" onClick={() => setShortcutsOpen(true)} size="sm">
-          <CircleHelp className="size-4" />
-        </IconButton>
+      <div className={clsx("mt-2 flex items-center gap-1", collapsed && "flex-col")}>
+        <button
+          type="button"
+          onClick={() => navigate({ name: "settings" })}
+          aria-current={inSettings ? "page" : undefined}
+          title={collapsed ? "Settings" : undefined}
+          aria-label={collapsed ? (needsSetup ? "Settings (speech model needed)" : "Settings") : undefined}
+          className={clsx(
+            "relative flex h-8 items-center gap-2 rounded-lg text-[13px] font-medium transition-colors",
+            collapsed ? "w-10 justify-center" : "px-2.5",
+            inSettings ? "bg-hover text-fg" : "text-muted hover:bg-hover hover:text-fg",
+          )}
+        >
+          <Settings className={clsx("size-4 shrink-0", inSettings && "text-accent")} />
+          {!collapsed && "Settings"}
+          {(needsSetup || installing) && (
+            <span
+              className={clsx(
+                "size-1.5 rounded-full",
+                installing ? "animate-pulse bg-accent" : "bg-warn",
+                collapsed && "absolute top-1.5 right-2",
+              )}
+              title={installing ? "Installing a speech model" : "Install a speech model to transcribe"}
+            />
+          )}
+        </button>
+        <div className={clsx("flex items-center gap-1", collapsed ? "flex-col" : "ml-auto")}>
+          <UpdateReady collapsed={collapsed} />
+          <IconButton label="Keyboard shortcuts (?)" onClick={() => setShortcutsOpen(true)} size="sm">
+            <CircleHelp className="size-4" />
+          </IconButton>
+        </div>
       </div>
     </aside>
   );
