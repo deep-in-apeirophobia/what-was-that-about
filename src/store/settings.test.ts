@@ -10,6 +10,7 @@ const { useToasts } = await import("./toasts");
 const base: Settings = {
   openrouterApiKey: "",
   llmModel: "deepseek/deepseek-v4-flash",
+  llmEffort: "default",
   embeddingModel: "baai/bge-m3",
   aiLanguage: "auto",
   defaultModelId: "taraneh-wlarge",

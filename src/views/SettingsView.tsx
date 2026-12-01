@@ -5,7 +5,8 @@ import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatPrice } from "../lib/format";
 import { openExternal } from "../lib/platform";
-import type { AiLanguage, LlmModelInfo, Settings, Theme, WhisperQuant } from "../lib/types";
+import type { AiLanguage, LlmEffort, LlmModelInfo, Settings, Theme, WhisperQuant } from "../lib/types";
+import { EFFORTS, filterLlmModels, useLlmModels } from "../store/llmModels";
 import { useModels } from "../store/models";
 import { useSettings } from "../store/settings";
 import { toast } from "../store/toasts";
@@ -127,29 +128,14 @@ function attachmentHint(m: LlmModelInfo): string {
 }
 
 function LlmPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
-  const [models, setModels] = useState<LlmModelInfo[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const models = useLlmModels((s) => s.models);
+  const error = useLlmModels((s) => s.error);
+  const load = useLlmModels((s) => s.load);
   const [filter, setFilter] = useState("");
   const [custom, setCustom] = useState("");
+  useEffect(() => load(), [load]);
 
-  const load = () => {
-    setError(null);
-    setModels(null);
-    api
-      .listLlmModels()
-      .then(setModels)
-      .catch((e) => {
-        setModels([]);
-        setError(errorMessage(e));
-      });
-  };
-  useEffect(load, []);
-
-  const visible = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    const list = models ?? [];
-    return (q ? list.filter((m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)) : list).slice(0, 200);
-  }, [models, filter]);
+  const visible = useMemo(() => filterLlmModels(models ?? [], filter), [models, filter]);
 
   const byId = (id: string) => models?.find((m) => m.id === id);
 
@@ -198,7 +184,7 @@ function LlmPicker({ value, onChange }: { value: string; onChange: (id: string) 
           ) : error ? (
             <div className="flex items-center justify-between gap-3 px-3 py-3 text-[12.5px] text-danger">
               <span>Couldn't load the model list: {error}</span>
-              <Button size="sm" icon={<RefreshCw className="size-3" />} onClick={load}>
+              <Button size="sm" icon={<RefreshCw className="size-3" />} onClick={() => load(true)}>
                 Retry
               </Button>
             </div>
@@ -391,6 +377,17 @@ export function SettingsView() {
             </Row>
             <Row label="Language model" stacked description="Cheaper models work well for summaries and Q&A. Prices are USD per million tokens.">
               <LlmPicker value={settings.llmModel} onChange={(llmModel) => void update({ llmModel })} />
+            </Row>
+            <Row
+              label="Reasoning effort"
+              description="How long reasoning models think before answering. Higher is slower and costs more; Default leaves it to the model."
+            >
+              <Segmented<LlmEffort>
+                label="Reasoning effort"
+                value={settings.llmEffort}
+                onChange={(llmEffort) => void update({ llmEffort })}
+                options={EFFORTS}
+              />
             </Row>
             <Row label="Embedding model" htmlFor="embedding-model" description="Used for semantic search. Changing it requires re-indexing.">
               <TextSetting

@@ -81,6 +81,7 @@ pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> CmdResul
             serde_json::json!({
                 "changed": changed,
                 "llm_model": settings.llm_model,
+                "llm_effort": settings.llm_effort,
                 "embedding_model": settings.embedding_model,
                 "default_model": settings.default_model_id,
                 "ai_language": settings.ai_language,

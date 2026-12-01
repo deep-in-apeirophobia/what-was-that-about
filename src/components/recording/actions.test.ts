@@ -5,18 +5,19 @@ vi.mock("../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/api")>()),
   api: {
     fixTranscript: vi.fn(),
+    analyze: vi.fn(),
     revertTranscriptFixes: vi.fn(),
     getRecording: vi.fn(),
   },
 }));
 
 const { api } = await import("../../lib/api");
-const { fixTranscript, revertTranscriptFixes } = await import("./actions");
+const { analyzeRecording, fixTranscript, revertTranscriptFixes } = await import("./actions");
 const { useLibrary } = await import("../../store/library");
 const { useRecording } = await import("../../store/recording");
 const { useToasts } = await import("../../store/toasts");
 
-const mocked = api as unknown as Record<"fixTranscript" | "revertTranscriptFixes" | "getRecording", ReturnType<typeof vi.fn>>;
+const mocked = api as unknown as Record<"fixTranscript" | "analyze" | "revertTranscriptFixes" | "getRecording", ReturnType<typeof vi.fn>>;
 
 const seg = (id: number, text: string, originalText?: string): Segment => ({
   id,
@@ -41,7 +42,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocked.getRecording.mockImplementation(async () => useRecording.getState().detail);
   useToasts.setState({ toasts: [] });
-  useLibrary.setState({ fixing: {} });
+  useLibrary.setState({ fixing: {}, analyzing: {} });
   open([seg(0, "سلام"), seg(1, "خداحافز")]);
 });
 
@@ -107,6 +108,48 @@ describe("fixTranscript", () => {
     await fixTranscript("r1");
     expect(toastTitles()).toEqual(["Stopped fixing"]);
     expect(useLibrary.getState().fixing).toEqual({});
+  });
+});
+
+describe("analyzeRecording", () => {
+  const analysis = { summary: "s", chapters: [], tags: [], keyPoints: [], actionItems: [], model: "m" };
+
+  it("fixes the transcript first, then analyzes, with one toast for both", async () => {
+    let finish!: (s: FixSummary) => void;
+    mocked.fixTranscript.mockReturnValue(new Promise<FixSummary>((r) => (finish = r)));
+    mocked.analyze.mockResolvedValueOnce(analysis);
+    const run = analyzeRecording("r1", { fixFirst: true });
+    expect(useLibrary.getState().analyzing.r1).toBe(true);
+    expect(useLibrary.getState().fixing.r1).toBeDefined();
+    expect(mocked.analyze).not.toHaveBeenCalled();
+
+    finish({ changed: 2, batches: 1, failed: 0, error: null });
+    expect(await run).toBe(true);
+    expect(mocked.analyze).toHaveBeenCalledWith("r1");
+    expect(useLibrary.getState().analyzing).toEqual({});
+    expect(toastTitles()).toEqual(["Analysis ready"]);
+  });
+
+  it("stops when the fix is stopped", async () => {
+    mocked.fixTranscript.mockRejectedValueOnce("cancelled");
+    expect(await analyzeRecording("r1", { fixFirst: true })).toBe(false);
+    expect(mocked.analyze).not.toHaveBeenCalled();
+    expect(toastTitles()).toEqual(["Stopped fixing"]);
+    expect(useLibrary.getState().analyzing).toEqual({});
+  });
+
+  it("still analyzes when the fix fails", async () => {
+    mocked.fixTranscript.mockRejectedValueOnce(new Error("rate limited"));
+    mocked.analyze.mockResolvedValueOnce(analysis);
+    expect(await analyzeRecording("r1", { fixFirst: true })).toBe(true);
+    expect(toastTitles()).toEqual(["Couldn't fix the transcript", "Analysis ready"]);
+  });
+
+  it("skips the fix unless asked", async () => {
+    mocked.analyze.mockResolvedValueOnce(analysis);
+    await analyzeRecording("r1");
+    expect(mocked.fixTranscript).not.toHaveBeenCalled();
+    expect(mocked.analyze).toHaveBeenCalledWith("r1");
   });
 });
 
