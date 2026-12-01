@@ -80,7 +80,7 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
         <div className="hidden w-48 shrink-0 justify-end lg:flex">
           <TagChips tags={r.tags} max={2} />
         </div>
-        <span className="w-16 shrink-0 text-right text-[12.5px] text-muted tabular-nums">{formatDuration(r.durationSec)}</span>
+        <span className="w-16 shrink-0 text-right text-[12.5px] text-muted tabular-nums">{r.durationSec != null ? formatDuration(r.durationSec) : ""}</span>
         <span className="w-28 shrink-0 text-right text-[12.5px] text-faint">{formatDate(r.createdAt)}</span>
       </button>
     );
@@ -96,11 +96,15 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
         {r.title}
       </div>
       <div className="mt-1.5 flex items-center gap-2 text-[12px] whitespace-nowrap text-faint">
-        <span className="flex items-center gap-1 tabular-nums">
-          <Clock className="size-3" />
-          {formatDuration(r.durationSec)}
-        </span>
-        <span>·</span>
+        {r.durationSec != null && (
+          <>
+            <span className="flex items-center gap-1 tabular-nums">
+              <Clock className="size-3" />
+              {formatDuration(r.durationSec)}
+            </span>
+            <span>·</span>
+          </>
+        )}
         <span className="truncate">{formatDate(r.createdAt)}</span>
       </div>
       {running && <ProgressBar value={pct} className="mt-3" label="Transcription progress" />}

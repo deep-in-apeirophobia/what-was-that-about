@@ -291,7 +291,8 @@ function SegmentRowImpl({
             }
           }}
           className={clsx(
-            "min-w-0 flex-1 cursor-pointer font-fa leading-[1.9] outline-none focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-accent/40",
+            // Focus shows as an underline-like inset bar plus tint, which hugs the row instead of boxing empty space.
+            "min-w-0 flex-1 cursor-pointer font-fa leading-[1.9] outline-none focus-visible:rounded-md focus-visible:bg-accent-soft/60 focus-visible:shadow-[inset_0_-2px_0_var(--accent)]",
             active ? "text-fg" : "text-fg/85",
           )}
         >

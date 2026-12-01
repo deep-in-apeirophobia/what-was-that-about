@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { FileAudio, Play, Search, Tags } from "lucide-react";
 import { api } from "../lib/api";
@@ -36,6 +36,15 @@ export function TopicsView({ initialTag }: { initialTag?: string }) {
       alive = false;
     };
   }, [analysisKey]);
+
+  // Open on the biggest topic rather than an empty "pick a topic" pane.
+  const autoPicked = useRef(false);
+  useEffect(() => {
+    if (autoPicked.current || selected || !tags?.length) return;
+    autoPicked.current = true;
+    const top = tags.reduce((a, b) => (b.segmentCount > a.segmentCount ? b : a));
+    setSelected(top.name);
+  }, [tags, selected]);
 
   useEffect(() => {
     if (!selected) {

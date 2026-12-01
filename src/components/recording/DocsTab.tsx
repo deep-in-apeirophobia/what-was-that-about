@@ -166,8 +166,8 @@ export function DocsTab() {
               <div className="mt-0.5 line-clamp-2 text-[12px] text-muted" dir="auto">
                 {d.prompt}
               </div>
-              <div className="mt-1 text-[11px] text-faint">
-                {formatDate(d.updatedAt)} · {d.model}
+              <div className="mt-1 text-[11px] text-faint" title={`Made with ${d.model}`}>
+                {formatDate(d.updatedAt)}
               </div>
             </div>
           </button>

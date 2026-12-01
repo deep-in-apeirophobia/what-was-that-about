@@ -214,7 +214,7 @@ function AssistantMessage({
   contextNote?: string | null;
 }) {
   return (
-    <div className="text-[13.5px]">
+    <div className="text-[13.5px]" title={!streaming && model ? `Answered by ${model}` : undefined}>
       {content ? (
         <Markdown content={content} onCite={onCite} renderCite={renderCite} className="font-fa" />
       ) : (
@@ -232,13 +232,8 @@ function AssistantMessage({
         </div>
       )}
       {streaming && content && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-accent align-middle" />}
-      {!streaming && (model || contextNote) && (
-        <div className="mt-1.5 text-[11px] text-faint">
-          {model}
-          {model && contextNote && " · "}
-          {contextNote}
-        </div>
-      )}
+      {/* The model id is developer detail: it's in the message's tooltip, not under every answer. */}
+      {!streaming && contextNote && <div className="mt-1.5 text-[11px] text-faint">{contextNote}</div>}
     </div>
   );
 }

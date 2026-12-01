@@ -136,8 +136,8 @@ function ModelStep({ onNext }: { onNext: () => void }) {
 
       <div className="flex items-center justify-between gap-3 pt-1">
         {selected && selected.status !== "ready" && !installing ? (
-          <button type="button" onClick={() => setManual((m) => !m)} className="text-[12.5px] font-medium text-muted hover:text-fg">
-            {manual ? "Hide manual install" : "I already downloaded the files"}
+          <button type="button" onClick={() => setManual((m) => !m)} className="text-[12.5px] font-medium text-accent hover:underline">
+            {manual ? "Hide manual install" : "I already downloaded the files…"}
           </button>
         ) : (
           <span className="text-[12px] text-faint">{installing ? "You can continue while it downloads." : ""}</span>

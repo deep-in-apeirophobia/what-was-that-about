@@ -196,7 +196,8 @@ export function SearchPalette() {
           {groups.map((g) => (
             <div key={g.id} className="mt-1">
               <div className="truncate px-2.5 pt-2.5 pb-1 text-[11px] font-medium uppercase tracking-wide text-faint" dir="auto">
-                {g.title}
+                {/* Its name is already in the row above when it's the only recording. */}
+                {groups.length === 1 && recordingRows.some((r) => r.kind === "recording" && r.id === g.id) ? "Moments" : g.title}
               </div>
               {g.hits.map((h) => {
                 rowIndex++;
@@ -227,10 +228,13 @@ export function SearchPalette() {
                     >
                       <HighlightedText text={snip.text} ranges={snip.ranges} />
                     </span>
-                    <Badge tone={k.tone} className="mt-0.5 shrink-0">
-                      {k.icon}
-                      {k.label}
-                    </Badge>
+                    {/* Plain text matches are the norm; only label the other kinds. */}
+                    {h.kind !== "lexical" && (
+                      <Badge tone={k.tone} className="mt-0.5 shrink-0">
+                        {k.icon}
+                        {k.label}
+                      </Badge>
+                    )}
                     {sel === i && <CornerDownLeft className="mt-1 size-3.5 shrink-0 text-faint" />}
                   </button>
                 );

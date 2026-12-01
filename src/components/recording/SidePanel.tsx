@@ -1,6 +1,5 @@
 import clsx from "clsx";
 import { ArrowLeft } from "lucide-react";
-import { scopeKey, useChats } from "../../store/chat";
 import { useRecording, type PanelTab } from "../../store/recording";
 import { AskTab } from "./AskTab";
 import { DocsTab } from "./DocsTab";
@@ -44,11 +43,6 @@ function RelatedView() {
 export function SidePanel() {
   const tab = useRecording((s) => s.tab);
   const setTab = useRecording((s) => s.setTab);
-  const docCount = useRecording((s) => s.detail?.docs.length ?? 0);
-  const recordingId = useRecording((s) => s.id);
-  const loadedThreads = useChats((s) => (recordingId ? s.scopes[scopeKey(recordingId)]?.threads.length : undefined));
-  const detailThreads = useRecording((s) => s.detail?.threads.length ?? 0);
-  const threadCount = loadedThreads ?? detailThreads;
   const noteCount = useRecording((s) => s.detail?.notes.length ?? 0);
   const hasRelated = useRecording((s) => !!s.related);
 
@@ -75,7 +69,8 @@ export function SidePanel() {
       >
         {TABS.map((t) => {
           const selected = t.id === current;
-          const count = t.id === "docs" ? docCount : t.id === "ask" ? threadCount : t.id === "notes" ? noteCount : 0;
+          // Only the notes count means something at a glance.
+          const count = t.id === "notes" ? noteCount : 0;
           return (
             <button
               key={t.id}

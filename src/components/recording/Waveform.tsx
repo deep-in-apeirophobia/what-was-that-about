@@ -35,6 +35,9 @@ const LABEL_STYLE = [
   "display: block",
   "border: 0",
   "text-align: start",
+  // Above the note markers' lines.
+  "position: relative",
+  "z-index: 3",
 ].join(";");
 
 // A 22px transparent hit area at the bottom of the waveform (chapter labels sit at the

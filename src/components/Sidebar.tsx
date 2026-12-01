@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import clsx from "clsx";
-import { ArrowDownToLine, AudioLines, CircleHelp, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
+import { ArrowDownToLine, AudioLines, CircleHelp, History, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDate, formatDuration } from "../lib/format";
 import { isTauri } from "../lib/api";
 import { MOD } from "../lib/platform";
@@ -10,8 +10,10 @@ import { hasReadyModel, useModels } from "../store/models";
 import { useUpdates } from "../store/updates";
 import { IconButton } from "./ui/Button";
 import { Kbd } from "./ui/misc";
+import { Menu } from "./ui/Menu";
 import { importViaDialog } from "./LibraryHeader";
-import { StatusDot, overallProgress } from "./RecordingStatus";
+import { overallProgress } from "./RecordingStatus";
+import type { Recording } from "../lib/types";
 
 /** Shown once an update has downloaded; installs it on click. */
 function UpdateReady({ collapsed }: { collapsed: boolean }) {
@@ -56,18 +58,16 @@ function MainAction({
       type="button"
       onClick={() => navigate(route)}
       aria-current={active ? "page" : undefined}
-      title={collapsed ? label : undefined}
-      aria-label={collapsed ? label : undefined}
       className={clsx(
         "flex items-center rounded-xl border text-[13px] font-semibold transition-colors [&_svg]:size-[18px] [&_svg]:shrink-0",
-        collapsed ? "size-10 justify-center" : "h-[60px] flex-1 flex-col justify-center gap-1",
+        collapsed ? "h-12 w-[52px] flex-col justify-center gap-0.5 text-[10px] tracking-tight" : "h-[60px] flex-1 flex-col justify-center gap-1",
         active
           ? "border-accent/40 bg-accent-soft text-accent"
           : "border-line bg-surface text-fg shadow-card hover:border-line-strong [&_svg]:text-muted",
       )}
     >
       {icon}
-      {!collapsed && label}
+      {label}
     </button>
   );
 }
@@ -122,6 +122,42 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
   );
 }
 
+/** Said in words under a recent recording that isn't ready (instead of a colored dot). */
+const STATUS_WORDS: Partial<Record<Recording["status"], string>> = {
+  new: "Not transcribed",
+  queued: "Queued",
+  transcribing: "Transcribing",
+  needsDecode: "Needs decoding",
+  error: "Transcription failed",
+};
+
+/** Collapsed sidebar: the recent recordings in a popover. */
+function RecentMenu() {
+  const recordings = useLibrary((s) => s.recordings);
+  const openRecording = useApp((s) => s.openRecording);
+  if (!recordings.length) return null;
+  return (
+    <div className="mt-3">
+      <Menu
+        items={[
+          { heading: "Recent" },
+          ...recordings.slice(0, 15).map((r) => ({
+            key: r.id,
+            label: r.title,
+            hint: r.status === "ready" ? formatDuration(r.durationSec) : (STATUS_WORDS[r.status] ?? ""),
+            onSelect: () => openRecording(r.id),
+          })),
+        ]}
+        trigger={(p) => (
+          <IconButton {...p} label="Recent recordings" size="md">
+            <History className="size-4" />
+          </IconButton>
+        )}
+      />
+    </div>
+  );
+}
+
 function RecentList() {
   const recordings = useLibrary((s) => s.recordings);
   const loaded = useLibrary((s) => s.loaded);
@@ -154,14 +190,17 @@ function RecentList() {
                       {r.title}
                     </span>
                     <span className="block truncate text-[11.5px] text-faint tabular-nums">
-                      {[r.durationSec != null ? formatDuration(r.durationSec) : null, formatDate(r.createdAt)].filter(Boolean).join(" · ")}
+                      {pct != null ? (
+                        <span className="text-accent">Transcribing · {Math.round(pct * 100)}%</span>
+                      ) : r.status !== "ready" ? (
+                        <span className={r.status === "error" ? "text-danger" : r.status === "needsDecode" ? "text-warn" : undefined}>
+                          {STATUS_WORDS[r.status] ?? "Not transcribed"}
+                        </span>
+                      ) : (
+                        [r.durationSec != null ? formatDuration(r.durationSec) : null, formatDate(r.createdAt)].filter(Boolean).join(" · ")
+                      )}
                     </span>
                   </span>
-                  {pct != null ? (
-                    <span className="shrink-0 text-[11px] tabular-nums text-accent">{Math.round(pct * 100)}%</span>
-                  ) : (
-                    r.status !== "ready" && <StatusDot recording={r} />
-                  )}
                 </button>
               </li>
             );
@@ -190,7 +229,7 @@ export function Sidebar() {
     <aside
       className={clsx(
         "flex h-full shrink-0 flex-col border-r border-line bg-sunken/60 py-3 transition-[width] duration-200",
-        collapsed ? "w-[60px] items-center px-2" : "w-[248px] px-3",
+        collapsed ? "w-[64px] items-center px-1.5" : "w-[248px] px-3",
       )}
     >
       <div className={clsx("mb-4 flex items-center", collapsed ? "flex-col gap-2" : "gap-2 px-1")}>
@@ -215,7 +254,14 @@ export function Sidebar() {
 
       <QuickActions collapsed={collapsed} />
 
-      {!collapsed ? <RecentList /> : <div className="flex-1" />}
+      {!collapsed ? (
+        <RecentList />
+      ) : (
+        <>
+          <RecentMenu />
+          <div className="flex-1" />
+        </>
+      )}
 
       <div className={clsx("mt-2 flex items-center gap-1", collapsed && "flex-col")}>
         <button

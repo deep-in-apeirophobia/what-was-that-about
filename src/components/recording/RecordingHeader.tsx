@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Download, Ellipsis, Sparkles, Trash2, Undo2, X } from "lucide-react";
+import { ChevronRight, Download, Ellipsis, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatDate, formatDuration, pluralize } from "../../lib/format";
 import { fileName } from "../../lib/platform";
@@ -12,10 +12,10 @@ import { hasApiKey, useSettings } from "../../store/settings";
 import { attempt, toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
 import { ConfirmDialog } from "../ui/Dialog";
-import { Menu } from "../ui/Menu";
+import { Menu, type MenuItem } from "../ui/Menu";
 import { StatusBadge, isRunning } from "../RecordingStatus";
-import { analyzeRecording, cancelTranscription, enableSemanticSearch, exportTranscript, revertTranscriptFixes } from "./actions";
-import { TranscribeButton } from "./TranscribeControls";
+import { analyzeRecording, cancelTranscription, enableSemanticSearch, exportTranscript, revertTranscriptFixes, startTranscription } from "./actions";
+import { TranscribeButton, readyModels } from "./TranscribeControls";
 
 const EXPORTS: { format: ExportFormat; label: string; hint: string }[] = [
   { format: "txt", label: "Plain text", hint: ".txt" },
@@ -105,6 +105,16 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
   const keyOk = hasApiKey(settings);
   const modelName = recording.modelId ? (models.find((m) => m.id === recording.modelId)?.name ?? recording.modelId) : null;
 
+  const installed = readyModels(models);
+  const retranscribeItems: MenuItem[] = installed.length
+    ? installed.map((m) => ({
+        key: `retranscribe-${m.id}`,
+        label: installed.length > 1 ? `Re-transcribe with ${m.name}` : "Re-transcribe",
+        icon: <RefreshCw />,
+        onSelect: () => void startTranscription(recording.id, m.id),
+      }))
+    : [{ key: "retranscribe", label: "Re-transcribe (install a speech model)…", icon: <RefreshCw />, onSelect: () => navigate({ name: "models" }) }];
+
   const onDelete = async () => {
     setDeleting(true);
     const ok = await attempt("Couldn't delete the recording", async () => {
@@ -153,7 +163,8 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
             <Button icon={<X className="size-3.5" />} onClick={() => void cancelTranscription(recording.id)}>
               Cancel transcription
             </Button>
-          ) : recording.status !== "needsDecode" && recording.status !== "new" ? (
+          ) : recording.status === "error" ? (
+            // Re-transcribing a finished recording lives in the "⋯" menu; a failed one gets a retry here.
             <TranscribeButton recording={recording} />
           ) : null}
           {ready && !analysis && (
@@ -193,6 +204,7 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
           <Menu
             align="end"
             items={[
+              ...(recording.status === "ready" ? [...retranscribeItems, "separator" as const] : []),
               {
                 key: "semantic",
                 label: detail.embeddingsIndexed ? "Semantic search enabled" : "Enable semantic search",
