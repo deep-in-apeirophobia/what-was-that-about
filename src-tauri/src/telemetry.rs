@@ -23,7 +23,26 @@ pub const CHANNEL: &str = match option_env!("WWTA_CHANNEL") {
     None if cfg!(debug_assertions) => "dev",
     None => "local",
 };
+/// CI run number this executable was built from (unset in local builds).
+pub const BUILD: Option<&str> = option_env!("WWTA_BUILD");
 const MAX_QUEUE: usize = 2000;
+
+pub fn native_build() -> Option<u64> {
+    BUILD.and_then(|b| b.trim().parse().ok())
+}
+
+/// Version string for analytics, matching the release tag: `0.1.0-build.42` (stable),
+/// `0.1.0-nightly.42`, `0.1.0-ci.42`, or `0.1.0-dev` / `0.1.0-local` without a build number.
+/// `package.json` keeps the same base version across builds, so the build number is what
+/// actually tells releases apart.
+pub fn app_version(build: Option<u64>) -> String {
+    let base = env!("CARGO_PKG_VERSION");
+    match (CHANNEL, build) {
+        ("stable", Some(b)) => format!("{base}-build.{b}"),
+        (channel, Some(b)) => format!("{base}-{channel}.{b}"),
+        (channel, None) => format!("{base}-{channel}"),
+    }
+}
 
 // ------------------------------------------------------------------ privacy scrubbing
 
@@ -178,12 +197,12 @@ impl Analytics {
             vec![]
         };
         let mut base = Map::new();
-        base.insert("$app_version".into(), json!(env!("CARGO_PKG_VERSION")));
+        base.insert("native_build".into(), json!(native_build()));
         base.insert("$os".into(), json!(os_name()));
         base.insert("arch".into(), json!(std::env::consts::ARCH));
         base.insert("channel".into(), json!(CHANNEL));
         base.insert("$lib".into(), json!("wwta-desktop"));
-        Arc::new(Self {
+        let this = Arc::new(Self {
             enabled: AtomicBool::new(enabled),
             key,
             host: POSTHOG_HOST
@@ -196,7 +215,16 @@ impl Analytics {
             queue_path,
             queue: Mutex::new(queue),
             base: Mutex::new(base),
-        })
+        });
+        this.set_build(native_build());
+        this
+    }
+
+    /// The build in use, which a UI-only update can move past the executable's own build.
+    pub fn set_build(&self, build: Option<u64>) {
+        let mut base = self.base.lock().unwrap();
+        base.insert("$app_version".into(), json!(app_version(build)));
+        base.insert("$app_build".into(), json!(build));
     }
 
     pub fn active(&self) -> bool {
@@ -443,5 +471,12 @@ mod tests {
         assert_eq!(error_kind("cancelled"), "cancelled");
         assert_eq!(format_of(Path::new("/x/y/Lecture.M4A")), "m4a");
         assert_eq!(format_of(Path::new("/x/y/noext")), "none");
+    }
+
+    #[test]
+    fn version_names_the_build() {
+        let base = env!("CARGO_PKG_VERSION");
+        assert_eq!(app_version(None), format!("{base}-{CHANNEL}"));
+        assert!(app_version(Some(42)).ends_with(".42"));
     }
 }

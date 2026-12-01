@@ -74,6 +74,10 @@ pub fn run() {
             let settings = load_settings(&paths.settings);
             let analytics =
                 telemetry::Analytics::new(&paths.data, settings.analytics_enabled && analytics_on);
+            // A downloaded UI may be newer than the executable.
+            if let Some(build) = app.state::<updater::Updater>().status().build {
+                analytics.set_build(Some(build));
+            }
             analytics.spawn_flusher();
             let (worker, rx) = worker::Worker::new();
             log::info!("data dir: {}", paths.data.display());
