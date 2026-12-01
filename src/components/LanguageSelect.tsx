@@ -2,25 +2,20 @@ import { useMemo } from "react";
 import clsx from "clsx";
 import { Languages } from "lucide-react";
 import { availableLanguages, languageLabel } from "../lib/languages";
-import { defaultForLanguage } from "../lib/modelRanking";
 import { useModels } from "../store/models";
 import { useSettings } from "../store/settings";
 import { inputClass } from "./ui/misc";
 
 /**
- * Change the transcription language. When the default model doesn't handle the new language,
- * the default becomes the best installed model that does (or "", resolved once one is installed).
+ * Change the transcription language. The default model is kept: it applies again whenever the
+ * language is one it handles, and the best installed model for the language is used otherwise.
  */
 export function useSetLanguage(): (lang: string) => Promise<boolean> {
   const patch = useSettings((s) => s.patch);
   return async (lang) => {
     const { settings } = useSettings.getState();
-    const models = useModels.getState().models;
     if (!settings || settings.transcriptionLanguage === lang) return true;
-    return patch({
-      transcriptionLanguage: lang,
-      defaultModelId: defaultForLanguage(models, settings.defaultModelId, lang),
-    });
+    return patch({ transcriptionLanguage: lang });
   };
 }
 

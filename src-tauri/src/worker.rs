@@ -12,6 +12,7 @@ use anyhow::{anyhow, bail, Result};
 use tauri::{AppHandle, Emitter, Manager};
 use wwta_core::asr::{self, Engine, TranscribeOptions};
 use wwta_core::audio::{self, DecodeError};
+use wwta_core::hardware::Fit;
 use wwta_core::models::{self, ModelSpec};
 use wwta_core::speakers;
 use wwta_core::types::{
@@ -330,13 +331,25 @@ fn engine_key(spec: &ModelSpec, file: &Path, opts: &TranscribeOptions) -> String
     )
 }
 
-/// The model a job without an explicit one uses: the default model when installed, else the
-/// most accurate installed model for the transcription language.
+/// The model a job without an explicit one uses (see `models::resolve_default`): None when
+/// no installed model handles the transcription language. Speed estimates count once the
+/// hardware has been analyzed.
 pub fn default_model(state: &AppState) -> Option<&'static str> {
     let s = state.settings();
-    models::resolve_default(&s.default_model_id, &s.transcription_language, |id| {
-        models::read_manifest(&state.paths.models, id).is_some()
-    })
+    let hw = crate::sysinfo::hardware_if_ready();
+    models::resolve_default(
+        &s.default_model_id,
+        &s.transcription_language,
+        |id| models::read_manifest(&state.paths.models, id).is_some(),
+        |id| {
+            let hw = hw.as_ref()?;
+            let spec = models::spec(id)?;
+            let e = wwta_core::hardware::estimate(&spec, hw, s.use_gpu, |d| {
+                crate::sysinfo::measured_speed(&state.paths.data, id, d)
+            });
+            matches!(e.fit, Fit::Fast | Fit::Good | Fit::Slow).then_some(e.speed)
+        },
+    )
 }
 
 fn load(spec: &ModelSpec, file: &Path, opts: &TranscribeOptions) -> Result<LoadedEngine> {
@@ -394,9 +407,8 @@ pub fn transcribe_clip(
                 && m.supports(&language)
                 && m.perf.mem_bytes < 2_000_000_000
         });
-        light
-            .or_else(|| installed.iter().find(|(m, _)| Some(m.id) == default_id))
-            .or(installed.first())
+        // never a model for another language: its transcript would be gibberish
+        light.or_else(|| installed.iter().find(|(m, _)| Some(m.id) == default_id))
     };
     let run =
         |loaded: &mut LoadedEngine, opts: &TranscribeOptions| -> Result<(String, &'static str)> {
@@ -417,8 +429,8 @@ pub fn transcribe_clip(
         };
     let no_model = || {
         anyhow!(
-            "To send voice messages to this AI model, install a speech model on the Models page \
-             (or choose an AI model that accepts audio)."
+            "To send voice messages to this AI model, install a speech model for your language on \
+             the Models page (or choose an AI model that accepts audio)."
         )
     };
     let mut cache = match state.engine.try_lock() {
@@ -601,9 +613,11 @@ fn run_job(
     }
     let engine = &mut cache.as_mut().unwrap().engine;
     let device = engine.device();
-    let hardware = crate::sysinfo::hardware(&state.paths.data);
-    let estimate = wwta_core::hardware::estimate(&spec, &hardware, opts.use_gpu, |d| {
-        crate::sysinfo::measured_speed(&state.paths.data, spec.id, d)
+    // estimate (for telemetry) only if the hardware was analyzed: never benchmark mid-job
+    let estimate = crate::sysinfo::hardware_if_ready().map(|hw| {
+        wwta_core::hardware::estimate(&spec, &hw, opts.use_gpu, |d| {
+            crate::sysinfo::measured_speed(&state.paths.data, spec.id, d)
+        })
     });
     progress(
         app,
@@ -686,8 +700,8 @@ fn run_job(
                 "language": opts.language,
                 "requested_language": requested,
                 "detected_language": detected,
-                "estimated_realtime_factor": estimate.speed,
-                "estimate_was_measured": estimate.measured,
+                "estimated_realtime_factor": estimate.as_ref().map(|e| e.speed),
+                "estimate_was_measured": estimate.as_ref().map(|e| e.measured),
             }),
         );
     }

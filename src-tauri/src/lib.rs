@@ -147,6 +147,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_system_info,
             commands::get_hardware_report,
+            commands::send_hardware_profile,
             commands::get_settings,
             commands::save_settings,
             commands::track_ui,
@@ -246,44 +247,6 @@ fn telemetry_app_opened(app: tauri::AppHandle) {
             )
         };
         let s = state.settings();
-        // Hardware profile (only with usage statistics on): what people run the app on, and
-        // which models are fast enough there. Sent when the CPU benchmark was (re)run, i.e.
-        // once per app version and computer.
-        let (hw, fresh) = sysinfo::hardware_with_freshness(&state.paths.data);
-        a.set_base("cpu", serde_json::json!(hw.cpu_name));
-        a.set_base("cpu_score", serde_json::json!(hw.cpu_score.round()));
-        if let Some(vram) = devices.first().and_then(|g| g.memory_bytes) {
-            a.set_base(
-                "gpu_vram_gb",
-                serde_json::json!((vram as f64 / 1e9).round()),
-            );
-        }
-        if fresh {
-            let report = wwta_core::hardware::report(&hw, s.use_gpu, |m, d| {
-                sysinfo::measured_speed(&state.paths.data, m, d)
-            });
-            a.capture(
-                "hardware profile",
-                serde_json::json!({
-                    "cpu_threads": hw.cpu_threads,
-                    "ram_gb": (hw.ram_bytes as f64 / 1e9).round(),
-                    "gpus": hw.gpus.iter().map(|g| serde_json::json!({
-                        "name": g.name,
-                        "vram_gb": g.memory_bytes.map(|b| (b as f64 / 1e9 * 10.0).round() / 10.0),
-                        "discrete": g.description.contains("discrete"),
-                    })).collect::<Vec<_>>(),
-                    "whisper_runtime": hw.whisper_runtime,
-                    "use_gpu": s.use_gpu,
-                    "transcription_language": s.transcription_language,
-                    "model_speeds": report.estimates.iter()
-                        .map(|e| (e.model_id.clone(), serde_json::json!(e.speed)))
-                        .collect::<serde_json::Map<_, _>>(),
-                    "model_fits": report.estimates.iter()
-                        .map(|e| (e.model_id.clone(), serde_json::json!(e.fit)))
-                        .collect::<serde_json::Map<_, _>>(),
-                }),
-            );
-        }
         a.capture(
             "app opened",
             serde_json::json!({

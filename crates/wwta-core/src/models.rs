@@ -393,9 +393,9 @@ pub fn catalog() -> Vec<ModelSpec> {
             description: "A small, very fast Mandarin and English model with punctuation. The best \
                 Chinese choice for laptops and older computers.",
             license: "Apache-2.0",
-            license_note: Some("X-ASR zipformer transducer, exported to ONNX (int8) by the sherpa-onnx project."),
+            license_note: Some("X-ASR by Gilgamesh-J (github.com/Gilgamesh-J/X-ASR, Apache-2.0), exported to ONNX (int8) by the sherpa-onnx project."),
             recommended_for: "Chinese · CPU · fast",
-            homepage: "https://huggingface.co/csukuangfj2/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03",
+            homepage: "https://github.com/Gilgamesh-J/X-ASR",
             params: "160M",
             languages: &[LangScore { code: "zh", error_rate: 7.06, benchmark: BENCH_ZH }],
             other_languages: &["en"],
@@ -578,25 +578,42 @@ pub fn ranked_for(language: &str) -> Vec<ModelSpec> {
     v
 }
 
-/// Model to transcribe with when none is chosen: `preferred` when installed, else the most
-/// accurate installed model for `language`, else any installed model.
+/// Model to transcribe in `language` with when none is chosen (mirrors `resolveDefaultModel`
+/// in the UI). Only installed models that handle the language qualify: `preferred` when it is
+/// one of them, else the most accurate one that runs at least as fast as real time here
+/// (`speed` gives the estimated speed, None when unknown), else the fastest. None when no
+/// installed model handles the language.
 pub fn resolve_default(
     preferred: &str,
     language: &str,
     installed: impl Fn(&str) -> bool,
+    speed: impl Fn(&str) -> Option<f32>,
 ) -> Option<&'static str> {
     // speech models only: a speaker model id is never a default
-    if let Some(m) = catalog()
+    let candidates: Vec<ModelSpec> = ranked_for(language)
         .into_iter()
-        .find(|m| m.id == preferred && installed(m.id))
-    {
+        .filter(|m| installed(m.id))
+        .collect();
+    if let Some(m) = candidates.iter().find(|m| m.id == preferred) {
         return Some(m.id);
     }
-    ranked_for(language)
-        .into_iter()
-        .chain(catalog())
+    let realtime = |m: &&ModelSpec| speed(m.id).is_some_and(|s| s >= 1.0);
+    candidates
+        .iter()
+        .find(|m| realtime(m) && m.score(language).is_some())
+        .or_else(|| candidates.iter().find(realtime))
+        .or_else(|| {
+            candidates
+                .iter()
+                .filter(|m| speed(m.id).is_some())
+                .max_by(|a, b| {
+                    speed(a.id)
+                        .unwrap_or(0.0)
+                        .total_cmp(&speed(b.id).unwrap_or(0.0))
+                })
+        })
+        .or(candidates.first())
         .map(|m| m.id)
-        .find(|id| installed(id))
 }
 
 /// Speaker detection model used unless the settings pick another.
@@ -1097,6 +1114,13 @@ pub fn convert_whisper(
     Ok(())
 }
 
+/// "encoder.int8 (1).onnx" -> "encoder.int8.onnx" (how browsers rename a repeated download).
+fn without_copy_suffix(name: &str) -> String {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r" ?\(\d+\)(\.[^.]+)?$").unwrap());
+    re.replace(name, "$1").into_owned()
+}
+
 fn file_name_lower(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
@@ -1151,9 +1175,19 @@ pub fn import_files(
             let mut chosen: Vec<(&FileSpec, &PathBuf)> = Vec::new();
             let mut missing: Vec<&str> = Vec::new();
             for f in &spec.files {
-                // files in subfolders (tokenizer/…) are matched by their own name
+                // files in subfolders (tokenizer/…) are matched by their own name; browsers save a
+                // second file of the same name as "encoder.int8 (1).onnx", so that suffix is
+                // ignored and the file of the expected size preferred
                 let base = f.name.rsplit('/').next().unwrap_or(f.name).to_lowercase();
-                let exact = paths_in.iter().find(|p| file_name_lower(p) == base);
+                let same_name: Vec<&PathBuf> = paths_in
+                    .iter()
+                    .filter(|p| without_copy_suffix(&file_name_lower(p)) == base)
+                    .collect();
+                let exact = same_name
+                    .iter()
+                    .find(|p| std::fs::metadata(p).map(|m| m.len()).ok() == Some(f.size))
+                    .or(same_name.first())
+                    .copied();
                 // a model with a single .onnx accepts it under any name (e.g. a renamed download)
                 let any_onnx = || {
                     (onnx_count == 1 && f.name.ends_with(".onnx"))
@@ -1355,20 +1389,43 @@ mod tests {
 
     #[test]
     fn default_model_follows_language() {
-        let installed = |id: &str| id == "shenava-koochik" || id == "taraneh-wlarge";
+        let installed = |id: &str| {
+            matches!(
+                id,
+                "shenava-koochik" | "taraneh-wlarge" | "parakeet-tdt-0.6b-v2"
+            )
+        };
+        let unknown = |_: &str| None;
+        // the chosen default wins when it handles the language
         assert_eq!(
-            resolve_default("shenava-koochik", "fa", installed),
+            resolve_default("shenava-koochik", "fa", installed, unknown),
             Some("shenava-koochik")
         );
-        // no (installed) preference: the most accurate installed model for the language
-        assert_eq!(resolve_default("", "fa", installed), Some("taraneh-wlarge"));
+        // without speed estimates: the most accurate installed model for the language
         assert_eq!(
-            resolve_default("not-a-model", "fa", installed),
+            resolve_default("", "fa", installed, unknown),
             Some("taraneh-wlarge")
         );
-        // nothing for the language: any installed model
-        assert!(resolve_default("", "xx", installed).is_some());
-        assert_eq!(resolve_default("", "fa", |_| false), None);
+        // a default for another language doesn't apply; English uses the English model
+        assert_eq!(
+            resolve_default("shenava-koochik", "en", installed, unknown),
+            Some("parakeet-tdt-0.6b-v2")
+        );
+        // with estimates: the most accurate model that keeps up with real time
+        let cpu_only = |id: &str| Some(if id == "taraneh-wlarge" { 0.4 } else { 30.0 });
+        assert_eq!(
+            resolve_default("", "fa", installed, cpu_only),
+            Some("shenava-koochik")
+        );
+        // nothing slow enough to keep up: the fastest
+        let slow = |id: &str| Some(if id == "taraneh-wlarge" { 0.5 } else { 0.8 });
+        assert_eq!(
+            resolve_default("", "fa", installed, slow),
+            Some("shenava-koochik")
+        );
+        // no installed model handles the language: none (never a wrong-language model)
+        assert_eq!(resolve_default("", "ja", installed, unknown), None);
+        assert_eq!(resolve_default("", "fa", |_| false, unknown), None);
     }
 
     #[test]
@@ -1526,6 +1583,23 @@ mod tests {
             .join("tokenizer/vocab.json")
             .is_file());
         assert!(read_manifest(root.path(), spec.id).is_some());
+    }
+
+    #[test]
+    fn copy_suffix_is_ignored() {
+        assert_eq!(
+            without_copy_suffix("encoder.int8 (1).onnx"),
+            "encoder.int8.onnx"
+        );
+        assert_eq!(without_copy_suffix("tokens(2).txt"), "tokens.txt");
+        assert_eq!(
+            without_copy_suffix("encoder.int8.onnx"),
+            "encoder.int8.onnx"
+        );
+        assert_eq!(
+            without_copy_suffix("model (final).onnx"),
+            "model (final).onnx"
+        );
     }
 
     #[test]

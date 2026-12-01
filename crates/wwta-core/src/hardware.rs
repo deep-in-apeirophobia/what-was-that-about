@@ -280,6 +280,13 @@ impl Hardware {
 
 const GB: f64 = 1e9;
 
+/// Whether a GPU with `vram` bytes (0: unknown) can hold a model needing `need` bytes, with
+/// headroom for the driver and the desktop. Shared by the estimates and the Whisper loader,
+/// so a model the estimate says runs on the CPU really does.
+pub fn vram_suffices(need: u64, vram: u64) -> bool {
+    vram == 0 || vram >= need + (need / 4).max(300_000_000)
+}
+
 /// Estimate how fast `spec` transcribes on `hw`. `use_gpu` is the user's GPU setting;
 /// `measured` returns a speed measured here before on a device ("gpu" or "cpu").
 pub fn estimate(
@@ -306,7 +313,7 @@ pub fn estimate(
     let (device, mut speed) = match gpu {
         Some(g) => {
             let vram = g.memory_bytes.unwrap_or(0);
-            if vram > 0 && vram < perf.mem_bytes + (perf.mem_bytes / 4).max(300_000_000) {
+            if !vram_suffices(perf.mem_bytes, vram) {
                 note = Some(format!(
                     "Needs about {:.1} GB of GPU memory; runs on the CPU instead",
                     perf.mem_bytes as f64 / GB

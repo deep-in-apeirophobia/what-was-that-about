@@ -1008,6 +1008,7 @@ export const handlers: Record<string, Handler> = {
     await sleep(120);
     return { ...MOCK_SYSTEM };
   },
+  send_hardware_profile: async () => undefined,
   get_hardware_report: async () => {
     await sleep(400);
     return mockHardwareReport(settings.useGpu);

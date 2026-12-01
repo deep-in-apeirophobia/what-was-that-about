@@ -192,6 +192,67 @@ pub fn track_ui(state: State<'_, AppState>, event: String, props: Option<serde_j
         .capture(&event, serde_json::Value::Object(clean));
 }
 
+/// Share this computer's hardware profile with usage statistics: what people run the app on
+/// and which models are fast enough there. The UI calls it once the user has seen the
+/// statistics switch (after the first-run screen) and when statistics are turned on. Sent
+/// once per app version and computer; a no-op with statistics off.
+#[tauri::command]
+pub async fn send_hardware_profile(app: AppHandle) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let s = state.settings();
+        if !s.analytics_enabled || !state.analytics.active() {
+            return;
+        }
+        let hw = crate::sysinfo::hardware(&state.paths.data);
+        let key = crate::sysinfo::hardware_key(hw.cpu_name.as_deref(), hw.cpu_threads);
+        let marker = state.paths.data.join("hardware-profile.json");
+        let sent = std::fs::read(&marker)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .is_some_and(|v| v["key"].as_str() == Some(key.as_str()));
+        let a = &state.analytics;
+        a.set_base("cpu", serde_json::json!(hw.cpu_name));
+        a.set_base("cpu_score", serde_json::json!(hw.cpu_score.round()));
+        if let Some(vram) = hw.gpus.first().and_then(|g| g.memory_bytes) {
+            a.set_base(
+                "gpu_vram_gb",
+                serde_json::json!((vram as f64 / 1e9).round()),
+            );
+        }
+        if sent {
+            return;
+        }
+        let report = wwta_core::hardware::report(&hw, s.use_gpu, |m, d| {
+            crate::sysinfo::measured_speed(&state.paths.data, m, d)
+        });
+        a.capture(
+            "hardware profile",
+            serde_json::json!({
+                "cpu_threads": hw.cpu_threads,
+                "ram_gb": (hw.ram_bytes as f64 / 1e9).round(),
+                "gpus": hw.gpus.iter().map(|g| serde_json::json!({
+                    "name": g.name,
+                    "vram_gb": g.memory_bytes.map(|b| (b as f64 / 1e9 * 10.0).round() / 10.0),
+                    "discrete": g.description.contains("discrete"),
+                })).collect::<Vec<_>>(),
+                "whisper_runtime": hw.whisper_runtime,
+                "use_gpu": s.use_gpu,
+                "transcription_language": s.transcription_language,
+                "model_speeds": report.estimates.iter()
+                    .map(|e| (e.model_id.clone(), serde_json::json!(e.speed)))
+                    .collect::<serde_json::Map<_, _>>(),
+                "model_fits": report.estimates.iter()
+                    .map(|e| (e.model_id.clone(), serde_json::json!(e.fit)))
+                    .collect::<serde_json::Map<_, _>>(),
+            }),
+        );
+        let _ = std::fs::write(&marker, serde_json::json!({ "key": key }).to_string());
+    })
+    .await
+    .map_err(err)
+}
+
 // ------------------------------------------------------------------ models
 
 fn model_infos(state: &AppState) -> Vec<ModelInfo> {
@@ -840,11 +901,11 @@ pub fn transcribe(
                 ));
             }
         }
-        None if default_model_ready(&state).is_none() => {
-            return Err(
-                "No speech model is installed yet. Install one from the Models page.".into(),
-            )
-        }
+        None if default_model_ready(&state).is_none() => return Err(
+            "None of the installed speech models handles the language set in Settings. Install \
+                 one from the Models page, or pick a model from the menu next to Transcribe."
+                .into(),
+        ),
         None => {}
     }
     queue_transcription(&app, &id, model_id, language).map_err(anyhow_err)

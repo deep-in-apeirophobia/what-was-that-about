@@ -187,7 +187,21 @@ impl Whisper {
             .to_str()
             .ok_or_else(|| anyhow!("model path is not valid UTF-8"))?;
         let gpus = if use_gpu { ggml_gpus() } else { vec![] };
-        let gpu_index = best_gpu(&gpus);
+        let mut gpu_index = best_gpu(&gpus);
+        // Too little GPU memory: run on the CPU instead of failing to allocate (weights plus
+        // buffers take about 1.5× the file size).
+        let need = std::fs::metadata(path)
+            .map(|m| m.len() * 3 / 2)
+            .unwrap_or(0);
+        let too_small =
+            gpu_index.is_some_and(|i| !crate::hardware::vram_suffices(need, gpus[i].total as u64));
+        if too_small {
+            log::warn!(
+                "{} has too little memory for this model; using the CPU",
+                gpus[gpu_index.unwrap()].description
+            );
+            gpu_index = None;
+        }
         let mut params = WhisperContextParameters::default();
         params.use_gpu(use_gpu && gpu_index.is_some());
         if let Some(i) = gpu_index {
@@ -217,6 +231,7 @@ impl Whisper {
             .map_err(|e| anyhow!("failed to load the Whisper model: {e:?}"))?;
         let device = match gpu_index {
             Some(i) => format!("{} · {}", GPU_BACKEND, gpus[i].description),
+            None if too_small => "CPU (not enough GPU memory)".into(),
             None if use_gpu => "CPU (no GPU found)".into(),
             None => "CPU".into(),
         };
@@ -388,7 +403,9 @@ impl Engine for Whisper {
                 // behind it (a fine-tuning artifact also seen in whisper.cpp's CLI). Drop it when
                 // it is glued to the next word or shares its timestamp.
                 let mut text = text;
-                if toks.len() > 1 {
+                // only Taraneh (the fine-tune without a style prompt) has this artifact; real
+                // numbers glued to the next token ("3" + "个人") must survive in other models
+                if !self.style_prompt && toks.len() > 1 {
                     let first = String::from_utf8_lossy(&toks[0].0).to_string();
                     let digits = first.trim();
                     let glued = !toks[1].0.starts_with(b" ");

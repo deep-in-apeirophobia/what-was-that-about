@@ -4,6 +4,7 @@ import type { ModelInfo, Recording } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { resolveDefaultModel, supports } from "../../lib/modelRanking";
 import { languageName } from "../../lib/languages";
+import { useHardware } from "../../store/hardware";
 import { useModels } from "../../store/models";
 import { useSettings } from "../../store/settings";
 import { Button } from "../ui/Button";
@@ -15,13 +16,14 @@ export function readyModels(models: ModelInfo[]): ModelInfo[] {
 }
 
 /**
- * Model id to use by default (the same rule as the backend): the default model when installed,
- * else the most accurate installed model for the transcription language.
+ * Model id to use by default (the same rule as the backend, see `resolveDefaultModel`); null
+ * when no installed model handles the transcription language.
  */
 export function useDefaultModelId(): string | null {
   const models = useModels((s) => s.models);
   const settings = useSettings((s) => s.settings);
-  return resolveDefaultModel(models, settings)?.id ?? null;
+  const estimates = useHardware((s) => s.report?.estimates ?? null);
+  return resolveDefaultModel(models, settings, estimates)?.id ?? null;
 }
 
 /** "Transcribe" button with an attached model picker (only ready models). */
@@ -63,6 +65,10 @@ export function TranscribeButton({
     setBusy(false);
   };
 
+  // Installed models, but none for the language: point to the Models page; a model for another
+  // language can still be picked from the menu on purpose.
+  const needsModel = !model;
+
   const items: MenuItem[] = ready.map((m) => ({
     key: m.id,
     label: m.name,
@@ -77,13 +83,19 @@ export function TranscribeButton({
         size={size}
         variant={v}
         loading={busy}
-        icon={again ? <RefreshCw className="size-3.5" /> : <AudioLines className="size-3.5" />}
-        onClick={() => void run()}
+        icon={again && !needsModel ? <RefreshCw className="size-3.5" /> : <AudioLines className="size-3.5" />}
+        onClick={() => (needsModel ? navigate({ name: "models" }) : void run())}
         className="rounded-r-none"
-        title={model ? `Transcribe with ${model.name}` : undefined}
+        title={model ? `Transcribe with ${model.name}` : `None of the installed models handles ${languageName(language)}`}
       >
-        {again ? "Re-transcribe" : "Transcribe"}
-        {ready.length > 1 && model && <span className="font-normal opacity-75">· {model.name}</span>}
+        {needsModel ? (
+          `Install a ${languageName(language)} model`
+        ) : (
+          <>
+            {again ? "Re-transcribe" : "Transcribe"}
+            {ready.length > 1 && model && <span className="font-normal opacity-75">· {model.name}</span>}
+          </>
+        )}
       </Button>
       <Menu
         align="end"

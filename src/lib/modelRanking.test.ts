@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelEstimate, ModelInfo } from "./types";
-import { defaultForLanguage, formatPerHour, formatSpeed, rankModels, resolveDefaultModel } from "./modelRanking";
+import { formatPerHour, formatSpeed, rankModels, resolveDefaultModel } from "./modelRanking";
 import { availableLanguages, languageLabel } from "./languages";
 
 function model(id: string, langs: [string, number | null][], status: ModelInfo["status"] = "notInstalled"): ModelInfo {
@@ -75,17 +75,22 @@ describe("rankModels", () => {
 describe("default model", () => {
   const installed = [model("en-a", [["en", 8]], "ready"), model("en-b", [["en", 6]], "ready"), model("de-a", [["de", 4]], "ready"), model("de-b", [["de", 3]])];
 
-  it("uses the chosen default when installed, else the best installed for the language", () => {
-    expect(resolveDefaultModel(installed, { defaultModelId: "en-a", transcriptionLanguage: "de" })?.id).toBe("en-a");
+  it("uses the chosen default when it handles the language", () => {
+    expect(resolveDefaultModel(installed, { defaultModelId: "en-a", transcriptionLanguage: "en" })?.id).toBe("en-a");
+    // the default is kept for when the language matches again; another language uses its own model
+    expect(resolveDefaultModel(installed, { defaultModelId: "en-a", transcriptionLanguage: "de" })?.id).toBe("de-a");
+  });
+
+  it("otherwise picks the best installed model for the language, never one for another language", () => {
     expect(resolveDefaultModel(installed, { defaultModelId: "", transcriptionLanguage: "en" })?.id).toBe("en-b");
     expect(resolveDefaultModel(installed, { defaultModelId: "de-b", transcriptionLanguage: "de" })?.id).toBe("de-a");
+    expect(resolveDefaultModel(installed, { defaultModelId: "", transcriptionLanguage: "ja" })).toBeNull();
     expect(resolveDefaultModel([], { defaultModelId: "", transcriptionLanguage: "en" })).toBeNull();
   });
 
-  it("switches the default when the language changes and the model doesn't handle it", () => {
-    expect(defaultForLanguage(installed, "en-a", "en")).toBe("en-a");
-    expect(defaultForLanguage(installed, "en-a", "de")).toBe("de-a");
-    expect(defaultForLanguage(installed, "en-a", "ja")).toBe("");
+  it("prefers a model that keeps up with real time on this computer", () => {
+    const estimates = [est("en-a", 20), est("en-b", 0.4)];
+    expect(resolveDefaultModel(installed, { defaultModelId: "", transcriptionLanguage: "en" }, estimates)?.id).toBe("en-a");
   });
 });
 

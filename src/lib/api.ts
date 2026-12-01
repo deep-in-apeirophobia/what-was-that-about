@@ -116,6 +116,8 @@ export const api = {
   listModels: () => invoke<ModelInfo[]>("list_models"),
   /** Hardware summary and per-model speed estimates (runs a short CPU benchmark once). */
   getHardwareReport: () => invoke<HardwareReport>("get_hardware_report"),
+  /** Share the hardware profile with usage statistics (no-op when they're off; once per version). */
+  sendHardwareProfile: () => invoke<void>("send_hardware_profile"),
   /** Starts a background install (download + conversion). Progress via `model://progress`. */
   installModel: (modelId: string) => invoke<void>("install_model", { modelId }),
   cancelModelInstall: (modelId: string) => invoke<void>("cancel_model_install", { modelId }),

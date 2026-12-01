@@ -15,7 +15,9 @@ the app downloads them on first use, or you can import files you downloaded your
 Pick the language you transcribe in (**Models**, **Settings** or the first-run screen; English
 by default). The app then lists the models for that language, ranked by accuracy and by what
 runs well on your computer, and marks the one it recommends: the most accurate model that
-transcribes faster than real time here (an hour of audio in under an hour). Each model shows
+transcribes faster than real time here (an hour of audio in under an hour). Unless you pick
+a default model, that's the one transcriptions use; a default you pick applies whenever the
+language is one it handles, and the app never falls back to a model for another language. Each model shows
 its accuracy for your language and how long an hour of audio takes on this computer, at first
 estimated (see below), then measured from your own transcriptions.
 
@@ -25,7 +27,7 @@ estimated (see below), then measured from your own transcriptions.
 | [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) (Moondream, from NVIDIA Parakeet v3) | 25 European languages incl. German, Dutch | CPU | 671 MB | CC-BY-4.0 |
 | [Cohere Transcribe](https://huggingface.co/CohereLabs/cohere-transcribe-03-2026) | 14 languages incl. English, German, Dutch, Chinese, Japanese, Arabic | CPU | 2.9 GB | Apache-2.0 |
 | [Qwen3-ASR 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) | 30 languages + 22 Chinese dialects | CPU | 987 MB | Apache-2.0 |
-| [X-ASR Zipformer](https://huggingface.co/csukuangfj2/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03) | Mandarin, English | CPU | 176 MB | Apache-2.0 |
+| [X-ASR Zipformer](https://github.com/Gilgamesh-J/X-ASR) | Mandarin, English | CPU | 176 MB | Apache-2.0 |
 | [FireRedASR2](https://github.com/FireRedTeam/FireRedASR2S) | Mandarin, Chinese dialects, English | CPU | 1.2 GB | Apache-2.0 |
 | [FastConformer Arabic](https://huggingface.co/nvidia/stt_ar_fastconformer_hybrid_large_pc_v1.0) (NVIDIA) | Arabic (MSA) | CPU | 136 MB | CC-BY-4.0 |
 | [Parakeet Japanese](https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja) (NVIDIA) | Japanese | CPU | 656 MB | CC-BY-4.0 |
@@ -170,7 +172,8 @@ Official builds send **anonymous** usage statistics (PostHog) and crash reports 
 are on by default and can be turned off in **Settings → Privacy** (or on the first-run screen).
 
 - **Sent:** a random install id, app version, OS, CPU/RAM/GPU model, a CPU benchmark score, GPU
-  memory and how fast each speech model would run on the computer (once per app version), app
+  memory and how fast each speech model would run on the computer (once per app version, and
+  only after the first-run screen, where statistics can be turned off), app
   opens, the transcription language, which speech and AI models are used, file formats, recording lengths (bucketed), transcription speed,
   AI request latency/token counts/cost, and counts (searches, notes, exports, images and voice
   messages attached to questions).

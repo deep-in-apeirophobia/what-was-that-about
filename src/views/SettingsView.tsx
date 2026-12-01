@@ -10,6 +10,7 @@ import { languageName } from "../lib/languages";
 import { rankModels, resolveDefaultModel } from "../lib/modelRanking";
 import { EFFORTS, filterLlmModels, useLlmModels } from "../store/llmModels";
 import { useApp } from "../store/app";
+import { useHardware } from "../store/hardware";
 import { useModels } from "../store/models";
 import { useSettings } from "../store/settings";
 import { LanguageSelect } from "../components/LanguageSelect";
@@ -470,6 +471,7 @@ export function SettingsView() {
   const patch = useSettings((s) => s.patch);
   const models = useModels((s) => s.models);
   const navigate = useApp((s) => s.navigate);
+  const estimates = useHardware((s) => s.report?.estimates ?? null);
   const speakerModels = useModels((s) => s.speakerModels);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -491,10 +493,12 @@ export function SettingsView() {
   };
 
   const gpuUsable = !system || (system.gpuBackend !== "none" && system.gpuAvailable);
-  const installed = models.filter((m) => m.status === "ready");
-  const installedForLanguage = rankModels(installed, settings.transcriptionLanguage, null).map((r) => r.model);
-  const otherInstalled = installed.filter((m) => !installedForLanguage.includes(m));
-  const autoModel = resolveDefaultModel(models, { ...settings, defaultModelId: "" });
+  const installedForLanguage = rankModels(
+    models.filter((m) => m.status === "ready"),
+    settings.transcriptionLanguage,
+    null,
+  ).map((r) => r.model);
+  const autoModel = resolveDefaultModel(models, { ...settings, defaultModelId: "" }, estimates);
 
   return (
     <div className="flex h-full flex-col">
@@ -598,7 +602,8 @@ export function SettingsView() {
               htmlFor="default-model"
               description={
                 <>
-                  Used for new transcriptions and voice messages.{" "}
+                  Used for new transcriptions and voice messages in this language. “Automatic” picks the most accurate installed model
+                  that runs faster than real time here.{" "}
                   <button type="button" className="text-accent hover:underline" onClick={() => navigate({ name: "models" })}>
                     Compare models
                   </button>
@@ -607,23 +612,14 @@ export function SettingsView() {
             >
               <select
                 id="default-model"
-                value={installedForLanguage.some((m) => m.id === settings.defaultModelId) || otherInstalled.some((m) => m.id === settings.defaultModelId) ? settings.defaultModelId : ""}
+                value={installedForLanguage.some((m) => m.id === settings.defaultModelId) ? settings.defaultModelId : ""}
                 onChange={(e) => void update({ defaultModelId: e.target.value })}
                 className={clsx(inputClass, "w-60")}
               >
-                <option value="">Automatic{autoModel ? ` (${autoModel.name})` : " (none installed)"}</option>
+                <option value="">Automatic{autoModel ? ` (${autoModel.name})` : ` (no ${languageName(settings.transcriptionLanguage)} model installed)`}</option>
                 {installedForLanguage.length > 0 && (
                   <optgroup label={`Installed · ${languageName(settings.transcriptionLanguage)}`}>
                     {installedForLanguage.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {otherInstalled.length > 0 && (
-                  <optgroup label="Installed · other languages">
-                    {otherInstalled.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.name}
                       </option>

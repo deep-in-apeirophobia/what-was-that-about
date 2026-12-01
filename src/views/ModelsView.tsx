@@ -125,7 +125,7 @@ export function ModelsView() {
 
   const ranked = useMemo(() => rankModels(models, language, report?.estimates ?? null), [models, language, report]);
   const others = models.filter((m) => !ranked.some((r) => r.model.id === m.id));
-  const defaultModel = resolveDefaultModel(models, settings);
+  const defaultModel = resolveDefaultModel(models, settings, report?.estimates ?? null);
   const realtimeCount = ranked.filter((r) => r.realtime).length;
 
   return (

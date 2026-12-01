@@ -56,30 +56,22 @@ export function rankModels(models: readonly ModelInfo[], lang: string, estimates
 }
 
 /**
- * The model transcriptions use when none is picked (mirrors `models::resolve_default`): the
- * default model when installed, else the most accurate installed model for the language, else
- * any installed model.
+ * The model transcriptions use when none is picked (mirrors `models::resolve_default`). Only
+ * installed models that handle the language qualify: the chosen default when it is one of them,
+ * else the recommended one for this computer (most accurate that keeps up with real time), else
+ * the most accurate. Null when no installed model handles the language: a model for another
+ * language would only produce gibberish.
  */
-export function resolveDefaultModel(models: readonly ModelInfo[], settings: Pick<Settings, "defaultModelId" | "transcriptionLanguage"> | null): ModelInfo | null {
-  const ready = models.filter((m) => m.status === "ready");
-  if (!ready.length) return null;
-  const preferred = ready.find((m) => m.id === settings?.defaultModelId);
-  if (preferred) return preferred;
+export function resolveDefaultModel(
+  models: readonly ModelInfo[],
+  settings: Pick<Settings, "defaultModelId" | "transcriptionLanguage"> | null,
+  estimates: readonly ModelEstimate[] | null = null,
+): ModelInfo | null {
   const lang = settings?.transcriptionLanguage ?? "en";
-  const ranked = rankModels(ready, lang, null);
-  return ranked[0]?.model ?? ready[0];
-}
-
-/**
- * Default model to store after the language changes: keep the current one if it handles the new
- * language, else the most accurate installed model that does ("" when none is installed, so the
- * backend picks one once a model is installed).
- */
-export function defaultForLanguage(models: readonly ModelInfo[], currentDefault: string, lang: string): string {
-  const current = models.find((m) => m.id === currentDefault);
-  if (current && supports(current, lang)) return currentDefault;
-  const ready = models.filter((m) => m.status === "ready");
-  return rankModels(ready, lang, null)[0]?.model.id ?? "";
+  const candidates = models.filter((m) => m.status === "ready" && supports(m, lang));
+  const preferred = candidates.find((m) => m.id === settings?.defaultModelId);
+  if (preferred) return preferred;
+  return rankModels(candidates, lang, estimates)[0]?.model ?? null;
 }
 
 /** "about 6 min per hour of audio" for a speed in multiples of real time. */

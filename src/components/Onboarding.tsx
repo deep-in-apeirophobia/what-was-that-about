@@ -84,6 +84,7 @@ function ModelStep({ onNext }: { onNext: () => void }) {
   const settings = useSettings((s) => s.settings);
   const patch = useSettings((s) => s.patch);
   const report = useHardware((s) => s.report);
+  const hardwareFailed = useHardware((s) => s.failed);
   const language = settings?.transcriptionLanguage ?? "en";
   const [showAll, setShowAll] = useState(false);
   const ranked = useMemo(() => rankModels(models, language, report?.estimates ?? null), [models, language, report]);
@@ -115,7 +116,7 @@ function ModelStep({ onNext }: { onNext: () => void }) {
         runs well here{system?.gpuAvailable && system.gpuDevices[0] ? ` (we found a GPU: ${system.gpuDevices[0].name})` : system ? " (no usable GPU was found, so CPU models fit best)" : ""}. You can add others later from{" "}
         <b className="font-medium text-fg">Models</b>.
       </p>
-      {!models.length || !report ? (
+      {!models.length || (!report && !hardwareFailed) ? (
         <div className="flex items-center justify-center gap-2 py-6 text-[12.5px] text-muted">
           <Spinner /> {models.length ? "Checking what this computer can run…" : null}
         </div>
