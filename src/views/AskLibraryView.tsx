@@ -4,6 +4,7 @@ import type { Citation } from "../lib/citations";
 import { useApp } from "../store/app";
 import { useLibrary } from "../store/library";
 import { hasApiKey, useSettings } from "../store/settings";
+import { citationTime, useSegmentTimes } from "../store/segmentTimes";
 import { toast } from "../store/toasts";
 import { ChatPanel } from "../components/Chat";
 import { EmptyState } from "../components/ui/misc";
@@ -34,9 +35,12 @@ export function AskLibraryView() {
     [openRecording],
   );
 
+  // Re-render citation chips once the cited recordings' sentence times are loaded.
+  const times = useSegmentTimes((s) => s.starts);
   const renderCite = useCallback(
     (c: Citation, label: ReactNode) => {
       const title = recordings.find((r) => r.id === c.recordingId)?.title;
+      const time = c.recordingId ? citationTime(c.recordingId, c.start) : null;
       return (
         <>
           {title && (
@@ -44,11 +48,11 @@ export function AskLibraryView() {
               {title}
             </span>
           )}
-          <span className="opacity-80">#{label}</span>
+          <span className="opacity-80">{time ?? `#${label}`}</span>
         </>
       );
     },
-    [recordings],
+    [recordings, times],
   );
 
   return (

@@ -14,6 +14,7 @@ import type {
   Segment,
   Waveform,
 } from "../lib/types";
+import { useApp } from "./app";
 import { attempt, toast } from "./toasts";
 
 export type PanelTab = "ask" | "notes" | "overview" | "docs" | "related";
@@ -288,6 +289,7 @@ export const useRecording = create<RecordingState>((set, get) => ({
     const id = get().id;
     if (!id) return;
     const tab = get().tab;
+    useApp.getState().showPanel();
     set({
       related: { segmentId: seg.id, text: seg.text, hits: null, error: null },
       tab: "related",

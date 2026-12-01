@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import clsx from "clsx";
-import { AudioLines, Check, Eye, EyeOff, ImageIcon, Loader2, RefreshCw, Search } from "lucide-react";
+import { AudioLines, Check, ChevronDown, Eye, EyeOff, ImageIcon, Loader2, RefreshCw, Search } from "lucide-react";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatPrice } from "../lib/format";
@@ -15,14 +15,41 @@ import { Badge, Segmented, Spinner, Switch, inputClass } from "../components/ui/
 
 const QUICK_PICKS = ["deepseek/deepseek-v4-flash", "openai/gpt-6-luna", "anthropic/claude-haiku-5.5"];
 
-function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+function Section({
+  title,
+  description,
+  children,
+  collapsible,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+  /** Starts closed; the header toggles it. */
+  collapsible?: boolean;
+}) {
+  const [open, setOpen] = useState(!collapsible);
+  const heading = (
+    <>
+      <h2 className="text-[14px] font-semibold">{title}</h2>
+      {description && <p className="mt-0.5 text-[12.5px] text-muted">{description}</p>}
+    </>
+  );
   return (
     <section className="rounded-xl border border-line bg-surface shadow-card">
-      <div className="border-b border-line px-5 py-3.5">
-        <h2 className="text-[14px] font-semibold">{title}</h2>
-        {description && <p className="mt-0.5 text-[12.5px] text-muted">{description}</p>}
-      </div>
-      <div className="divide-y divide-line">{children}</div>
+      {collapsible ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className={clsx("flex w-full items-center gap-3 px-5 py-3.5 text-left hover:bg-hover/50", open && "border-b border-line")}
+        >
+          <span className="min-w-0 flex-1">{heading}</span>
+          <ChevronDown className={clsx("size-4 shrink-0 text-muted transition-transform", open && "rotate-180")} />
+        </button>
+      ) : (
+        <div className="border-b border-line px-5 py-3.5">{heading}</div>
+      )}
+      {open && <div className="divide-y divide-line">{children}</div>}
     </section>
   );
 }
@@ -109,12 +136,12 @@ function ApiKeyField({ value, onSave }: { value: string; onSave: (v: string) => 
           Save
         </Button>
       </div>
-      {dirty && !result && <p className="text-[12px] text-warn">Not saved yet. Press Save or Enter to keep this key.</p>}
       {result && (
         <div className={clsx("rounded-lg px-3 py-2 text-[12.5px]", result.ok ? "bg-ok-soft text-ok" : "bg-danger-soft text-danger")}>
           {result.text}
         </div>
       )}
+      {dirty && <p className="text-[12px] text-warn">Not saved yet. Press Save or Enter to keep this key.</p>}
     </div>
   );
 }
@@ -460,7 +487,7 @@ export function SettingsView() {
       <header className="flex items-center border-b border-line px-6 py-3.5">
         <div className="mr-auto">
           <h1 className="text-[17px] font-semibold">Settings</h1>
-          <p className="text-[12.5px] text-muted">Changes take effect right away.</p>
+          <p className="text-[12.5px] text-muted">Changes save as you make them. The API key saves when you press Save.</p>
         </div>
         <span className="flex items-center gap-1.5 text-[12px] text-faint" aria-live="polite">
           {saving ? (
@@ -477,7 +504,7 @@ export function SettingsView() {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-5 p-6">
-          <Section title="AI features" description="Summaries, chapters, topics, Q&A and docs use OpenRouter. Only transcript text is sent.">
+          <Section title="AI features" description="Summaries, chapters, topics, Ask and Docs use OpenRouter. It receives transcript text, plus any images or voice messages you attach in Ask.">
             <Row
               label="OpenRouter API key"
               htmlFor="api-key"
@@ -526,15 +553,6 @@ export function SettingsView() {
                 onChange={(autoAnalyze) => void update({ autoAnalyze })}
               />
             </Row>
-            <Row label="Embedding model" htmlFor="embedding-model" description="Used for semantic search. Changing it requires re-indexing.">
-              <TextSetting
-                id="embedding-model"
-                value={settings.embeddingModel}
-                placeholder="baai/bge-m3"
-                onSave={(v) => void update({ embeddingModel: v || "baai/bge-m3" })}
-                className="w-64 font-mono"
-              />
-            </Row>
           </Section>
 
           <Section title="Transcription">
@@ -567,42 +585,6 @@ export function SettingsView() {
               }
             >
               <Switch label="Use GPU" checked={settings.useGpu && gpuUsable} disabled={!gpuUsable} onChange={(useGpu) => void update({ useGpu })} />
-            </Row>
-            <Row label="CPU threads" htmlFor="threads" description={`0 = automatic${system ? ` (this computer has ${system.cpuCores} cores)` : ""}.`}>
-              <TextSetting
-                id="threads"
-                type="number"
-                min={0}
-                max={256}
-                value={String(settings.threads)}
-                onSave={(v) => {
-                  const n = Math.round(Number(v));
-                  if (!Number.isFinite(n) || n < 0) {
-                    toast.error("Threads must be 0 or a positive number");
-                    return;
-                  }
-                  void update({ threads: n });
-                }}
-                className="w-24 text-right tabular-nums"
-              />
-            </Row>
-            <Row label="Whisper model format" description="Applies when converting Taraneh-WLarge. q8_0 is smaller and faster; f16 is marginally more accurate.">
-              <Segmented<WhisperQuant>
-                label="Whisper model format"
-                value={settings.whisperQuant}
-                onChange={(whisperQuant) => void update({ whisperQuant })}
-                options={[
-                  { value: "q8_0", label: "q8_0 · smaller" },
-                  { value: "f16", label: "f16" },
-                ]}
-              />
-            </Row>
-            <Row label="Keep source weights" description="Keep the original safetensors after conversion (uses ~3 GB more disk).">
-              <Switch
-                label="Keep source weights"
-                checked={settings.keepSourceWeights}
-                onChange={(keepSourceWeights) => void update({ keepSourceWeights })}
-              />
             </Row>
             <Row label="Persian digits" description="Write spoken numbers as digits (Shenava).">
               <Switch label="Persian digits" checked={settings.persianDigits} onChange={(persianDigits) => void update({ persianDigits })} />
@@ -665,6 +647,54 @@ export function SettingsView() {
                   { value: "light", label: "Light" },
                   { value: "dark", label: "Dark" },
                 ]}
+              />
+            </Row>
+          </Section>
+
+          <Section title="Advanced" description="Rarely needed. The defaults work for most people." collapsible>
+            <Row label="CPU threads" htmlFor="threads" description={`0 = automatic${system ? ` (this computer has ${system.cpuCores} cores)` : ""}.`}>
+              <TextSetting
+                id="threads"
+                type="number"
+                min={0}
+                max={256}
+                value={String(settings.threads)}
+                onSave={(v) => {
+                  const n = Math.round(Number(v));
+                  if (!Number.isFinite(n) || n < 0) {
+                    toast.error("Threads must be 0 or a positive number");
+                    return;
+                  }
+                  void update({ threads: n });
+                }}
+                className="w-24 text-right tabular-nums"
+              />
+            </Row>
+            <Row label="Whisper model format" description="Applies when converting Taraneh-WLarge. q8_0 is smaller and faster; f16 is marginally more accurate.">
+              <Segmented<WhisperQuant>
+                label="Whisper model format"
+                value={settings.whisperQuant}
+                onChange={(whisperQuant) => void update({ whisperQuant })}
+                options={[
+                  { value: "q8_0", label: "q8_0 · smaller" },
+                  { value: "f16", label: "f16" },
+                ]}
+              />
+            </Row>
+            <Row label="Keep source weights" description="Keep the original safetensors after conversion (uses ~3 GB more disk).">
+              <Switch
+                label="Keep source weights"
+                checked={settings.keepSourceWeights}
+                onChange={(keepSourceWeights) => void update({ keepSourceWeights })}
+              />
+            </Row>
+            <Row label="Embedding model" htmlFor="embedding-model" description="Used for semantic search. Changing it requires re-indexing.">
+              <TextSetting
+                id="embedding-model"
+                value={settings.embeddingModel}
+                placeholder="baai/bge-m3"
+                onSave={(v) => void update({ embeddingModel: v || "baai/bge-m3" })}
+                className="w-64 font-mono"
               />
             </Row>
           </Section>

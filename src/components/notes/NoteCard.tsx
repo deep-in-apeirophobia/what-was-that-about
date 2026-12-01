@@ -6,6 +6,8 @@ import { formatDate, formatTimeRange } from "../../lib/format";
 import { isPendingNote, noteColor, noteTint } from "../../lib/notes";
 import type { Note } from "../../lib/types";
 import { useLibrary } from "../../store/library";
+import { useRecording } from "../../store/recording";
+import { citationTime, useSegmentTimes } from "../../store/segmentTimes";
 import { IconButton } from "../ui/Button";
 import { Markdown } from "../ui/Markdown";
 import { followNoteCitation } from "../recording/actions";
@@ -15,10 +17,15 @@ export function NoteBody({ note, className }: { note: Pick<Note, "body" | "recor
   const recordings = useLibrary((s) => s.recordings);
   const own = note.recordingId;
   const onCite = useCallback((c: Citation) => followNoteCitation(c, own), [own]);
+  // Re-render chips once sentence times are known (open recording or loaded on demand).
+  const times = useSegmentTimes((s) => s.starts);
+  const openSegments = useRecording((s) => (s.id === own ? s.detail?.segments : undefined));
   const renderCite = useCallback(
     (c: Citation, label: ReactNode) => {
-      if (!c.recordingId || c.recordingId === own) return label;
-      const title = recordings.find((r) => r.id === c.recordingId)?.title;
+      const recId = c.recordingId ?? own;
+      const time = citationTime(recId, c.start);
+      if (recId === own) return time ?? label;
+      const title = recordings.find((r) => r.id === recId)?.title;
       return (
         <>
           {title && (
@@ -26,11 +33,11 @@ export function NoteBody({ note, className }: { note: Pick<Note, "body" | "recor
               {title}
             </span>
           )}
-          <span className="opacity-80">#{label}</span>
+          <span className="opacity-80">{time ?? `#${label}`}</span>
         </>
       );
     },
-    [recordings, own],
+    [recordings, own, times, openSegments],
   );
   return <Markdown content={note.body} onCite={onCite} renderCite={renderCite} className={clsx("font-fa text-[13.5px]", className)} />;
 }

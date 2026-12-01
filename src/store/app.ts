@@ -67,6 +67,8 @@ interface AppState {
   toggleSidebar: () => void;
   setNarrow: (narrow: boolean) => void;
   togglePanel: () => void;
+  /** Show the side panel for something the user asked to see in it. Not remembered. */
+  showPanel: () => void;
   setSearchOpen: (open: boolean) => void;
   setLinkDialogOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
@@ -113,6 +115,7 @@ export const useApp = create<AppState>((set, get) => ({
       return { sidebarCollapsed: !s.sidebarCollapsed };
     }),
   setNarrow: (narrow) => set((s) => (s.narrow === narrow ? s : { narrow, narrowSidebarOpen: false })),
+  showPanel: () => set({ panelHidden: false }),
   togglePanel: () =>
     set((s) => {
       writeBool(LS.panel, !s.panelHidden);

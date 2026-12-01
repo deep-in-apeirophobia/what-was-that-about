@@ -16,6 +16,7 @@ import { useChats } from "../store/chat";
 import { useLibrary } from "../store/library";
 import { useModels } from "../store/models";
 import { useRecording } from "../store/recording";
+import { invalidateSegmentTimes } from "../store/segmentTimes";
 import { useSettings } from "../store/settings";
 import { useStreams } from "../store/streams";
 import { toast } from "../store/toasts";
@@ -47,6 +48,7 @@ export function useBackendEvents(): void {
       const prev = useLibrary.getState().recordings.find((x) => x.id === r.id);
       useLibrary.getState().upsert(r);
       useRecording.getState().applyRecording(r);
+      if (prev && (prev.segmentCount !== r.segmentCount || prev.status !== r.status)) invalidateSegmentTimes(r.id);
       const route = useApp.getState().route;
       const viewing = route.name === "recording" && route.id === r.id;
       if (prev && prev.status !== "ready" && r.status === "ready" && (prev.status === "transcribing" || prev.status === "queued") && !viewing) {

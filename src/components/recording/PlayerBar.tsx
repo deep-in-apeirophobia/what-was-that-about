@@ -225,7 +225,7 @@ export function PlayerBar({
   };
 
   return (
-    <div className="shrink-0 border-t border-line bg-surface px-5 pt-2.5 pb-3">
+    <div data-player-keys className="shrink-0 border-t border-line bg-surface px-5 pt-2.5 pb-3">
       <audio ref={ref} src={source.url ?? undefined} preload="metadata" />
       <div className="relative min-h-[44px]">
         {waveform && el ? (

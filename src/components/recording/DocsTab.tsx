@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import clsx from "clsx";
 import {
   BookA,
   BrainCircuit,
@@ -98,6 +99,8 @@ export function DocsTab() {
   const pending = useRecording((s) => s.pendingDoc);
   const settings = useSettings((s) => s.settings);
   const [prompt, setPrompt] = useState("");
+  /** Picked template; the text box then adds optional instructions to it. */
+  const [template, setTemplate] = useState<string | null>(null);
   const [openDoc, setOpenDoc] = useState<string | null>(null);
   const { recording, docs, segments } = detail;
   const keyOk = hasApiKey(settings);
@@ -118,6 +121,7 @@ export function DocsTab() {
       if (rec.id === id) {
         rec.upsertDoc(doc);
         setPrompt("");
+        setTemplate(null);
         setOpenDoc(doc.id);
       }
       toast.success("Doc ready", doc.title);
@@ -130,8 +134,51 @@ export function DocsTab() {
     }
   };
 
+  const picked = TEMPLATES.find((t) => t.key === template) ?? null;
+  const ready = canGenerate && (picked != null || prompt.trim().length > 0);
+  const submit = () => {
+    if (!ready) return;
+    if (picked) {
+      void api.trackUi("doc template used", { template: picked.key });
+      const extra = prompt.trim();
+      void generate(extra ? `${picked.prompt}\n\nAlso: ${extra}` : picked.prompt, picked.key);
+    } else void generate(prompt);
+  };
+
+  const docList = (pending || docs.length > 0) && (
+    <PanelSection title={`Your docs${docs.length ? ` · ${docs.length}` : ""}`}>
+      <div className="space-y-2">
+        {pending && <GeneratingCard requestId={pending.requestId} prompt={pending.prompt} />}
+        {docs.map((d) => (
+          <button
+            key={d.id}
+            type="button"
+            onClick={() => setOpenDoc(d.id)}
+            className="flex w-full items-start gap-3 rounded-xl border border-line bg-surface p-3 text-left transition-colors hover:border-line-strong hover:bg-hover/40"
+          >
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+              <FileCode2 className="size-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[13px] font-medium" dir="auto">
+                {d.title}
+              </div>
+              <div className="mt-0.5 line-clamp-2 text-[12px] text-muted" dir="auto">
+                {d.prompt}
+              </div>
+              <div className="mt-1 text-[11px] text-faint">
+                {formatDate(d.updatedAt)} · {d.model}
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
+    </PanelSection>
+  );
+
   return (
     <div>
+      {docList}
       <PanelSection title="Create an interactive doc">
         {!keyOk ? (
           <NoKeyCta what="generate interactive docs" compact />
@@ -142,13 +189,14 @@ export function DocsTab() {
                 <button
                   key={t.key}
                   type="button"
+                  aria-pressed={template === t.key}
                   disabled={!canGenerate}
-                  onClick={() => {
-                    void api.trackUi("doc template used", { template: t.key });
-                    void generate(t.prompt, t.key);
-                  }}
+                  onClick={() => setTemplate(template === t.key ? null : t.key)}
                   title={t.prompt}
-                  className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors hover:border-accent hover:bg-accent-soft/40 disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-accent"
+                  className={clsx(
+                    "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-accent",
+                    template === t.key ? "border-accent bg-accent-soft text-accent" : "border-line bg-surface hover:border-line-strong hover:bg-hover/40",
+                  )}
                 >
                   {t.icon}
                   {t.label}
@@ -159,7 +207,7 @@ export function DocsTab() {
               className="mt-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                void generate(prompt);
+                submit();
               }}
             >
               <textarea
@@ -168,19 +216,23 @@ export function DocsTab() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault();
-                    void generate(prompt);
+                    submit();
                   }
                 }}
                 rows={3}
                 dir="auto"
-                placeholder="Or describe your own… e.g. “a table of every number mentioned, with what it refers to”"
-                aria-label="Custom doc prompt"
+                placeholder={
+                  picked
+                    ? `Anything to add to the ${picked.label.toLowerCase()}? (optional)`
+                    : "Pick a format above, or describe your own… e.g. “a table of every number mentioned, with what it refers to”"
+                }
+                aria-label={picked ? "Extra instructions (optional)" : "Describe the doc"}
                 className={textareaClass}
               />
               <div className="mt-2 flex items-center justify-between gap-2">
                 <span className="text-[11.5px] text-faint">Docs run sandboxed, offline, and can play the audio.</span>
-                <Button type="submit" size="sm" variant="primary" icon={<Wand2 className="size-3.5" />} disabled={!canGenerate || !prompt.trim()}>
-                  Generate
+                <Button type="submit" size="sm" variant="primary" icon={<Wand2 className="size-3.5" />} disabled={!ready}>
+                  {picked ? `Generate ${picked.label.toLowerCase()}` : "Generate"}
                 </Button>
               </div>
             </form>
@@ -188,37 +240,6 @@ export function DocsTab() {
           </>
         )}
       </PanelSection>
-
-      {(pending || docs.length > 0) && (
-        <PanelSection title={`Docs${docs.length ? ` · ${docs.length}` : ""}`}>
-          <div className="space-y-2">
-            {pending && <GeneratingCard requestId={pending.requestId} prompt={pending.prompt} />}
-            {docs.map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                onClick={() => setOpenDoc(d.id)}
-                className="flex w-full items-start gap-3 rounded-xl border border-line bg-surface p-3 text-left transition-colors hover:border-line-strong hover:bg-hover/40"
-              >
-                <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
-                  <FileCode2 className="size-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-medium" dir="auto">
-                    {d.title}
-                  </div>
-                  <div className="mt-0.5 line-clamp-2 text-[12px] text-muted" dir="auto">
-                    {d.prompt}
-                  </div>
-                  <div className="mt-1 text-[11px] text-faint">
-                    {formatDate(d.updatedAt)} · {d.model}
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        </PanelSection>
-      )}
 
       {viewing && <DocViewer doc={viewing} onClose={() => setOpenDoc(null)} />}
     </div>

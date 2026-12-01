@@ -239,6 +239,7 @@ function SegmentRowImpl({
             active ? "font-medium text-accent" : "text-faint hover:text-accent",
           )}
           aria-label={`Play from ${formatTime(seg.start)}`}
+          data-player-keys
           dir="ltr"
         >
           {formatTime(seg.start)}
@@ -267,6 +268,7 @@ function SegmentRowImpl({
           tabIndex={0}
           dir="auto"
           data-seg-text
+          data-player-keys
           onClick={clickText}
           onKeyDown={(e) => {
             if (e.key === "Enter") {

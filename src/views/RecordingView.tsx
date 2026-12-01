@@ -13,6 +13,9 @@ import { RecordingHeader } from "../components/recording/RecordingHeader";
 import { SidePanel } from "../components/recording/SidePanel";
 import { Transcript } from "../components/recording/Transcript";
 
+const CONTROLS =
+  "button, a[href], select, input, [role=button], [role=menuitem], [role=menuitemcheckbox], [role=switch], [role=radio], [role=option], [role=checkbox], [role=tab]";
+
 /** Space, arrows and Ctrl/Cmd+F while a recording is open. */
 function usePlayerShortcuts() {
   useEffect(() => {
@@ -31,16 +34,16 @@ function usePlayerShortcuts() {
       if (mod || e.altKey || isTypingTarget(e.target)) return;
       const player = usePlayer.getState();
       const segments = useRecording.getState().detail?.segments ?? [];
+      // Waveform labels live in a shadow root; look at the element that really has focus.
+      const t = (e.composedPath()[0] ?? e.target) as HTMLElement | null;
       if (e.key === " " || e.code === "Space") {
-        // Space means play/pause, even on a focused button (preventDefault stops the click).
-        // Widgets where Space has its own meaning keep it.
-        const t = e.target as HTMLElement | null;
-        if (t?.closest("[role=menuitem], [role=menuitemcheckbox], [role=switch], [role=radio], [role=option], [role=checkbox]")) return;
+        // A focused control owns Space, except the player's own controls and transcript
+        // sentences, where Space still means play/pause.
+        if (t instanceof HTMLElement && t.closest(CONTROLS) && (!t.closest("[data-player-keys]") || t.closest("[role=menu]"))) return;
         e.preventDefault();
         player.toggle();
       } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        const t = e.target as HTMLElement | null;
-        if (t?.closest("[role=tablist], [role=radiogroup], [role=menu]")) return;
+        if (t instanceof HTMLElement && t.closest("[role=tablist], [role=radiogroup], [role=menu], [role=slider], input[type=range]")) return;
         e.preventDefault();
         const forward = e.key === "ArrowRight";
         if (e.shiftKey) {
