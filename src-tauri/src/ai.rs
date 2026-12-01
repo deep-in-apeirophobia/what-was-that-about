@@ -33,6 +33,8 @@ use crate::telemetry;
 const ANSWER_TOKENS: usize = 4_000;
 /// Reply budget for the analysis JSON.
 const ANALYSIS_TOKENS: usize = 16_000;
+/// Output budget of a speaker-naming request (a short JSON list).
+const NAMING_TOKENS: usize = 2_000;
 /// Reply budget for generated docs.
 const DOC_TOKENS: usize = 32_000;
 /// Tool rounds for reading a long recording and building its doc a part at a time.
@@ -261,7 +263,7 @@ impl<'a> Ai<'a> {
         let s = app.state::<AppState>().settings();
         Ok(Self {
             app,
-            client: llm::Client::new(&s.openrouter_api_key)?,
+            client: llm::Client::new(&s.openrouter_api_key)?.with_effort(&s.llm_effort),
             model: s.llm_model,
             job,
             usage: Mutex::new(None),
@@ -804,17 +806,20 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
     let app = ai.app;
     let state = app.state::<AppState>();
     let settings = state.settings();
-    let (rec, segs, names) = {
+    let (rec, segs, names, nameable) = {
         let db = state.db.lock().unwrap();
+        let speakers = db.speakers(id)?;
         (
             db.recording(id)?,
             db.segments(id)?,
-            speaker_names(&db.speakers(id)?),
+            speaker_names(&speakers),
+            nameable_speakers(&db, id, &speakers)?,
         )
     };
     if segs.is_empty() {
         bail!("transcribe the recording before analyzing it");
     }
+    let labels: Vec<String> = nameable.iter().map(|(_, l)| l.clone()).collect();
     let caps = caps(app, &ai.model).await;
     let empty = TranscriptText {
         text: String::new(),
@@ -825,12 +830,19 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
         &segs,
         &empty,
         &settings.ai_language,
+        &labels,
     ));
     let room = context::input_budget(caps.context, ANALYSIS_TOKENS)
         .saturating_sub(overhead)
         .max(2_000);
     let transcript = fit_transcript(ai, &caps, id, &rec.title, &segs, &names, room).await?;
-    let messages = llm::analysis_messages(&rec.title, &segs, &transcript, &settings.ai_language);
+    let messages = llm::analysis_messages(
+        &rec.title,
+        &segs,
+        &transcript,
+        &settings.ai_language,
+        &labels,
+    );
     let model = ai.model.clone();
     let mut usage = None;
     let value = complete_json(
@@ -851,9 +863,105 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
         if let Some(t) = &analysis.title {
             db.set_suggested_title(id, t)?;
         }
+        if !nameable.is_empty() {
+            if let Some(found) = llm::parse_speaker_names(&value, &nameable) {
+                db.set_ai_speaker_names(id, &found)?;
+            }
+        }
         events::recording_updated(app, &db, id);
     }
     Ok(analysis)
+}
+
+/// Speakers the AI may name, with the labels its transcript shows: unnamed ones and ones
+/// it named before. Speakers without segments aren't in the transcript.
+fn nameable_speakers(
+    db: &wwta_core::db::Db,
+    id: &str,
+    speakers: &[wwta_core::types::Speaker],
+) -> Result<Vec<(u32, String)>> {
+    let open = db.unnamed_speakers(id)?;
+    Ok(speakers
+        .iter()
+        .filter(|s| s.segment_count > 0 && open.contains(&s.id))
+        .map(|s| (s.id, s.label()))
+        .collect())
+}
+
+/// Name a recording's speakers from what is said in it, without a full analysis. Returns
+/// how many got a name.
+pub async fn name_speakers(app: &AppHandle, id: &str) -> Result<usize> {
+    let started = std::time::Instant::now();
+    let model = app.state::<AppState>().settings().llm_model;
+    let (r, usage) = match Ai::new(app, None) {
+        Ok(ai) => {
+            let r = name_speakers_inner(&ai, id).await;
+            (r, ai.usage())
+        }
+        Err(e) => (Err(e), None),
+    };
+    let extra = match &r {
+        Ok(n) => serde_json::json!({ "named": n }),
+        Err(_) => serde_json::json!({}),
+    };
+    track_ai(app, "name_speakers", &model, started, &r, usage, extra);
+    r
+}
+
+async fn name_speakers_inner(ai: &Ai<'_>, id: &str) -> Result<usize> {
+    let app = ai.app;
+    let state = app.state::<AppState>();
+    let settings = state.settings();
+    let (rec, segs, names, nameable) = {
+        let db = state.db.lock().unwrap();
+        let speakers = db.speakers(id)?;
+        (
+            db.recording(id)?,
+            db.segments(id)?,
+            speaker_names(&speakers),
+            nameable_speakers(&db, id, &speakers)?,
+        )
+    };
+    if names.is_empty() {
+        bail!("detect speakers before naming them");
+    }
+    if nameable.is_empty() {
+        return Ok(0);
+    }
+    let labels: Vec<String> = nameable.iter().map(|(_, l)| l.clone()).collect();
+    let caps = caps(app, &ai.model).await;
+    let empty = TranscriptText {
+        text: String::new(),
+        condensed: true,
+    };
+    let overhead = prompt_tokens(&llm::speaker_naming_messages(
+        &rec.title,
+        &empty,
+        &settings.ai_language,
+        &labels,
+    ));
+    let room = context::input_budget(caps.context, NAMING_TOKENS)
+        .saturating_sub(overhead)
+        .max(2_000);
+    let transcript = fit_transcript(ai, &caps, id, &rec.title, &segs, &names, room).await?;
+    let messages =
+        llm::speaker_naming_messages(&rec.title, &transcript, &settings.ai_language, &labels);
+    let mut usage = None;
+    let value = complete_json(
+        &ai.client,
+        &ai.model,
+        &messages,
+        NAMING_TOKENS as u32,
+        &mut usage,
+    )
+    .await;
+    ai.add_usage(usage);
+    let found = llm::parse_speaker_names(&value?, &nameable)
+        .ok_or_else(|| anyhow!("the AI model didn't answer with speaker names"))?;
+    let mut db = state.db.lock().unwrap();
+    db.set_ai_speaker_names(id, &found)?;
+    events::recording_updated(app, &db, id);
+    Ok(found.len())
 }
 
 /// Fix requests in flight at once.

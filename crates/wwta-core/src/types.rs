@@ -163,6 +163,13 @@ pub struct Speaker {
     pub profile_id: Option<String>,
     /// Named from a saved voice profile, not by the user.
     pub auto_named: bool,
+    /// Named by the AI analysis from what is said in the recording ("I'm Dr. Ahmadi"),
+    /// not by the user. A saved voice or the user's own name replaces it.
+    #[serde(default)]
+    pub ai_named: bool,
+    /// Why the AI chose the name, for the user to check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_reason: Option<String>,
     /// Seconds of speech and number of segments assigned to this speaker.
     pub speech_sec: f64,
     pub segment_count: u32,
@@ -525,6 +532,9 @@ pub struct TagSummary {
 pub struct Settings {
     pub openrouter_api_key: String,
     pub llm_model: String,
+    /// Reasoning effort sent with chat model requests: "default" (the model's own),
+    /// "low", "medium" or "high".
+    pub llm_effort: String,
     pub embedding_model: String,
     /// "auto" | "en" | "fa"
     pub ai_language: String,
@@ -558,6 +568,7 @@ impl Default for Settings {
         Self {
             openrouter_api_key: String::new(),
             llm_model: "deepseek/deepseek-v4-flash".into(),
+            llm_effort: "default".into(),
             embedding_model: "baai/bge-m3".into(),
             ai_language: "auto".into(),
             default_model_id: "shenava-koochik".into(),
@@ -627,6 +638,9 @@ pub struct LlmModelInfo {
     /// Takes tool definitions, which Ask and Docs need.
     #[serde(default)]
     pub tools: bool,
+    /// Takes a reasoning effort.
+    #[serde(default)]
+    pub reasoning: bool,
 }
 
 impl LlmModelInfo {

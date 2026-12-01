@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronUp, Crosshair, Highlighter, Search, StickyNote, Tag as TagIcon, WandSparkles, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Crosshair, Highlighter, Search, StickyNote, Tag as TagIcon, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatTime, pluralize } from "../../lib/format";
 import { layoutNotes, spanOfSegments } from "../../lib/notes";
@@ -8,14 +8,13 @@ import { findActiveIndex } from "../../lib/segments";
 import { nextAllowedTime, otherSpeakersIn, passesFilter } from "../../lib/speakers";
 import { segmentIdsInRange } from "../../lib/selection";
 import { detectDirection, findMatches } from "../../lib/text";
-import type { Chapter, Note, Segment } from "../../lib/types";
+import type { Chapter, Note, Segment, Speaker } from "../../lib/types";
 import { MOD } from "../../lib/platform";
 import { useLibrary } from "../../store/library";
 import { usePlayer } from "../../store/player";
 import { FONT_SIZES, useRecording } from "../../store/recording";
-import { hasApiKey, useSettings } from "../../store/settings";
 import { attempt, toast } from "../../store/toasts";
-import { Button, IconButton } from "../ui/Button";
+import { IconButton } from "../ui/Button";
 import { Spinner } from "../ui/misc";
 import { NoteComposer } from "../notes/NoteComposer";
 import { NoteCard } from "../notes/NoteCard";
@@ -24,13 +23,22 @@ import {
   cancelFixTranscript,
   changeSpeakers,
   copyMomentLink,
-  fixTranscript,
   goToNote,
   revertTranscriptFixes,
   seekToSegment,
 } from "./actions";
 import { DecodePanel, TranscribeCta, TranscriptionErrorCard, TranscriptionProgressCard } from "./StatusPanels";
-import { DetectSpeakersButton, SpeakersBar } from "./SpeakersBar";
+import {
+  RenameSpeakerDialog,
+  SpeakerFilterBar,
+  SpeakersPanel,
+  SpeakersToggle,
+  sentenceMenu,
+  startDetection,
+  useAutoDetectSpeakers,
+  useSpeakerModelReady,
+} from "./SpeakersBar";
+import { ContextMenu } from "../ui/Menu";
 
 function FindBar({
   query,
@@ -221,36 +229,18 @@ function FixTooltip({ container }: { container: React.RefObject<HTMLElement | nu
   );
 }
 
-/** Run the AI fix, or show its progress with a stop button. */
-function FixControls({ recordingId, canFix }: { recordingId: string; canFix: boolean }) {
+/** Progress of a running AI fix, with a stop button. Fixes start from the Analyze button. */
+function FixProgress({ recordingId }: { recordingId: string }) {
   const fixing = useLibrary((s) => s.fixing[recordingId]);
-  const keyOk = useSettings((s) => hasApiKey(s.settings));
-  if (fixing) {
-    return (
-      <span className="flex items-center gap-1 text-[12px] text-muted" aria-live="polite">
-        <Spinner className="size-3.5" />
-        <span className="tabular-nums">Fixing{fixing.total ? ` ${fixing.done}/${fixing.total}` : "…"}</span>
-        <IconButton label="Stop fixing (keeps the corrections made so far)" size="xs" onClick={() => void cancelFixTranscript(recordingId)}>
-          <X className="size-3.5" />
-        </IconButton>
-      </span>
-    );
-  }
+  if (!fixing) return null;
   return (
-    <Button
-      size="sm"
-      variant="ghost"
-      icon={<WandSparkles className="size-3.5" />}
-      disabled={!canFix || !keyOk}
-      title={
-        keyOk
-          ? "Correct speech recognition errors with the AI model. The recognized text is kept: hover a fix to see it."
-          : "Add an OpenRouter key in Settings first"
-      }
-      onClick={() => void fixTranscript(recordingId)}
-    >
-      Fix with AI
-    </Button>
+    <span className="flex items-center gap-1 text-[12px] text-muted" aria-live="polite">
+      <Spinner className="size-3.5" />
+      <span className="tabular-nums">Fixing{fixing.total ? ` ${fixing.done}/${fixing.total}` : "…"}</span>
+      <IconButton label="Stop fixing (keeps the corrections made so far)" size="xs" onClick={() => void cancelFixTranscript(recordingId)}>
+        <X className="size-3.5" />
+      </IconButton>
+    </span>
   );
 }
 
@@ -293,6 +283,7 @@ export function Transcript() {
   const setHighlightFixes = useRecording((s) => s.setHighlightFixes);
   const speakerFilter = useRecording((s) => s.speakerFilter);
   const skipHidden = useRecording((s) => s.skipHidden);
+  const speakersPanel = useRecording((s) => s.speakersPanel);
   const follow = usePlayer((s) => s.follow);
   const playing = usePlayer((s) => s.playing);
 
@@ -306,6 +297,9 @@ export function Transcript() {
   const activeIndex = usePlayer((s) => findActiveIndex(segments, s.time));
   const scrollRef = useRef<HTMLDivElement>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [rowMenu, setRowMenu] = useState<{ seg: Segment; at: { x: number; y: number } } | null>(null);
+  const [renamingSpeaker, setRenamingSpeaker] = useState<Speaker | null>(null);
+  const speakerModelReady = useSpeakerModelReady();
   const [suspended, setSuspended] = useState(false);
   const [flashId, setFlashId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
@@ -323,6 +317,7 @@ export function Transcript() {
   composing.current = (noteDraft != null && noteDraft.anchorSegmentId != null) || noteEditor?.where === "transcript";
 
   const hasText = segments.length > 0;
+  useAutoDetectSpeakers(recording.id, recording.status === "ready" && hasText, speakers.length > 0);
   const fixedCount = useMemo(() => segments.filter((s) => s.originalText != null).length, [segments]);
   const dir = useMemo(
     () => (hasText ? detectDirection(segments.slice(0, 8).map((s) => s.text).join(" ")) : "ltr"),
@@ -532,9 +527,11 @@ export function Transcript() {
         if (id)
           void changeSpeakers(id, "Couldn't change the speaker", () => api.setSegmentSpeaker(id, seg.id, speaker));
       },
+      contextMenu: (seg: Segment, at: { x: number; y: number }) => setRowMenu({ seg, at }),
     }),
     [],
   );
+  const closeRowMenu = useCallback(() => setRowMenu(null), []);
 
   const renderNote = (note: Note) => {
     const store = useRecording.getState();
@@ -593,8 +590,10 @@ export function Transcript() {
           </span>
         )}
         <div className="ml-auto flex items-center gap-0.5">
-          {hasText && !speakers.length && recording.status === "ready" && <DetectSpeakersButton recordingId={recording.id} />}
-          {hasText && <FixControls recordingId={recording.id} canFix={recording.status === "ready"} />}
+          {hasText && recording.status === "ready" && (
+            <SpeakersToggle recordingId={recording.id} count={speakers.filter((s) => s.segmentCount > 0).length} />
+          )}
+          {hasText && <FixProgress recordingId={recording.id} />}
           {fixedCount > 0 && (
             <IconButton
               label={highlightFixes ? "Hide AI fix highlights" : "Highlight AI fixes"}
@@ -635,7 +634,30 @@ export function Transcript() {
         </div>
       </div>
 
-      {hasText && speakers.length > 0 && <SpeakersBar recordingId={recording.id} speakers={speakers} />}
+      {hasText && speakersPanel && recording.status === "ready" && <SpeakersPanel recordingId={recording.id} speakers={speakers} />}
+      {hasText && <SpeakerFilterBar speakers={speakers} />}
+      <ContextMenu
+        at={rowMenu?.at ?? null}
+        onClose={closeRowMenu}
+        label="Sentence"
+        items={
+          rowMenu
+            ? sentenceMenu({
+                seg: rowMenu.seg,
+                speakers: speakers.filter((s) => s.segmentCount > 0),
+                filter: speakerFilter,
+                handlers,
+                edit: () => setEditingId(rowMenu.seg.id),
+                rename: setRenamingSpeaker,
+                detect:
+                  recording.status === "ready" && !useLibrary.getState().speakerProgress[recording.id]
+                    ? () => startDetection(recording.id, speakerModelReady)
+                    : null,
+              })
+            : []
+        }
+      />
+      <RenameSpeakerDialog recordingId={recording.id} speaker={renamingSpeaker} onClose={() => setRenamingSpeaker(null)} />
       {findOpen && hasText && (
         <FindBar
           query={query}

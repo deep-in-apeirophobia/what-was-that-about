@@ -62,7 +62,16 @@ export function cluster(segments: Segment[], st: MockSpeakerState, count: number
   for (const s of segments) s.speaker = label(st.voices[s.id]);
   st.speakers = Array.from({ length: Math.min(n, order.length) }, (_, id) => {
     const prev = old.get(id);
-    return { id, name: prev?.name ?? "", profileId: prev?.profileId ?? null, autoNamed: prev?.autoNamed ?? false, speechSec: 0, segmentCount: 0 };
+    return {
+      id,
+      name: prev?.name ?? "",
+      profileId: prev?.profileId ?? null,
+      autoNamed: prev?.autoNamed ?? false,
+      aiNamed: prev?.aiNamed ?? false,
+      nameReason: prev?.nameReason,
+      speechSec: 0,
+      segmentCount: 0,
+    };
   });
   nameFromProfiles(segments, st);
 }
@@ -78,10 +87,10 @@ function voiceOf(segments: Segment[], st: MockSpeakerState, id: number): number 
 
 export function nameFromProfiles(segments: Segment[], st: MockSpeakerState): void {
   for (const sp of st.speakers) {
-    if (sp.name) continue;
+    if (sp.name && !sp.aiNamed) continue;
     const v = voiceOf(segments, st, sp.id);
     const p = profiles.find((x) => x.voice === v && !st.speakers.some((o) => o.profileId === x.id));
-    if (p) Object.assign(sp, { name: p.name, profileId: p.id, autoNamed: true });
+    if (p) Object.assign(sp, { name: p.name, profileId: p.id, autoNamed: true, aiNamed: false, nameReason: undefined });
   }
 }
 
@@ -89,7 +98,14 @@ export function merge(segments: Segment[], st: MockSpeakerState, from: number, i
   for (const s of segments) if (s.speaker === from) s.speaker = into;
   const gone = st.speakers.find((s) => s.id === from);
   const keep = st.speakers.find((s) => s.id === into);
-  if (gone && keep && !keep.name && gone.name) Object.assign(keep, { name: gone.name, profileId: gone.profileId, autoNamed: gone.autoNamed });
+  if (gone && keep && !keep.name && gone.name)
+    Object.assign(keep, {
+      name: gone.name,
+      profileId: gone.profileId,
+      autoNamed: gone.autoNamed,
+      aiNamed: gone.aiNamed,
+      nameReason: gone.nameReason,
+    });
   st.speakers = st.speakers.filter((s) => s.id !== from);
 }
 
@@ -104,7 +120,7 @@ export function split(segments: Segment[], st: MockSpeakerState, id: number): vo
   mine.forEach((s, i) => {
     if (i % 2 === 1) s.speaker = fresh;
   });
-  st.speakers.push({ id: fresh, name: "", profileId: null, autoNamed: false, speechSec: 0, segmentCount: 0 });
+  st.speakers.push({ id: fresh, name: "", profileId: null, autoNamed: false, aiNamed: false, speechSec: 0, segmentCount: 0 });
 }
 
 export function rename(segments: Segment[], st: MockSpeakerState, id: number, name: string, remember: boolean, created: string): void {
@@ -120,5 +136,24 @@ export function rename(segments: Segment[], st: MockSpeakerState, id: number, na
     }
     profileId = p.id;
   }
-  Object.assign(sp, { name, profileId, autoNamed: false });
+  Object.assign(sp, { name, profileId, autoNamed: false, aiNamed: false, nameReason: undefined });
+}
+
+/** Mock AI naming: the speaker with the most sentences is the teacher, the next one is
+ *  named in the conversation. Never touches names the user typed or a saved voice gave. */
+export function aiName(segments: Segment[], st: MockSpeakerState): number {
+  const open = st.speakers.filter((s) => !s.name || s.aiNamed);
+  for (const s of open) Object.assign(s, { name: "", aiNamed: false, nameReason: undefined });
+  const count = (id: number) => segments.filter((s) => s.speaker === id).length;
+  const byTalk = [...open].filter((s) => count(s.id) > 0).sort((a, b) => count(b.id) - count(a.id));
+  const first = (id: number) => segments.find((s) => s.speaker === id)?.id ?? 0;
+  const picks: [string, (id: number) => string][] = [
+    ["استاد", (id) => `Gives the class and answers the questions, from segment ${first(id)} on.`],
+    ["سارا", (id) => `The teacher calls her "Sara" right before she speaks in segment ${first(id)}.`],
+  ];
+  picks.forEach(([name, reason], i) => {
+    const sp = byTalk[i];
+    if (sp) Object.assign(sp, { name, aiNamed: true, nameReason: reason(sp.id) });
+  });
+  return Math.min(picks.length, byTalk.length);
 }

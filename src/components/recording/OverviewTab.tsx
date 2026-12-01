@@ -1,16 +1,17 @@
-import { useState } from "react";
 import clsx from "clsx";
 import { CheckSquare, RefreshCw, Sparkles } from "lucide-react";
 import { formatTime } from "../../lib/format";
 import { findActiveIndex } from "../../lib/segments";
 import type { Chapter } from "../../lib/types";
 import { usePlayer } from "../../store/player";
+import { useLibrary } from "../../store/library";
 import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { Button } from "../ui/Button";
 import { Markdown } from "../ui/Markdown";
 import { NoKeyCta, PanelSection } from "./AiCta";
 import { analyzeRecording } from "./actions";
+import { AnalyzeButton, shouldFixFirst } from "./AnalyzeButton";
 
 function ChapterList({ chapters }: { chapters: Chapter[] }) {
   const active = usePlayer((s) => findActiveIndex(chapters, s.time));
@@ -49,16 +50,13 @@ function ChapterList({ chapters }: { chapters: Chapter[] }) {
 export function OverviewTab() {
   const detail = useRecording((s) => s.detail)!;
   const settings = useSettings((s) => s.settings);
-  const [busy, setBusy] = useState(false);
+  const busy = useLibrary((s) => !!s.analyzing[detail.recording.id]);
+  const fixing = useLibrary((s) => !!s.fixing[detail.recording.id]);
   const { analysis, recording, segments } = detail;
   const keyOk = hasApiKey(settings);
   const canAnalyze = recording.status === "ready" && segments.length > 0;
 
-  const run = async () => {
-    setBusy(true);
-    await analyzeRecording(recording.id);
-    setBusy(false);
-  };
+  const run = () => void analyzeRecording(recording.id, { fixFirst: shouldFixFirst(detail) });
 
   if (!analysis) {
     if (!keyOk) return <NoKeyCta what="get a summary, chapters and topics" />;
@@ -73,9 +71,9 @@ export function OverviewTab() {
             ? "Get a summary, key points, action items, chapters and topics for this recording."
             : "Once the transcript is ready you can get a summary, chapters and topics."}
         </p>
-        <Button className="mt-4" variant="primary" icon={<Sparkles className="size-3.5" />} loading={busy} disabled={!canAnalyze} onClick={() => void run()}>
-          {busy ? "Analyzing…" : "Analyze with AI"}
-        </Button>
+        <div className="mt-4">
+          <AnalyzeButton detail={detail} variant="primary" />
+        </div>
       </div>
     );
   }
@@ -86,7 +84,7 @@ export function OverviewTab() {
         title="Summary"
         action={
           keyOk && canAnalyze ? (
-            <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3" />} loading={busy} onClick={() => void run()}>
+            <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3" />} loading={busy} disabled={fixing} onClick={run}>
               Refresh
             </Button>
           ) : undefined

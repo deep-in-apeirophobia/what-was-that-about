@@ -665,6 +665,8 @@ mod tests {
             name: name.into(),
             profile_id: None,
             auto_named: false,
+            ai_named: false,
+            name_reason: None,
             speech_sec: 1.5,
             segment_count: 1,
         };

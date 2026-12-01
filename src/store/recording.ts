@@ -22,6 +22,16 @@ export type PanelTab = "overview" | "notes" | "topics" | "ask" | "docs" | "relat
 
 const LS_FONT = "wwta.transcriptFontSize";
 const LS_HIGHLIGHT_FIXES = "wwta.highlightFixes";
+const LS_SPEAKERS_PANEL = "wwta.speakersPanel";
+
+/** The speakers panel above the transcript starts closed. */
+function readSpeakersPanel(): boolean {
+  try {
+    return localStorage.getItem(LS_SPEAKERS_PANEL) === "1";
+  } catch {
+    return false;
+  }
+}
 export const FONT_SIZES = [15, 17, 19, 21, 24, 28] as const;
 
 function readHighlightFixes(): boolean {
@@ -88,6 +98,8 @@ interface RecordingState {
   speakerFilter: SpeakerFilter | null;
   /** While a speaker filter is on, playback skips the sentences it hides. */
   skipHidden: boolean;
+  /** The speakers panel above the transcript is open (remembered across recordings). */
+  speakersPanel: boolean;
   /** In-flight doc generation (new doc) for the Docs tab. */
   pendingDoc: { requestId: string; prompt: string } | null;
   /** Ask the transcript to scroll to (and briefly flash) a segment. */
@@ -113,6 +125,7 @@ interface RecordingState {
   applySpeakers: (recordingId: string, u: SpeakerUpdate) => void;
   setSpeakerFilter: (f: SpeakerFilter | null) => void;
   setSkipHidden: (on: boolean) => void;
+  setSpeakersPanel: (open: boolean) => void;
   setEmbeddingsIndexed: (v: boolean) => void;
   upsertDoc: (doc: Doc) => void;
   removeDoc: (docId: string) => void;
@@ -161,6 +174,7 @@ export const useRecording = create<RecordingState>((set, get) => ({
   highlightFixes: readHighlightFixes(),
   speakerFilter: null,
   skipHidden: false,
+  speakersPanel: readSpeakersPanel(),
   pendingDoc: null,
   reveal: null,
   noteDraft: null,
@@ -280,6 +294,14 @@ export const useRecording = create<RecordingState>((set, get) => ({
 
   setSpeakerFilter: (speakerFilter) => set({ speakerFilter: speakerFilter?.ids.length ? speakerFilter : null }),
   setSkipHidden: (skipHidden) => set({ skipHidden }),
+  setSpeakersPanel: (speakersPanel) => {
+    try {
+      localStorage.setItem(LS_SPEAKERS_PANEL, speakersPanel ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+    set({ speakersPanel });
+  },
 
   setEmbeddingsIndexed: (embeddingsIndexed) => {
     const { detail } = get();

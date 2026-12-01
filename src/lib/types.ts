@@ -123,6 +123,10 @@ export interface Speaker {
   profileId: string | null;
   /** Named from a saved voice, not by the user. */
   autoNamed: boolean;
+  /** Named by the AI from what is said in the recording ("I'm Dr. Ahmadi"). */
+  aiNamed: boolean;
+  /** Why the AI chose the name. */
+  nameReason?: string;
   speechSec: number;
   segmentCount: number;
 }
@@ -394,10 +398,13 @@ export interface TagSummary {
 export type AiLanguage = "auto" | "en" | "fa";
 export type Theme = "system" | "light" | "dark";
 export type WhisperQuant = "q8_0" | "f16";
+/** Reasoning effort for the language model; "default" leaves it to the model. */
+export type LlmEffort = "default" | "low" | "medium" | "high";
 
 export interface Settings {
   openrouterApiKey: string;
   llmModel: string;
+  llmEffort: LlmEffort;
   embeddingModel: string;
   aiLanguage: AiLanguage;
   defaultModelId: string;
@@ -489,6 +496,8 @@ export interface LlmModelInfo {
   inputModalities: string[];
   /** Unix seconds when OpenRouter added the model. */
   created: number | null;
+  /** Takes a reasoning effort. */
+  reasoning?: boolean;
 }
 
 export type AnalysisPart = "summary" | "chapters" | "tags";

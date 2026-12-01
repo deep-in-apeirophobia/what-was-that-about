@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Analysis, Note, Speaker } from "../../lib/types";
 import { effectiveOptions, optionBlocker, textDir } from "./ExportDialog";
 
-const speaker: Speaker = { id: 0, name: "", profileId: null, autoNamed: false, speechSec: 3, segmentCount: 1 };
+const speaker: Speaker = { id: 0, name: "", profileId: null, autoNamed: false, aiNamed: false, speechSec: 3, segmentCount: 1 };
 const full = { speakers: [speaker], analysis: {} as Analysis, notes: [{} as Note] };
 const empty = { speakers: [], analysis: null, notes: [] };
 const all = { timestamps: true, speakers: true, analysis: true, notes: true };

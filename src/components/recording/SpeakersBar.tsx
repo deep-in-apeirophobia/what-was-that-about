@@ -1,19 +1,38 @@
 import { useEffect, useState } from "react";
 import clsx from "clsx";
-import { ChevronDown, EyeOff, Merge, MoreHorizontal, Pencil, RefreshCw, Split, Trash2, Users, X } from "lucide-react";
+import {
+  ChevronDown,
+  Copy,
+  Eye,
+  EyeOff,
+  Link,
+  Merge,
+  MoreHorizontal,
+  Pencil,
+  Play,
+  RefreshCw,
+  Sparkles,
+  Split,
+  StickyNote,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
 import { api } from "../../lib/api";
 import { formatTime, pluralize } from "../../lib/format";
-import { speakerColor, speakerLabel } from "../../lib/speakers";
-import type { Speaker } from "../../lib/types";
+import { type SpeakerFilter, speakerColor, speakerLabel } from "../../lib/speakers";
+import type { Segment, Speaker } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { useLibrary } from "../../store/library";
 import { useModels } from "../../store/models";
 import { useRecording } from "../../store/recording";
+import { hasApiKey, useSettings } from "../../store/settings";
 import { toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
-import { Menu } from "../ui/Menu";
+import { Menu, type MenuEntry } from "../ui/Menu";
 import { Segmented, Spinner, Switch, inputClass } from "../ui/misc";
+import { speakerItems, type SegmentHandlers } from "./SegmentRow";
 import { cancelSpeakers, changeSpeakers, detectSpeakers } from "./actions";
 
 const STAGE_LABEL: Record<string, string> = {
@@ -29,43 +48,110 @@ export function useSpeakerModelReady(): boolean {
   return useModels((s) => s.speakerModels.some((m) => m.status === "ready"));
 }
 
-/** "Detect speakers" for a transcript without them, or the detection's progress. */
-export function DetectSpeakersButton({ recordingId, label = "Detect speakers" }: { recordingId: string; label?: string }) {
-  const progress = useLibrary((s) => s.speakerProgress[recordingId]);
-  const ready = useSpeakerModelReady();
-  if (progress) {
-    const pct = progress.stage === "embedding" ? ` ${Math.round(progress.progress * 100)}%` : "";
-    return (
-      <span className="flex items-center gap-1 text-[12px] text-muted" aria-live="polite">
-        <Spinner className="size-3.5" />
-        <span className="tabular-nums">
-          {STAGE_LABEL[progress.stage] ?? "Detecting speakers…"}
-          {pct}
-        </span>
-        <IconButton label="Stop speaker detection" size="xs" onClick={() => void cancelSpeakers(recordingId)}>
-          <X className="size-3.5" />
-        </IconButton>
-      </span>
-    );
+// ---- automatic detection
+
+const LS_REMOVED = "wwta.speakersRemoved";
+/** Recordings whose speakers the user removed: never detected again on their own. */
+function removedIds(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(LS_REMOVED) ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
   }
+}
+function markRemoved(id: string, removed: boolean) {
+  const ids = removedIds().filter((x) => x !== id);
+  if (removed) ids.push(id);
+  try {
+    localStorage.setItem(LS_REMOVED, JSON.stringify(ids.slice(-500)));
+  } catch {
+    /* ignore */
+  }
+}
+/** Tried this session, so a failing detection doesn't restart on every visit. */
+const autoTried = new Set<string>();
+
+/** Find the speakers of a transcribed recording without being asked, when the speaker model
+ *  is installed and automatic detection is on. Covers recordings transcribed before the
+ *  model was installed; new transcriptions get speakers in the same job. */
+export function useAutoDetectSpeakers(recordingId: string, ready: boolean, hasSpeakers: boolean) {
+  const auto = useSettings((s) => s.settings?.detectSpeakers ?? false);
+  const modelReady = useSpeakerModelReady();
+  const running = useLibrary((s) => !!s.speakerProgress[recordingId]);
+  useEffect(() => {
+    if (!auto || !modelReady || !ready || hasSpeakers || running || autoTried.has(recordingId)) return;
+    if (removedIds().includes(recordingId)) return;
+    autoTried.add(recordingId);
+    void api.detectSpeakers(recordingId).catch(() => {});
+  }, [auto, modelReady, ready, hasSpeakers, running, recordingId]);
+}
+
+// ---- toolbar
+
+/** "Speakers" in the transcript toolbar: opens the speakers panel; shows detection progress. */
+export function SpeakersToggle({ recordingId, count }: { recordingId: string; count: number }) {
+  const open = useRecording((s) => s.speakersPanel);
+  const setOpen = useRecording((s) => s.setSpeakersPanel);
+  const running = useLibrary((s) => !!s.speakerProgress[recordingId]);
   return (
-    <Button
-      size="sm"
-      variant="ghost"
-      icon={<Users className="size-3.5" />}
-      title={ready ? "Find who speaks when, on this computer (the transcript stays as it is)" : "Install a speaker model first"}
-      onClick={() => {
-        if (ready) void detectSpeakers(recordingId);
-        else
-          toast.info("Speaker detection needs a speaker model", "Install one from the Models page (about 25 MB, works offline).", {
-            label: "Open Models",
-            onClick: () => useApp.getState().navigate({ name: "models" }),
-          });
-      }}
+    <button
+      type="button"
+      aria-pressed={open}
+      onClick={() => setOpen(!open)}
+      title={open ? "Hide speakers" : running ? "Finding who speaks when…" : count ? "Show speakers" : "Speakers"}
+      className={clsx(
+        "inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[12px] transition-colors",
+        open ? "bg-accent-soft text-accent" : "text-muted hover:bg-hover hover:text-fg",
+      )}
     >
-      {label}
-    </Button>
+      {running ? <Spinner className="size-3.5" /> : <Users className="size-3.5" />}
+      {count > 0 && <span className="tabular-nums">{count}</span>}
+    </button>
   );
+}
+
+/** Start detection, or say how to get the model. */
+export function startDetection(recordingId: string, ready: boolean) {
+  if (ready) {
+    markRemoved(recordingId, false);
+    void detectSpeakers(recordingId);
+  } else
+    toast.info("Speaker detection needs a speaker model", "Install it from the Models page (about 30 MB, works offline).", {
+      label: "Open Models",
+      onClick: () => useApp.getState().navigate({ name: "models" }),
+    });
+}
+
+/** Detection progress with a stop button. */
+function DetectionProgress({ recordingId }: { recordingId: string }) {
+  const progress = useLibrary((s) => s.speakerProgress[recordingId]);
+  if (!progress) return null;
+  const pct = progress.stage === "embedding" ? ` ${Math.round(progress.progress * 100)}%` : "";
+  return (
+    <span className="flex items-center gap-1 text-[12px] text-muted" aria-live="polite">
+      <Spinner className="size-3.5" />
+      <span className="tabular-nums">
+        {STAGE_LABEL[progress.stage] ?? "Detecting speakers…"}
+        {pct}
+      </span>
+      <IconButton label="Stop speaker detection" size="xs" onClick={() => void cancelSpeakers(recordingId)}>
+        <X className="size-3.5" />
+      </IconButton>
+    </span>
+  );
+}
+
+// ---- naming
+
+export async function nameSpeakersWithAi(recordingId: string): Promise<void> {
+  const before = useRecording.getState().detail?.speakers ?? [];
+  const ok = await changeSpeakers(recordingId, "Couldn't name the speakers", () => api.nameSpeakers(recordingId));
+  if (!ok) return;
+  const after = useRecording.getState().detail?.speakers ?? before;
+  const named = after.filter((s) => s.aiNamed).length;
+  if (named) toast.success(`Named ${pluralize(named, "speaker")}`, "From what's said in the recording. Right-click a sentence to rename.");
+  else toast.info("No names found", "Nobody is clearly named in the recording.");
 }
 
 /** Rename a speaker; optionally remember the voice across the library. */
@@ -133,10 +219,21 @@ export function RenameSpeakerDialog({ recordingId, speaker, onClose }: { recordi
         {speaker.autoNamed && (
           <p className="text-[12px] text-faint">Named automatically because the voice matches a saved one. Clear the name if it's wrong.</p>
         )}
+        {speaker.aiNamed && (
+          <p className="flex gap-1.5 text-[12px] text-faint">
+            <Sparkles className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <span dir="auto">
+              Named by the AI from the conversation{speaker.nameReason ? `: ${speaker.nameReason}` : "."} Save to keep it, or type the
+              right name.
+            </span>
+          </p>
+        )}
       </form>
     </Dialog>
   );
 }
+
+// ---- the panel
 
 function SpeakerChip({
   recordingId,
@@ -166,13 +263,18 @@ function SpeakerChip({
         type="button"
         aria-pressed={selected}
         onClick={onToggle}
-        title={`${selected ? "Unselect" : "Select"} ${label} for the filter`}
+        title={
+          speaker.aiNamed
+            ? `Named by the AI${speaker.nameReason ? `: ${speaker.nameReason}` : ""}`
+            : `${selected ? "Show everyone" : `Show only ${label}`}`
+        }
         className="flex h-full items-center gap-1.5 rounded-s-full ps-2.5 pe-1.5"
       >
         <span className="size-2.5 shrink-0 rounded-full" style={{ background: speakerColor(speaker.id) }} aria-hidden />
         <span dir="auto" className={clsx("max-w-[11rem] truncate font-fa", selected && "font-medium")}>
           {label}
         </span>
+        {speaker.aiNamed && <Sparkles className="size-3 shrink-0 text-faint" aria-label="named by the AI" />}
         <span className="text-[11px] text-faint tabular-nums">{formatTime(speaker.speechSec)}</span>
       </button>
       <Menu
@@ -196,7 +298,7 @@ function SpeakerChip({
             disabled: speaker.segmentCount < 2,
             onSelect: () => void changeSpeakers(recordingId, "Couldn't split the speaker", () => api.splitSpeaker(recordingId, speaker.id)),
           },
-          ...(others.length ? [{ heading: "Merge into" } as const] : []),
+          ...(others.length ? [{ heading: "Same person as" } as const] : []),
           ...others.map((o) => ({
             key: `merge-${o.id}`,
             label: speakerLabel(o),
@@ -210,30 +312,59 @@ function SpeakerChip({
   );
 }
 
-/** Speakers of the open recording: filter chips, count, rename/merge/split. */
-export function SpeakersBar({ recordingId, speakers }: { recordingId: string; speakers: Speaker[] }) {
+/** The speakers panel (opened from the toolbar): chips, count, detect again, AI names. */
+export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; speakers: Speaker[] }) {
   const filter = useRecording((s) => s.speakerFilter);
   const setFilter = useRecording((s) => s.setSpeakerFilter);
-  const skipHidden = useRecording((s) => s.skipHidden);
-  const setSkipHidden = useRecording((s) => s.setSkipHidden);
   const running = useLibrary((s) => !!s.speakerProgress[recordingId]);
+  const modelReady = useSpeakerModelReady();
+  const aiReady = useSettings((s) => hasApiKey(s.settings));
   const [renaming, setRenaming] = useState<Speaker | null>(null);
+  const [naming, setNaming] = useState(false);
   const visible = speakers.filter((s) => s.segmentCount > 0);
   const ids = filter?.ids ?? [];
-  const mode = filter?.mode ?? "only";
 
+  // a chip click shows only that speaker; more chips add to it
   const toggle = (id: number) => {
     const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
-    setFilter({ mode, ids: next });
+    setFilter({ mode: filter?.mode ?? "only", ids: next });
   };
   const setCount = (count: number | null) =>
     void changeSpeakers(recordingId, "Couldn't change the number of speakers", () => api.setSpeakerCount(recordingId, count));
+  const nameWithAi = async () => {
+    setNaming(true);
+    await nameSpeakersWithAi(recordingId);
+    setNaming(false);
+  };
+
+  if (!visible.length)
+    return (
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-2 text-[12.5px] text-muted">
+        <Users className="size-3.5 shrink-0 text-faint" aria-hidden />
+        {running ? (
+          <DetectionProgress recordingId={recordingId} />
+        ) : modelReady ? (
+          <>
+            <span>Find out who speaks when. It runs on this computer and takes a few seconds.</span>
+            <Button size="sm" variant="ghost" className="ms-auto" onClick={() => startDetection(recordingId, true)}>
+              Detect speakers
+            </Button>
+          </>
+        ) : (
+          <>
+            <span>Telling speakers apart needs the speaker model (about 30 MB, works offline).</span>
+            <Button size="sm" variant="ghost" className="ms-auto" onClick={() => useApp.getState().navigate({ name: "models" })}>
+              Open Models
+            </Button>
+          </>
+        )}
+      </div>
+    );
 
   return (
     <div className="border-b border-line bg-surface px-4 py-2">
       {/* wraps instead of scrolling: a scroll container would clip the chips' menus */}
       <div className="flex flex-wrap items-center gap-1.5">
-        <Users className="size-3.5 shrink-0 text-faint" aria-hidden />
         {visible.map((s) => (
           <SpeakerChip
             key={s.id}
@@ -247,7 +378,7 @@ export function SpeakersBar({ recordingId, speakers }: { recordingId: string; sp
         ))}
         <div className="ms-auto flex shrink-0 items-center gap-1 ps-2">
           {running ? (
-            <DetectSpeakersButton recordingId={recordingId} />
+            <DetectionProgress recordingId={recordingId} />
           ) : (
             <Menu
               align="end"
@@ -272,17 +403,25 @@ export function SpeakersBar({ recordingId, speakers }: { recordingId: string; sp
             align="end"
             trigger={(p) => (
               <IconButton {...p} label="More speaker actions" size="sm">
-                <MoreHorizontal className="size-4" />
+                {naming ? <Spinner className="size-3.5" /> : <MoreHorizontal className="size-4" />}
               </IconButton>
             )}
             items={[
+              {
+                key: "name",
+                label: "Name speakers with AI",
+                hint: aiReady ? undefined : "needs a key",
+                icon: <Sparkles />,
+                disabled: running || naming || !aiReady,
+                onSelect: () => void nameWithAi(),
+              },
               {
                 key: "detect",
                 label: "Detect again",
                 hint: "keeps names",
                 icon: <RefreshCw />,
                 disabled: running,
-                onSelect: () => void detectSpeakers(recordingId),
+                onSelect: () => startDetection(recordingId, modelReady),
               },
               {
                 key: "clear",
@@ -290,34 +429,111 @@ export function SpeakersBar({ recordingId, speakers }: { recordingId: string; sp
                 icon: <Trash2 />,
                 danger: true,
                 disabled: running,
-                onSelect: () => void changeSpeakers(recordingId, "Couldn't remove the speakers", () => api.clearSpeakers(recordingId)),
+                onSelect: () =>
+                  void changeSpeakers(recordingId, "Couldn't remove the speakers", () => api.clearSpeakers(recordingId)).then(
+                    (ok) => ok && markRemoved(recordingId, true),
+                  ),
               },
             ]}
           />
         </div>
       </div>
-      {ids.length > 0 && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-muted">
-          <Segmented
-            size="sm"
-            label="Filter"
-            value={mode}
-            onChange={(m) => setFilter({ mode: m, ids })}
-            options={[
-              { value: "only", label: "Show only these" },
-              { value: "hide", label: <span className="inline-flex items-center gap-1"><EyeOff className="size-3" /> Hide these</span> },
-            ]}
-          />
-          <label className="flex items-center gap-1.5">
-            <Switch checked={skipHidden} onChange={setSkipHidden} label="Play only the sentences shown" />
-            Play only what's shown
-          </label>
-          <button type="button" onClick={() => setFilter(null)} className="ms-auto rounded px-1.5 py-0.5 hover:bg-hover hover:text-fg">
-            Show everyone
-          </button>
-        </div>
-      )}
       <RenameSpeakerDialog recordingId={recordingId} speaker={renaming} onClose={() => setRenaming(null)} />
     </div>
   );
+}
+
+/** What the speaker filter does, shown whenever it's on (also with the panel closed). */
+export function SpeakerFilterBar({ speakers }: { speakers: Speaker[] }) {
+  const filter = useRecording((s) => s.speakerFilter);
+  const setFilter = useRecording((s) => s.setSpeakerFilter);
+  const skipHidden = useRecording((s) => s.skipHidden);
+  const setSkipHidden = useRecording((s) => s.setSkipHidden);
+  if (!filter) return null;
+  const names = filter.ids.map((id) => speakers.find((s) => s.id === id)).filter((s): s is Speaker => !!s);
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft/40 px-4 py-1.5 text-[12px] text-muted">
+      <Segmented
+        size="sm"
+        label="Filter"
+        value={filter.mode}
+        onChange={(m) => setFilter({ mode: m, ids: filter.ids })}
+        options={[
+          { value: "only", label: "Only" },
+          { value: "hide", label: "Hiding" },
+        ]}
+      />
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        {names.map((s) => (
+          <span key={s.id} className="inline-flex items-center gap-1">
+            <span className="size-2 shrink-0 rounded-full" style={{ background: speakerColor(s.id) }} aria-hidden />
+            <span dir="auto" className="font-fa text-fg">
+              {speakerLabel(s)}
+            </span>
+          </span>
+        ))}
+      </span>
+      <label className="ms-auto flex items-center gap-1.5">
+        <Switch checked={skipHidden} onChange={setSkipHidden} label="Play only the sentences shown" />
+        Play only what's shown
+      </label>
+      <button type="button" onClick={() => setFilter(null)} className="rounded px-1.5 py-0.5 hover:bg-hover hover:text-fg">
+        Show everyone
+      </button>
+    </div>
+  );
+}
+
+// ---- right-click on a sentence
+
+interface SentenceMenuArgs {
+  seg: Segment;
+  speakers: Speaker[];
+  filter: SpeakerFilter | null;
+  handlers: SegmentHandlers;
+  edit: () => void;
+  rename: (s: Speaker) => void;
+  detect: (() => void) | null;
+}
+
+/** The menu of a right-clicked sentence: its actions, then who said it (filter, rename,
+ *  reassign). */
+export function sentenceMenu({ seg, speakers, filter, handlers, edit, rename, detect }: SentenceMenuArgs): MenuEntry[] {
+  const setFilter = useRecording.getState().setSpeakerFilter;
+  const items: MenuEntry[] = [
+    { key: "play", label: "Play from here", icon: <Play />, onSelect: () => handlers.play(seg) },
+    { key: "copy", label: "Copy", icon: <Copy />, onSelect: () => handlers.copy(seg) },
+    { key: "link", label: "Copy link to this moment", icon: <Link />, onSelect: () => handlers.copyLink(seg) },
+    { key: "note", label: "Add note", icon: <StickyNote />, onSelect: () => handlers.addNote(seg) },
+    { key: "edit", label: "Edit text", icon: <Pencil />, onSelect: edit },
+  ];
+  const speaker = seg.speaker != null ? speakers.find((s) => s.id === seg.speaker) : undefined;
+  if (speaker) {
+    const label = speakerLabel(speaker);
+    const onlyThis = filter?.mode === "only" && filter.ids.length === 1 && filter.ids[0] === speaker.id;
+    items.push("separator", { heading: label });
+    if (!onlyThis)
+      items.push({
+        key: "only",
+        label: `Show only ${label}`,
+        icon: <Eye />,
+        onSelect: () => setFilter({ mode: "only", ids: [speaker.id] }),
+      });
+    items.push({
+      key: "hide",
+      label: `Hide ${label}`,
+      icon: <EyeOff />,
+      onSelect: () =>
+        setFilter(
+          filter?.mode === "hide"
+            ? { mode: "hide", ids: [...new Set([...filter.ids, speaker.id])] }
+            : { mode: "hide", ids: [speaker.id] },
+        ),
+    });
+    if (filter) items.push({ key: "everyone", label: "Show everyone", icon: <Users />, onSelect: () => setFilter(null) });
+    items.push({ key: "rename", label: `Rename ${label}…`, icon: <Pencil />, onSelect: () => rename(speaker) });
+  }
+  if (speakers.length) items.push("separator", ...speakerItems(seg, speakers, handlers));
+  else if (detect) items.push("separator", { key: "detect", label: "Detect speakers", icon: <Users />, onSelect: detect });
+  return items;
 }

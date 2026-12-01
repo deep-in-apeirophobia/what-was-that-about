@@ -14,7 +14,8 @@ import { Button, IconButton } from "../ui/Button";
 import { ConfirmDialog } from "../ui/Dialog";
 import { Menu } from "../ui/Menu";
 import { StatusBadge, isRunning } from "../RecordingStatus";
-import { analyzeRecording, cancelTranscription, enableSemanticSearch, revertTranscriptFixes } from "./actions";
+import { cancelTranscription, enableSemanticSearch, revertTranscriptFixes } from "./actions";
+import { AnalyzeButton } from "./AnalyzeButton";
 import { ExportDialog } from "./ExportDialog";
 import { TranscribeButton } from "./TranscribeControls";
 
@@ -87,7 +88,6 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
   const fixing = useLibrary((s) => !!s.fixing[recording.id]);
   const models = useModels((s) => s.models);
   const settings = useSettings((s) => s.settings);
-  const [analyzing, setAnalyzing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState(false);
@@ -159,22 +159,7 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
           ) : recording.status !== "needsDecode" && recording.status !== "new" ? (
             <TranscribeButton recording={recording} />
           ) : null}
-          {ready && (
-            <Button
-              variant={analysis ? "secondary" : "primary"}
-              icon={<Sparkles className="size-3.5" />}
-              loading={analyzing}
-              disabled={!keyOk}
-              title={keyOk ? "Summary, chapters and topics" : "Add an OpenRouter key in Settings first"}
-              onClick={async () => {
-                setAnalyzing(true);
-                await analyzeRecording(recording.id);
-                setAnalyzing(false);
-              }}
-            >
-              {analysis ? "Re-analyze" : "Analyze with AI"}
-            </Button>
-          )}
+          {ready && <AnalyzeButton detail={detail} />}
           <Button icon={<Download className="size-3.5" />} disabled={!ready} onClick={() => setExporting(true)}>
             Export
           </Button>

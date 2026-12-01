@@ -201,6 +201,7 @@ pub fn run() {
             commands::split_speaker,
             commands::set_segment_speaker,
             commands::rename_speaker,
+            commands::name_speakers,
             commands::clear_speakers,
             commands::list_speaker_profiles,
             commands::rename_speaker_profile,
