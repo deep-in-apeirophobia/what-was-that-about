@@ -10,8 +10,9 @@ export interface MenuItem {
   icon?: ReactNode;
   hint?: ReactNode;
   checked?: boolean;
-  /** One choice among the group (announced as a radio) rather than an independent toggle. */
-  radio?: boolean;
+  /** With `checked`: an independent toggle in a multi-select list (a checkbox). Otherwise a
+   *  checked row is one choice among its menu (a radio). */
+  multi?: boolean;
   disabled?: boolean;
   danger?: boolean;
   /** Leave the menu open after selecting (multi-select lists). */
@@ -188,7 +189,7 @@ export function MenuRow({ item, onSelect }: { item: Omit<MenuItem, "key" | "onSe
   return (
     <button
       type="button"
-      role={item.checked === undefined ? "menuitem" : item.radio ? "menuitemradio" : "menuitemcheckbox"}
+      role={item.checked === undefined ? "menuitem" : item.multi ? "menuitemcheckbox" : "menuitemradio"}
       aria-checked={item.checked}
       // a menu opens on its current choice
       data-autofocus={item.checked ? "" : undefined}

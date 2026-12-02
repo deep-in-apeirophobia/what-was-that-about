@@ -19,6 +19,7 @@ import { formatBytes, useUpdates } from "../store/updates";
 import { Button, IconButton } from "../components/ui/Button";
 import { ConfirmDialog } from "../components/ui/Dialog";
 import { DisclosureChevron } from "../components/ui/Disclosure";
+import { SelectMenu } from "../components/ui/SelectMenu";
 import { Badge, Segmented, Spinner, Switch, inputClass } from "../components/ui/misc";
 
 const QUICK_PICKS = ["deepseek/deepseek-v4-flash", "openai/gpt-6-luna", "anthropic/claude-haiku-5.5"];
@@ -645,23 +646,24 @@ export function SettingsView() {
               htmlFor="default-model"
               description="Used for new transcriptions and voice messages in this language. “Automatic” picks the most accurate installed model that runs faster than real time here."
             >
-              <select
+              <SelectMenu
                 id="default-model"
+                align="end"
+                ariaLabel="Default speech model"
                 value={installedForLanguage.some((m) => m.id === settings.defaultModelId) ? settings.defaultModelId : ""}
-                onChange={(e) => void update({ defaultModelId: e.target.value })}
-                className={clsx(inputClass, "w-60")}
-              >
-                <option value="">Automatic{autoModel ? ` (${autoModel.name})` : ` (no ${languageName(settings.transcriptionLanguage)} model installed)`}</option>
-                {installedForLanguage.length > 0 && (
-                  <optgroup label={`Installed · ${languageName(settings.transcriptionLanguage)}`}>
-                    {installedForLanguage.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
+                onChange={(defaultModelId) => void update({ defaultModelId })}
+                options={[
+                  {
+                    value: "",
+                    label: `Automatic${autoModel ? ` (${autoModel.name})` : ` (no ${languageName(settings.transcriptionLanguage)} model installed)`}`,
+                  },
+                  ...installedForLanguage.map((m) => ({
+                    value: m.id,
+                    label: m.name,
+                    group: `Installed · ${languageName(settings.transcriptionLanguage)}`,
+                  })),
+                ]}
+              />
             </Row>
             <Row
               label="Use GPU"
@@ -691,7 +693,7 @@ export function SettingsView() {
 
           <Section
             title="Speakers"
-            description="Who speaks when, found on this computer from the voices in a recording. Needs a speaker model (Models page)."
+            description="Who speaks when, found on this computer from the voices in a recording. Needs a speaker model (Settings → Speech models)."
           >
             <Row label="Detect speakers after transcribing" description="Adds a few seconds per hour of audio. You can also detect them later from the transcript.">
               <Switch
@@ -702,19 +704,14 @@ export function SettingsView() {
             </Row>
             {speakerModels.length > 1 && (
               <Row label="Speaker model" htmlFor="speaker-model">
-                <select
+                <SelectMenu
                   id="speaker-model"
+                  align="end"
+                  ariaLabel="Speaker model"
                   value={settings.speakerModelId}
-                  onChange={(e) => void update({ speakerModelId: e.target.value })}
-                  className={clsx(inputClass, "w-60")}
-                >
-                  {speakerModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                      {m.status === "ready" ? "" : " (not installed)"}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(speakerModelId) => void update({ speakerModelId })}
+                  options={speakerModels.map((m) => ({ value: m.id, label: `${m.name}${m.status === "ready" ? "" : " (not installed)"}` }))}
+                />
               </Row>
             )}
             <Row label="Saved voices" description="People you named. They are recognized in other recordings and can be asked about in Ask your library.">

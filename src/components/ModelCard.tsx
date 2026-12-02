@@ -119,13 +119,15 @@ export function estimateText(e: ModelEstimate): string {
 export function EstimateLine({ estimate }: { estimate: ModelEstimate | null }) {
   if (!estimate) return null;
   const tone = borderline(estimate) ? "warn" : FIT_TONE[estimate.fit];
+  // only a speed that's a problem gets a color; "fast" is the normal case
   return (
-    <div className={clsx("flex items-start gap-1.5 text-[12.5px]", { ok: "text-ok", warn: "text-warn", danger: "text-danger" }[tone])}>
+    <div className={clsx("flex items-start gap-1.5 text-[12.5px]", { ok: "text-muted", warn: "text-warn", danger: "text-danger" }[tone])}>
       <Gauge className="mt-0.5 size-3.5 shrink-0" />
       <span>
         {estimateText(estimate)}
-        {estimate.fit !== "unavailable" && estimate.fit !== "tooBig" && (
-          <span className="text-faint">{estimate.measured ? " · measured on this computer" : " · estimate"}</span>
+        {/* estimates are explained once, in the page intro; a measurement is worth saying */}
+        {estimate.measured && estimate.fit !== "unavailable" && estimate.fit !== "tooBig" && (
+          <span className="text-faint"> · measured on this computer</span>
         )}
         {estimate.note && estimate.fit !== "unavailable" && estimate.fit !== "tooBig" && <span className="text-faint"> · {estimate.note}</span>}
       </span>

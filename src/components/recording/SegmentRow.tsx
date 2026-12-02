@@ -359,6 +359,7 @@ function SegmentRowImpl({
             "text-start text-[11.5px] tabular-nums transition-opacity",
             active ? "font-medium text-accent" : "text-faint",
             !editing && "group-focus-within:opacity-0 group-hover:opacity-0 in-[[data-selecting]]:opacity-100",
+            menuOpen && "opacity-0",
           )}
           aria-label={`Play from ${formatTime(seg.start)}`}
           tabIndex={-1}
@@ -373,6 +374,8 @@ function SegmentRowImpl({
             className={clsx(
               "pointer-events-none absolute -top-[7px] flex items-center rounded-lg border border-line bg-surface opacity-0 shadow-card transition-opacity",
               "z-[1] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 in-[[data-selecting]]:hidden",
+              // the open menu hangs from these actions, so they stay while it's open
+              menuOpen && "pointer-events-auto opacity-100",
               rtl ? "right-0" : "left-0",
             )}
           >

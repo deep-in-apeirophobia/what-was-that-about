@@ -119,7 +119,7 @@ export function startDetection(recordingId: string, ready: boolean) {
     markRemoved(recordingId, false);
     void detectSpeakers(recordingId);
   } else
-    toast.info("Speaker detection needs a speaker model", "Install it from the Models page (about 30 MB, works offline).", {
+    toast.info("Speaker detection needs a speaker model", "Install it from Settings → Speech models (about 30 MB, works offline).", {
       label: "Open Models",
       onClick: () => useApp.getState().navigate({ name: "models" }),
     });

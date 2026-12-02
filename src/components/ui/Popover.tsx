@@ -60,7 +60,9 @@ export function typeAhead(e: React.KeyboardEvent, root: HTMLElement | null, sele
   const from = typed.length === 1 ? start + 1 : Math.max(start, 0);
   for (let k = 0; k < els.length; k++) {
     const el = els[(from + k) % els.length];
-    if ((el.textContent ?? "").trim().toLowerCase().startsWith(typed)) {
+    // "Persian · فارسی" matches typing either name
+    const parts = (el.textContent ?? "").toLowerCase().split("·").map((t) => t.trim());
+    if (parts.some((t) => t.startsWith(typed))) {
       e.preventDefault();
       el.focus();
       return;
@@ -85,6 +87,8 @@ export function Popover({
   const [open, setOpenState] = useState(false);
   // the side the panel opens toward: as asked, unless the window has no room there
   const [side_, setSide] = useState(align);
+  // and up or down the same way
+  const [vside, setVside] = useState(side);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -128,13 +132,21 @@ export function Popover({
   }, [open]);
 
   useLayoutEffect(() => {
-    if (!open || !panel.current || !root.current) return setSide(align);
+    if (!open || !panel.current || !root.current) {
+      setSide(align);
+      setVside(side);
+      return;
+    }
     const w = panel.current.offsetWidth;
+    const h = panel.current.offsetHeight;
     const r = root.current.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom - 8;
+    const above = r.top - 8;
+    setVside(side === "bottom" ? (h <= below || below >= above ? "bottom" : "top") : h <= above || above >= below ? "top" : "bottom");
     const fitsStart = r.left + w <= window.innerWidth - 8;
     const fitsEnd = r.right - w >= 8;
     setSide(align === "start" ? (fitsStart || !fitsEnd ? "start" : "end") : fitsEnd || !fitsStart ? "end" : "start");
-  }, [open, align]);
+  }, [open, align, side]);
 
   return (
     <div ref={root} className={clsx("relative inline-flex", className)}>
@@ -157,7 +169,7 @@ export function Popover({
           className={clsx(
             "absolute z-40 rounded-lg border border-line bg-surface p-1 shadow-pop animate-pop-in",
             side_ === "end" ? "right-0" : "left-0",
-            side === "bottom" ? "top-full mt-1" : "bottom-full mb-1",
+            vside === "bottom" ? "top-full mt-1" : "bottom-full mb-1",
             panelClassName,
           )}
         >
