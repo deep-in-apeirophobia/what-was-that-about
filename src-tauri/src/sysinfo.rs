@@ -78,6 +78,14 @@ pub fn total_memory() -> u64 {
 }
 
 static HARDWARE: OnceLock<wwta_core::hardware::Hardware> = OnceLock::new();
+/// The CPU score came from the cache or was measured while idle (and cached).
+static SCORE_RELIABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether `hardware`'s CPU score can be trusted beyond this session: false when it was
+/// measured while a transcription competed for the CPU.
+pub fn score_reliable() -> bool {
+    SCORE_RELIABLE.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// This computer's hardware for speed estimates. The CPU benchmark (about half a second at
 /// full load) runs once per app version and CPU, the first time something needs estimates;
@@ -101,6 +109,9 @@ pub fn hardware(
                 .filter(|v| v["key"].as_str() == Some(key.as_str()))
                 .and_then(|v| v["cpuScore"].as_f64())
                 .map(|s| s as f32);
+            if cached.is_some() {
+                SCORE_RELIABLE.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             let cpu_score = cached.unwrap_or_else(|| {
                 let busy_before = busy();
                 // Best of three short runs, so a moment of other load (the UI starting, a
@@ -114,6 +125,7 @@ pub fn hardware(
                     })
                     .fold(0f32, f32::max);
                 if !busy_before && !busy() {
+                    SCORE_RELIABLE.store(true, std::sync::atomic::Ordering::Relaxed);
                     let _ = std::fs::write(
                         &path,
                         serde_json::json!({ "key": key, "cpuScore": s }).to_string(),

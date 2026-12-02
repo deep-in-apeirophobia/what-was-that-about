@@ -145,7 +145,15 @@ fn cpu_name_raw() -> Option<String> {
 /// Rough speed of a GPU relative to the reference RTX 3070 Laptop GPU when running whisper.cpp
 /// (Vulkan/Metal), from its name, then its class and memory.
 pub fn gpu_factor(gpu: &GpuDevice) -> f32 {
-    let n = gpu.name.to_lowercase();
+    // "Intel(R) Iris(R) Xe Graphics" on Windows: compare without the trademark marks
+    let n = gpu
+        .name
+        .to_lowercase()
+        .replace("(r)", "")
+        .replace("(tm)", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     let discrete = gpu.description.contains("discrete");
     let gb = gpu.memory_bytes.unwrap_or(0) as f32 / 1e9;
     let num = |prefix: &str| -> Option<u32> {
@@ -342,9 +350,8 @@ pub fn estimate(
     let use_gpu = setup.use_gpu;
     let perf = &spec.perf;
     // the same rule as the Whisper loader: weights plus buffers take ~1.5× the file
-    let gpu_need = perf
-        .mem_bytes
-        .max(installed_bytes.map(|b| b * 3 / 2).unwrap_or(0));
+    // the Whisper loader's rule for an installed file; the catalog figure before install
+    let gpu_need = installed_bytes.map(|b| b * 3 / 2).unwrap_or(perf.mem_bytes);
     // fewer threads than the benchmark used: proportionally slower (more: no faster)
     let cpu_speed = perf.cpu_speed
         * hw.cpu_factor()
@@ -473,6 +480,8 @@ mod tests {
         assert!(gpu_factor(&gpu("NVIDIA GeForce RTX 4090", true, 24)) > 2.0);
         assert!(gpu_factor(&gpu("AMD Radeon(TM) Graphics", false, 2)) < 0.15);
         assert!(gpu_factor(&gpu("Intel(R) UHD Graphics 620", false, 2)) < 0.15);
+        let xe = gpu_factor(&gpu("Intel(R) Iris(R) Xe Graphics", false, 8));
+        assert!((0.15..0.25).contains(&xe), "{xe}");
         assert!(gpu_factor(&gpu("Apple M3 Max", false, 48)) > 1.0);
     }
 

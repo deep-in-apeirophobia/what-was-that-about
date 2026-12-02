@@ -123,14 +123,27 @@ export function effectiveOptions(
 
 /** Scripts the PDF's font (Vazirmatn: Persian, Arabic, Latin) lacks entirely; the export refuses
  *  them too. Keep in sync with `unsupported_script` in crates/wwta-core/src/export/pdf.rs. */
-const PDF_UNSUPPORTED = /[\u0370-\u03ff\u0400-\u04ff\u0530-\u05ff\u0900-\u0dff\u10a0-\u10ff\u0e00-\u0eff\u1100-\u11ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
+const PDF_UNSUPPORTED = /[\u0370-\u03ff\u0400-\u04ff\u0530-\u05ff\u0900-\u0dff\u10a0-\u10ff\u0e00-\u0eff\u0f00-\u0fff\u1000-\u109f\u1200-\u137f\u1780-\u17ff\u1100-\u11ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
 
-/** Why `format` can't be used for a document with these `texts`, if it can't. */
+const LETTER = /\p{L}/u;
+
+/**
+ * Why `format` can't be used for a document with these `texts`, if it can't: a PDF when more
+ * than 5% of the letters are in scripts its font lacks (a transcript in that script; a stray
+ * "π" or foreign name prints as boxes). Same rule as `unsupported_char` in export/pdf.rs.
+ */
 export function formatBlocker(format: ExportFormat, texts: readonly string[]): string | null {
-  if (format === "pdf" && texts.some((t) => PDF_UNSUPPORTED.test(t))) {
-    return "Not for this script yet; use Word";
+  if (format !== "pdf") return null;
+  let letters = 0;
+  let missing = 0;
+  for (const t of texts) {
+    for (const ch of t) {
+      if (!LETTER.test(ch)) continue;
+      letters++;
+      if (PDF_UNSUPPORTED.test(ch)) missing++;
+    }
   }
-  return null;
+  return missing * 20 > letters ? "Not for this script yet; use Word" : null;
 }
 
 const RTL_CHAR = /[֐-ࣿיִ-﷿ﹰ-ﻼ]/;
@@ -169,18 +182,18 @@ function runsDir(runs: ExportRun[], fallback: "rtl" | "ltr"): "rtl" | "ltr" {
 export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetail; open: boolean; onClose: () => void }) {
   const { recording } = detail;
   const [{ format: savedFormat, options }, setSaved] = useState<Saved>(loadSaved);
-  // everything the PDF may contain: title, transcript, speaker names, notes, AI analysis
-  const pdfBlocked = useMemo(
-    () =>
-      formatBlocker("pdf", [
-        recording.title,
-        ...detail.segments.map((s) => s.text),
-        JSON.stringify(detail.speakers),
-        JSON.stringify(detail.notes),
-        JSON.stringify(detail.analysis),
-      ]),
-    [recording.title, detail.segments, detail.speakers, detail.notes, detail.analysis],
-  );
+  // what a PDF would contain with the chosen options: title, transcript, and the speaker names,
+  // notes and AI analysis only when included
+  const pdfBlocked = useMemo(() => {
+    const inc = effectiveOptions("pdf", options, detail);
+    return formatBlocker("pdf", [
+      recording.title,
+      ...detail.segments.map((s) => s.text),
+      inc.speakers ? JSON.stringify(detail.speakers) : "",
+      inc.notes ? JSON.stringify(detail.notes) : "",
+      inc.analysis ? JSON.stringify(detail.analysis) : "",
+    ]);
+  }, [recording.title, options, detail]);
   // a saved PDF choice falls back to Word for a transcript PDF can't show (without changing it)
   const format: ExportFormat = savedFormat === "pdf" && pdfBlocked ? "docx" : savedFormat;
   const [preview, setPreview] = useState<ExportPreview | null>(null);

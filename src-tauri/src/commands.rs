@@ -209,6 +209,10 @@ pub async fn send_hardware_profile(app: AppHandle) -> CmdResult<()> {
         let hw = crate::sysinfo::hardware(&state.paths.data, || {
             state.worker.current.lock().unwrap().is_some()
         });
+        // a score measured during a transcription is skewed: send next launch instead
+        if !crate::sysinfo::score_reliable() {
+            return;
+        }
         let key = crate::sysinfo::hardware_key(hw.cpu_name.as_deref(), hw.cpu_threads);
         let marker = state.paths.data.join("hardware-profile.json");
         let sent = std::fs::read(&marker)

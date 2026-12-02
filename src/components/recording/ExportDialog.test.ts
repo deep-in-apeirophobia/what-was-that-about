@@ -56,6 +56,8 @@ describe("formatBlocker", () => {
     expect(formatBlocker("pdf", ["سلام دنیا", "Hello, world."])).toBeNull();
     // symbols and emoji (e.g. in AI summaries) don't block it
     expect(formatBlocker("pdf", ["خلاصه → نکته ✓ ✅"])).toBeNull();
+    // a stray foreign letter or name doesn't either
+    expect(formatBlocker("pdf", ["مساحت دایره برابر است با π ضرب در مربع شعاع آن"])).toBeNull();
     expect(formatBlocker("pdf", ["今天天气很好。"])).toMatch(/Word/);
     expect(formatBlocker("pdf", ["こんにちは"])).toMatch(/Word/);
     expect(formatBlocker("pdf", ["שלום"])).toMatch(/Word/);

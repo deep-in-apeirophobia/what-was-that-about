@@ -519,6 +519,10 @@ fn unsupported_script(c: char) -> bool {
         | 0x0900..=0x0DFF // Indic scripts
         | 0x10A0..=0x10FF // Georgian
         | 0x0E00..=0x0EFF // Thai, Lao
+        | 0x0F00..=0x0FFF // Tibetan
+        | 0x1000..=0x109F // Myanmar
+        | 0x1200..=0x137F // Ethiopic
+        | 0x1780..=0x17FF // Khmer
         | 0x1100..=0x11FF // Hangul jamo
         | 0x3040..=0x30FF // kana
         | 0x3400..=0x4DBF // Han extension A
@@ -528,12 +532,24 @@ fn unsupported_script(c: char) -> bool {
     )
 }
 
-/// A character of a script the bundled font can't draw (see `unsupported_script`).
+/// A character of a script the bundled font can't draw (see `unsupported_script`), when such
+/// letters make up more than 5% of the document's letters: a transcript in that script. A
+/// stray "π" or foreign name shows as boxes, as before. Same rule as `formatBlocker` in
+/// src/components/recording/ExportDialog.tsx.
 pub fn unsupported_char(doc: &Doc) -> Option<char> {
     let face = Face::from_slice(REGULAR, 0)?;
-    doc_texts(doc)
-        .flat_map(str::chars)
-        .find(|&c| unsupported_script(c) && face.glyph_index(c).is_none())
+    let (mut letters, mut missing, mut first) = (0usize, 0usize, None);
+    for c in doc_texts(doc).flat_map(str::chars) {
+        if !c.is_alphabetic() {
+            continue;
+        }
+        letters += 1;
+        if unsupported_script(c) && face.glyph_index(c).is_none() {
+            missing += 1;
+            first.get_or_insert(c);
+        }
+    }
+    (missing * 20 > letters).then_some(first).flatten()
 }
 
 pub fn write(doc: &Doc) -> anyhow::Result<Vec<u8>> {
@@ -621,8 +637,12 @@ mod tests {
         assert_eq!(unsupported_char(&doc("سلام دنیا، hello world 123.")), None);
         assert_eq!(unsupported_char(&doc("می\u{200c}شود")), None);
         assert_eq!(unsupported_char(&doc("Hello 你好")), Some('你'));
-        // stray symbols and emoji (e.g. in AI summaries) don't block a Persian PDF
+        // stray symbols, emoji and the odd foreign letter don't block a Persian PDF
         assert_eq!(unsupported_char(&doc("خلاصه → نکته ✓ ✅")), None);
+        assert_eq!(
+            unsupported_char(&doc("مساحت دایره برابر است با π ضرب در مربع شعاع آن")),
+            None
+        );
         assert_eq!(unsupported_char(&doc("こんにちは")), Some('こ'));
         assert_eq!(unsupported_char(&doc("שלום")), Some('ש'));
         let err = write(&doc("你好")).unwrap_err().to_string();

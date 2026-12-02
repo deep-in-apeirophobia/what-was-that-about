@@ -367,11 +367,13 @@ pub fn default_model(state: &AppState) -> Option<&'static str> {
 }
 
 fn load(spec: &ModelSpec, file: &Path, opts: &TranscribeOptions) -> Result<LoadedEngine> {
+    // before loading: a default change while it loads must leave this engine stale
+    let defaults_rev = DEFAULTS_REV.load(Ordering::Relaxed);
     let engine = asr::load_engine(spec, file, opts)?;
     log::info!("loaded {} on {}", spec.name, engine.device());
     Ok(LoadedEngine {
         key: engine_key(spec, file, opts),
-        defaults_rev: DEFAULTS_REV.load(Ordering::Relaxed),
+        defaults_rev,
         model_id: spec.id,
         kind: spec.engine,
         engine,
@@ -640,6 +642,10 @@ fn run_job(
         );
         *cache = Some(load(&spec, &model_file, &opts)?);
         model_load_ms = Some(load_started.elapsed().as_millis() as u64);
+    } else if let Some(c) = cache.as_mut() {
+        // reused for this job, which chose it under the current defaults (as the default or a
+        // pick from the Transcribe menu), so it's current for voice messages again
+        c.defaults_rev = DEFAULTS_REV.load(Ordering::Relaxed);
     }
     let engine = &mut cache.as_mut().unwrap().engine;
     let device = engine.device();
