@@ -38,7 +38,8 @@ function sortRecordings(list: Recording[], sort: Sort): Recording[] {
 function TagChips({ tags, max = 3 }: { tags: string[]; max?: number }) {
   if (!tags.length) return null;
   return (
-    <div className="flex flex-wrap gap-1">
+    // dir="auto": Persian tags start on the right, like the card's title.
+    <div className="flex flex-wrap gap-1" dir="auto">
       {tags.slice(0, max).map((t) => (
         <span key={t} className="rounded-md bg-sunken px-1.5 py-0.5 text-[11.5px] text-muted" dir="auto">
           {t}
@@ -90,7 +91,8 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
     <button
       type="button"
       onClick={() => openRecording(r.id)}
-      className="group flex h-full flex-col rounded-xl border border-line bg-surface p-4 text-left shadow-card transition-[border-color,transform] hover:-translate-y-px hover:border-line-strong"
+      // text-start: Persian titles and summaries start on the right, as they read in the recording.
+      className="group flex h-full flex-col rounded-xl border border-line bg-surface p-4 text-start shadow-card transition-[border-color,transform] hover:-translate-y-px hover:border-line-strong"
     >
       <div className="line-clamp-2 text-[14px] leading-snug font-semibold" dir="auto">
         {r.title}

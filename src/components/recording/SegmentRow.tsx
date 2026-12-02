@@ -235,21 +235,82 @@ function SegmentRowImpl({
       )}
     >
       {notes && <NoteMarkers notes={notes} />}
-      <div className="mt-[0.55em] flex h-fit w-11 shrink-0 flex-col items-start gap-1">
+      {/* The gutter holds everything about the sentence that isn't its text: the time (with a
+          play glyph on hover, since clicking plays) and, on hover or focus, its actions. Nothing
+          floats over the words. */}
+      <div className="relative mt-[0.55em] flex h-fit w-14 shrink-0 flex-col items-start gap-1">
         <button
           type="button"
           onClick={() => handlers.play(seg)}
           className={clsx(
-            "text-start text-[11.5px] tabular-nums transition-colors",
-            active ? "font-medium text-accent" : "text-faint hover:text-accent",
+            "flex items-center gap-1 text-start text-[11.5px] tabular-nums transition-colors",
+            active ? "font-medium text-accent" : "text-faint hover:text-accent group-hover:text-accent",
           )}
           aria-label={`Play from ${formatTime(seg.start)}`}
           tabIndex={-1}
           data-player-keys
           dir="ltr"
         >
+          <Play
+            className="size-2.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+            fill="currentColor"
+            aria-hidden
+          />
           {formatTime(seg.start)}
         </button>
+        {!editing && (
+          <div
+            dir="ltr"
+            className={clsx(
+              "pointer-events-none absolute top-full mt-1 flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 opacity-0 shadow-card transition-opacity",
+              "z-[1] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 in-[[data-selecting]]:hidden",
+              rtl ? "right-0" : "left-0",
+            )}
+          >
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => handlers.addNote(seg)}
+                aria-label="Add note"
+                title="Add note (N)"
+                className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
+              >
+                <StickyNote className="size-3.5" />
+              </button>
+              <Menu
+                align={rtl ? "end" : "start"}
+                items={[
+                  { key: "play", label: "Play from here", icon: <Play className="size-3.5" />, onSelect: () => handlers.play(seg) },
+                  { key: "related", label: "Find related moments", icon: <Network className="size-3.5" />, onSelect: () => handlers.related(seg) },
+                  "separator",
+                  { key: "copy", label: "Copy sentence", icon: <Copy className="size-3.5" />, onSelect: () => handlers.copy(seg) },
+                  { key: "link", label: "Copy link to this moment", icon: <Link className="size-3.5" />, onSelect: () => handlers.copyLink(seg) },
+                  "separator",
+                  { key: "edit", label: "Edit text", icon: <Pencil className="size-3.5" />, onSelect: () => setEditing(seg.id) },
+                  ...(fixed
+                    ? [{ key: "restore", label: "Undo the AI fix", icon: <Undo2 className="size-3.5" />, onSelect: () => handlers.restoreOriginal(seg) }]
+                    : []),
+                ]}
+                trigger={(p) => (
+                  <button
+                    {...p}
+                    ref={(el) => {
+                      moreRef.current = el;
+                      if (typeof p.ref === "function") p.ref(el);
+                      else if (p.ref) (p.ref as React.MutableRefObject<HTMLButtonElement | null>).current = el;
+                    }}
+                    type="button"
+                    tabIndex={-1}
+                    aria-label="More actions for this sentence"
+                    title="More actions"
+                    className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"
+                  >
+                    <MoreHorizontal className="size-4" />
+                  </button>
+                )}
+              />
+          </div>
+        )}
       </div>
 
       {editing ? (
@@ -292,61 +353,6 @@ function SegmentRowImpl({
         </div>
       )}
 
-      {!editing && (
-        // English UI chrome, laid out left-to-right, at the end of the first line (left for RTL
-        // text) so it never covers where a sentence starts.
-        <div
-          dir="ltr"
-          className={clsx(
-            // Inside the row, on its first line, so it never reaches into the sentence above.
-            "pointer-events-none absolute top-1.5",
-            rtl ? "left-3" : "right-3",
-            "z-[1] flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 opacity-0 shadow-card transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 in-[[data-selecting]]:hidden",
-          )}
-        >
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={() => handlers.addNote(seg)}
-            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-muted hover:bg-hover hover:text-fg"
-          >
-            <StickyNote className="size-3.5" />
-            Add note
-          </button>
-          <Menu
-            align={rtl ? "start" : "end"}
-            items={[
-              { key: "play", label: "Play from here", icon: <Play className="size-3.5" />, onSelect: () => handlers.play(seg) },
-              { key: "related", label: "Find related moments", icon: <Network className="size-3.5" />, onSelect: () => handlers.related(seg) },
-              "separator",
-              { key: "copy", label: "Copy sentence", icon: <Copy className="size-3.5" />, onSelect: () => handlers.copy(seg) },
-              { key: "link", label: "Copy link to this moment", icon: <Link className="size-3.5" />, onSelect: () => handlers.copyLink(seg) },
-              "separator",
-              { key: "edit", label: "Edit text", icon: <Pencil className="size-3.5" />, onSelect: () => setEditing(seg.id) },
-              ...(fixed
-                ? [{ key: "restore", label: "Undo the AI fix", icon: <Undo2 className="size-3.5" />, onSelect: () => handlers.restoreOriginal(seg) }]
-                : []),
-            ]}
-            trigger={(p) => (
-              <button
-                {...p}
-                ref={(el) => {
-                  moreRef.current = el;
-                  if (typeof p.ref === "function") p.ref(el);
-                  else if (p.ref) (p.ref as React.MutableRefObject<HTMLButtonElement | null>).current = el;
-                }}
-                type="button"
-                tabIndex={-1}
-                aria-label="More actions for this sentence"
-                title="More actions"
-                className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"
-              >
-                <MoreHorizontal className="size-4" />
-              </button>
-            )}
-          />
-        </div>
-      )}
     </div>
   );
 }

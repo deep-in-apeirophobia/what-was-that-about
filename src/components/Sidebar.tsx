@@ -115,26 +115,36 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
           </>
         )}
       </button>
-      <button
-        type="button"
-        onClick={() => void importViaDialog()}
-        title={collapsed ? "Import audio or video" : undefined}
-        aria-label={collapsed ? "Import audio or video" : undefined}
-        className={item}
-      >
-        <Plus />
-        {!collapsed && "Import audio or video"}
-      </button>
-      <button
-        type="button"
-        onClick={openLink}
-        title={collapsed ? "Import an Adobe Connect link" : undefined}
-        aria-label={collapsed ? "Import an Adobe Connect link" : undefined}
-        className={item}
-      >
-        <Link2 />
-        {!collapsed && "Adobe Connect link…"}
-      </button>
+      {collapsed ? (
+        // Collapsed: one Import button, with both sources in its menu.
+        <Menu
+          items={[
+            { heading: "Import" },
+            { key: "files", label: "Audio or video files…", icon: <Plus />, onSelect: () => void importViaDialog() },
+            { key: "connect", label: "Adobe Connect link…", icon: <Link2 />, onSelect: openLink },
+          ]}
+          trigger={(p) => (
+            <IconButton {...p} label="Import" size="md">
+              <Plus className="size-4" />
+            </IconButton>
+          )}
+        />
+      ) : (
+        // Both import sources, grouped under one label so they read as one action, not two places.
+        <div role="group" aria-labelledby="sidebar-import" className="mt-2">
+          <div id="sidebar-import" className="px-2.5 pb-0.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
+            Import
+          </div>
+          <button type="button" onClick={() => void importViaDialog()} className={item}>
+            <Plus />
+            Audio or video files…
+          </button>
+          <button type="button" onClick={openLink} className={item}>
+            <Link2 />
+            Adobe Connect link…
+          </button>
+        </div>
+      )}
     </div>
   );
 }
