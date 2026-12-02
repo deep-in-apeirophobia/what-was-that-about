@@ -1352,6 +1352,12 @@ export const handlers: Record<string, Handler> = {
     if (!EXPORT_FORMATS.includes(format)) throw new Error(`Unknown format ${format}`);
     await sleep(format === "pdf" || format === "docx" ? 600 : 250);
   },
+  pdf_unsupported: async (args) => {
+    const s = getRec(str(args, "id"));
+    // the mock's transcripts are Persian; flag Chinese/Japanese text like the real check would
+    const cjk = s.segments.filter((x) => /[\u3040-\u30ff\u4e00-\u9fff]/.test(x.text)).length;
+    return cjk * 2 > s.segments.length ? "字" : null;
+  },
   preview_export: async (args) => {
     const s = getRec(str(args, "id"));
     const format = str(args, "format") as ExportFormat;

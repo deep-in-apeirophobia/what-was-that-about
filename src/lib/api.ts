@@ -158,6 +158,9 @@ export const api = {
   exportTranscript: (id: string, format: ExportFormat, path: string, options: ExportOptions) =>
     invoke<void>("export_transcript", { id, format, path, options }),
   /** What an export would contain, cut to its first `limit` segments. */
+  /** A character the PDF font can't show, when a PDF with these options would be mostly
+   *  unreadable (the PDF export refuses then); null when PDF works. */
+  pdfUnsupported: (id: string, options: ExportOptions) => invoke<string | null>("pdf_unsupported", { id, options }),
   previewExport: (id: string, format: ExportFormat, options: ExportOptions, limit: number) =>
     invoke<ExportPreview>("preview_export", { id, format, options, limit }),
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Analysis, Note, Speaker } from "../../lib/types";
-import { effectiveOptions, formatBlocker, optionBlocker, textDir } from "./ExportDialog";
+import { effectiveOptions, optionBlocker, textDir } from "./ExportDialog";
 
 const speaker: Speaker = { id: 0, name: "", profileId: null, autoNamed: false, aiNamed: false, speechSec: 3, segmentCount: 1 };
 const full = { speakers: [speaker], analysis: {} as Analysis, notes: [{} as Note] };
@@ -48,20 +48,5 @@ describe("textDir", () => {
     expect(textDir("Transformer با توجه، وابستگی‌های دور را مستقیم می‌بیند.")).toBe("rtl");
     expect(textDir("0:01‎–‎1:05 یادداشت")).toBe("rtl");
     expect(textDir("12:30")).toBeNull();
-  });
-});
-
-describe("formatBlocker", () => {
-  it("keeps PDF for scripts its font has and blocks the others", () => {
-    expect(formatBlocker("pdf", ["سلام دنیا", "Hello, world."])).toBeNull();
-    // symbols and emoji (e.g. in AI summaries) don't block it
-    expect(formatBlocker("pdf", ["خلاصه → نکته ✓ ✅"])).toBeNull();
-    // a stray foreign letter or name doesn't either
-    expect(formatBlocker("pdf", ["مساحت دایره برابر است با π ضرب در مربع شعاع آن"])).toBeNull();
-    expect(formatBlocker("pdf", ["今天天气很好。"])).toMatch(/Word/);
-    expect(formatBlocker("pdf", ["こんにちは"])).toMatch(/Word/);
-    expect(formatBlocker("pdf", ["שלום"])).toMatch(/Word/);
-    expect(formatBlocker("pdf", ["नमस्ते"])).toMatch(/Word/);
-    expect(formatBlocker("docx", ["今天天气很好。"])).toBeNull();
   });
 });

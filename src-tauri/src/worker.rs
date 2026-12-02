@@ -301,6 +301,27 @@ pub fn defaults_changed() {
     DEFAULTS_REV.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Free a model's loaded engine (before deleting its files) when no job is using it. Returns
+/// false if a job holds the engine.
+pub fn unload(state: &AppState, model_id: &str) -> bool {
+    match state.engine.try_lock() {
+        Ok(mut cache) => {
+            if cache.as_ref().is_some_and(|c| c.model_id == model_id) {
+                *cache = None;
+            }
+            true
+        }
+        Err(TryLockError::Poisoned(p)) => {
+            let mut cache = p.into_inner();
+            if cache.as_ref().is_some_and(|c| c.model_id == model_id) {
+                *cache = None;
+            }
+            true
+        }
+        Err(TryLockError::WouldBlock) => false,
+    }
+}
+
 pub struct LoadedEngine {
     /// Model and the options it was loaded with; a different key means reload.
     key: String,

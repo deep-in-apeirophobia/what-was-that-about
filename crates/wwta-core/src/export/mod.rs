@@ -155,7 +155,15 @@ impl Source<'_> {
 pub fn render(format: Format, src: &Source, o: &ExportOptions) -> anyhow::Result<Vec<u8>> {
     Ok(match format {
         Format::Docx => docx::write(&build_doc(src, o))?,
-        Format::Pdf => pdf::write(&build_doc(src, o))?,
+        Format::Pdf => {
+            if let Some(c) = pdf_unsupported(src, o) {
+                anyhow::bail!(
+                    "PDF export can't show some of this transcript's characters (such as “{c}”) \
+                     yet. Export as Word or Markdown instead."
+                );
+            }
+            pdf::write(&build_doc(src, o))?
+        }
         Format::Csv => {
             // A byte-order mark so Excel reads the file as UTF-8, not the system code page.
             let mut b = "\u{feff}".as_bytes().to_vec();
@@ -521,6 +529,15 @@ impl Source<'_> {
     }
 }
 
+/// A character in a script the PDF's font can't show, when the PDF for these options would be
+/// mostly unreadable (see `pdf::unsupported_char`): the whole document, or the transcript on
+/// its own (a short Chinese transcript must not pass because the notes are long and English).
+/// The PDF export refuses then.
+pub fn pdf_unsupported(src: &Source, o: &ExportOptions) -> Option<char> {
+    pdf::unsupported_in(src.shown().iter().map(|s| s.text.as_str()))
+        .or_else(|| pdf::unsupported_char(&build_doc(src, o)))
+}
+
 pub fn build_doc(src: &Source, o: &ExportOptions) -> Doc {
     let mut meta = vec![];
     if let Some(d) = src.duration_sec.filter(|d| *d > 0.0) {
@@ -791,6 +808,34 @@ mod tests {
 
     fn text(f: &str, s: &Source, o: ExportOptions) -> String {
         String::from_utf8(render(Format::parse(f).unwrap(), s, &o).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn pdf_refuses_a_transcript_its_font_cant_show() {
+        let o = ExportOptions::default();
+        // a short Chinese transcript isn't saved by long English notes
+        let zh = vec![seg(0, None, "今天天气很好。")];
+        let long = Note {
+            body: "A long English note about the weather and the plans for the day. ".repeat(20),
+            ..note()
+        };
+        let notes = [long];
+        let s = src(&zh, None, &notes, &[]);
+        assert_eq!(pdf_unsupported(&s, &o), Some('今'));
+        assert!(render(Format::Pdf, &s, &o).is_err());
+        // a Persian transcript with a Chinese note left out works
+        let fa = vec![seg(0, None, "سلام به همه، امروز درباره هوا صحبت می‌کنیم.")];
+        let zh_note = [Note {
+            body: "你好".into(),
+            ..note()
+        }];
+        let s = src(&fa, None, &zh_note, &[]);
+        let without_notes = ExportOptions {
+            notes: false,
+            ..ExportOptions::default()
+        };
+        assert_eq!(pdf_unsupported(&s, &without_notes), None);
+        assert!(render(Format::Pdf, &s, &without_notes).is_ok());
     }
 
     #[test]

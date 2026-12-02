@@ -537,9 +537,14 @@ fn unsupported_script(c: char) -> bool {
 /// stray "π" or foreign name shows as boxes, as before. Same rule as `formatBlocker` in
 /// src/components/recording/ExportDialog.tsx.
 pub fn unsupported_char(doc: &Doc) -> Option<char> {
+    unsupported_in(doc_texts(doc))
+}
+
+/// `unsupported_char` for any texts (e.g. the transcript on its own).
+pub fn unsupported_in<'a>(texts: impl Iterator<Item = &'a str>) -> Option<char> {
     let face = Face::from_slice(REGULAR, 0)?;
     let (mut letters, mut missing, mut first) = (0usize, 0usize, None);
-    for c in doc_texts(doc).flat_map(str::chars) {
+    for c in texts.flat_map(str::chars) {
         if !c.is_alphabetic() {
             continue;
         }

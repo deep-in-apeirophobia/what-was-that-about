@@ -440,6 +440,10 @@ pub fn delete_model(state: State<'_, AppState>, model_id: String) -> CmdResult<(
     if state.model_jobs.lock().unwrap().contains_key(&model_id) {
         return Err("cancel the running install first".into());
     }
+    // free its memory (and, on Windows, its mapped files) first
+    if !worker::unload(&state, &model_id) {
+        return Err("a transcription is running; delete the model when it has finished".into());
+    }
     state.model_status.lock().unwrap().remove(&model_id);
     models::delete(&state.paths.models, &model_id).map_err(anyhow_err)
 }
@@ -1133,6 +1137,20 @@ pub fn preview_export(
         total: data.segs.len(),
         preview: export::preview(format, &src, &options.unwrap_or_default()),
     })
+}
+
+/// Why a PDF of this recording with these options can't be made, if it can't (a transcript in
+/// a script the PDF font lacks). The export dialog asks before offering PDF; same check as the
+/// PDF export itself.
+#[tauri::command]
+pub fn pdf_unsupported(
+    state: State<'_, AppState>,
+    id: String,
+    options: Option<export::ExportOptions>,
+) -> CmdResult<Option<String>> {
+    let data = ExportData::load(&state, &id)?;
+    let src = data.source(usize::MAX);
+    Ok(export::pdf_unsupported(&src, &options.unwrap_or_default()).map(String::from))
 }
 
 // ------------------------------------------------------------------ notes

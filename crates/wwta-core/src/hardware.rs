@@ -231,7 +231,10 @@ pub fn gpu_factor(gpu: &GpuDevice) -> f32 {
             .any(|k| n.contains(k))
         {
             0.3
-        } else if ["680m", "760m", "iris xe"].iter().any(|k| n.contains(k)) {
+        } else if ["680m", "760m", "iris xe", "xe graphics"]
+            .iter()
+            .any(|k| n.contains(k))
+        {
             0.18
         } else {
             0.08
@@ -481,6 +484,9 @@ mod tests {
         assert!(gpu_factor(&gpu("AMD Radeon(TM) Graphics", false, 2)) < 0.15);
         assert!(gpu_factor(&gpu("Intel(R) UHD Graphics 620", false, 2)) < 0.15);
         let xe = gpu_factor(&gpu("Intel(R) Iris(R) Xe Graphics", false, 8));
+        assert!((0.15..0.25).contains(&xe), "{xe}");
+        // Mesa's name on Linux
+        let xe = gpu_factor(&gpu("Intel(R) Xe Graphics (TGL GT2)", false, 8));
         assert!((0.15..0.25).contains(&xe), "{xe}");
         assert!(gpu_factor(&gpu("Apple M3 Max", false, 48)) > 1.0);
     }

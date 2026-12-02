@@ -22,7 +22,7 @@ const CARDS = [
 - One fact per card. Questions short and specific ("Why did X…?", "What is Y?"), answers
   one or two sentences in plain words.
 - Every card has the segment id where the answer is said.
-- Write in the language of the doc (Persian by default).
+- Write in the language of the doc (the transcript's language by default).
 
 ## Layout
 - One card at a time, large and centered, with a counter "3 / 15" and previous/next buttons.

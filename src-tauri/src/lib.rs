@@ -185,6 +185,7 @@ pub fn run() {
             commands::prepare_playback_wav,
             commands::export_transcript,
             commands::preview_export,
+            commands::pdf_unsupported,
             commands::add_note,
             commands::update_note,
             commands::delete_note,

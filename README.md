@@ -46,7 +46,8 @@ its own; NVIDIA's CC-BY-4.0 still covers the weights); GPU models run through wh
 with **Vulkan** (Windows/Linux, any modern GPU) or **Metal** (macOS). CC-BY-4.0 models are
 NVIDIA's (or Moondream's) work, converted to ONNX and quantized; the model cards in the app say
 so, and neither NVIDIA nor Moondream endorses this app. Every file is downloaded from a pinned
-Hugging Face commit and checked against its SHA-256.
+Hugging Face commit; model weights (and every file of the new models) are checked against their
+SHA-256, while a few small text files of the Persian models are only size-checked.
 
 Models considered and left out: Moonshine for non-English languages (its Community License
 requires registration and a "Powered by Moonshine AI" notice for commercial use),
