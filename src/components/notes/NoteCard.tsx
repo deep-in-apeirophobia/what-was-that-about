@@ -4,7 +4,7 @@ import { Pencil, Trash2 } from "lucide-react";
 import type { Citation } from "../../lib/citations";
 import { formatDate, formatTimeRange } from "../../lib/format";
 import { isPendingNote, noteColor, noteTint } from "../../lib/notes";
-import { detectDirection } from "../../lib/text";
+import { mainDirection } from "../../lib/text";
 import type { Note } from "../../lib/types";
 import { useLibrary } from "../../store/library";
 import { useRecording } from "../../store/recording";
@@ -40,8 +40,8 @@ export function NoteBody({ note, className }: { note: Pick<Note, "body" | "recor
     },
     [recordings, own, times, openSegments],
   );
-  // One direction per note, from its first letter, so lists and paragraphs line up.
-  const dir = useMemo(() => detectDirection(note.body), [note.body]);
+  // One direction per note, from the script most of it is written in, so lists and paragraphs line up.
+  const dir = useMemo(() => mainDirection(note.body), [note.body]);
   return <Markdown content={note.body} dir={dir} onCite={onCite} renderCite={renderCite} className={clsx("font-fa text-[13.5px]", className)} />;
 }
 

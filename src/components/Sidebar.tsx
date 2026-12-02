@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import clsx from "clsx";
 import { ArrowDownToLine, AudioLines, CircleHelp, History, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
-import { formatDate, formatDuration } from "../lib/format";
+import { formatDay, formatDuration } from "../lib/format";
 import { isTauri } from "../lib/api";
 import { MOD } from "../lib/platform";
 import { selectSidebarCollapsed, useApp, type Route } from "../store/app";
@@ -53,14 +53,31 @@ function MainAction({
   collapsed: boolean;
 }) {
   const navigate = useApp((s) => s.navigate);
+  if (collapsed) {
+    // Collapsed rail: the same icon buttons as the quick actions below, the current one tinted.
+    return (
+      <button
+        type="button"
+        onClick={() => navigate(route)}
+        aria-current={active ? "page" : undefined}
+        aria-label={label}
+        title={label}
+        className={clsx(
+          "flex size-10 items-center justify-center rounded-lg transition-colors [&_svg]:size-[18px]",
+          active ? "bg-accent-soft text-accent" : "text-muted hover:bg-hover hover:text-fg",
+        )}
+      >
+        {icon}
+      </button>
+    );
+  }
   return (
     <button
       type="button"
       onClick={() => navigate(route)}
       aria-current={active ? "page" : undefined}
       className={clsx(
-        "flex items-center rounded-xl border text-[13px] font-semibold transition-colors [&_svg]:size-[18px] [&_svg]:shrink-0",
-        collapsed ? "h-12 w-[52px] flex-col justify-center gap-0.5 text-[10px] tracking-tight" : "h-[60px] flex-1 flex-col justify-center gap-1",
+        "flex h-[60px] flex-1 flex-col items-center justify-center gap-1 rounded-xl border text-[13px] font-semibold transition-colors [&_svg]:size-[18px] [&_svg]:shrink-0",
         active
           ? "border-accent/40 bg-accent-soft text-accent"
           : "border-line bg-surface text-fg shadow-card hover:border-line-strong [&_svg]:text-muted",
@@ -197,7 +214,7 @@ function RecentList() {
                           {STATUS_WORDS[r.status] ?? "Not transcribed"}
                         </span>
                       ) : (
-                        [r.durationSec != null ? formatDuration(r.durationSec) : null, formatDate(r.createdAt)].filter(Boolean).join(" · ")
+                        [r.durationSec != null ? formatDuration(r.durationSec) : null, formatDay(r.createdAt)].filter(Boolean).join(" · ")
                       )}
                     </span>
                   </span>
@@ -229,7 +246,7 @@ export function Sidebar() {
     <aside
       className={clsx(
         "flex h-full shrink-0 flex-col border-r border-line bg-sunken/60 py-3 transition-[width] duration-200",
-        collapsed ? "w-[64px] items-center px-1.5" : "w-[248px] px-3",
+        collapsed ? "w-[60px] items-center px-2" : "w-[248px] px-3",
       )}
     >
       <div className={clsx("mb-4 flex items-center", collapsed ? "flex-col gap-2" : "gap-2 px-1")}>

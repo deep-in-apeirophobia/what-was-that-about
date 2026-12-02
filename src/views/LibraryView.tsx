@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import clsx from "clsx";
 import { ArrowUpDown, Boxes, Clock, FileAudio, LayoutGrid, List, Plus, Search, Upload } from "lucide-react";
 import type { Recording } from "../lib/types";
-import { formatDate, formatDuration, pluralize } from "../lib/format";
+import { formatDay, formatDuration, pluralize } from "../lib/format";
 import { normalizeForMatch } from "../lib/text";
 import { useApp } from "../store/app";
 import { useLibrary } from "../store/library";
@@ -81,7 +81,7 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
           <TagChips tags={r.tags} max={2} />
         </div>
         <span className="w-16 shrink-0 text-right text-[12.5px] text-muted tabular-nums">{r.durationSec != null ? formatDuration(r.durationSec) : ""}</span>
-        <span className="w-28 shrink-0 text-right text-[12.5px] text-faint">{formatDate(r.createdAt)}</span>
+        <span className="w-28 shrink-0 text-right text-[12.5px] text-faint">{formatDay(r.createdAt)}</span>
       </button>
     );
   }
@@ -105,7 +105,7 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
             <span>·</span>
           </>
         )}
-        <span className="truncate">{formatDate(r.createdAt)}</span>
+        <span className="truncate">{formatDay(r.createdAt)}</span>
       </div>
       {running && <ProgressBar value={pct} className="mt-3" label="Transcription progress" />}
       <div className="mt-3 line-clamp-3 min-h-[3lh] text-[12.5px] leading-relaxed text-muted" dir="auto">

@@ -86,12 +86,15 @@ function cssVar(name: string): string {
 type Regions = ReturnType<typeof RegionsPlugin.create>;
 type Region = ReturnType<Regions["addRegion"]>;
 
-/** Labels too narrow for their title show the chapter number instead (the title stays in the tooltip). */
+/**
+ * Hide labels too narrow for their title rather than truncating them. The chapter stays
+ * reachable from the Summary tab and the transcript's headings.
+ */
 function fitChapterLabels(root: HTMLElement | null): void {
   const shadow = root?.firstElementChild?.shadowRoot;
   shadow?.querySelectorAll<HTMLElement>("button[data-full]").forEach((label) => {
-    label.textContent = label.dataset.full ?? "";
-    if (label.scrollWidth > label.clientWidth + 1) label.textContent = label.dataset.short ?? "";
+    label.style.visibility = "";
+    if (label.scrollWidth > label.clientWidth + 1) label.style.visibility = "hidden";
   });
 }
 
@@ -109,7 +112,6 @@ function drawChapters(regions: Regions, chapters: readonly Chapter[], previous: 
     label.textContent = c.title;
     label.title = c.title;
     label.dataset.full = c.title;
-    label.dataset.short = String(i + 1);
     label.setAttribute("aria-label", `Chapter: ${c.title}, ${formatTime(c.start)}`);
     label.dir = "auto";
     label.addEventListener("click", (e) => {

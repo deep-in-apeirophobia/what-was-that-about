@@ -213,7 +213,8 @@ export function TopicsView({ initialTag }: { initialTag?: string }) {
                       <span className="min-w-0 flex-1 truncate" dir="auto">
                         {g.title}
                       </span>
-                      <span className="text-[12px] font-normal text-faint">{pluralize(g.hits.length, "moment")}</span>
+                      {/* With one recording, the summary line above already says how many. */}
+                      {groups.length > 1 && <span className="text-[12px] font-normal text-faint">{pluralize(g.hits.length, "moment")}</span>}
                     </button>
                     <ul className="divide-y divide-line">
                       {g.hits.map((h) => (

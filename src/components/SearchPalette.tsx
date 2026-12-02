@@ -280,7 +280,7 @@ export function SearchPalette() {
             <Kbd>↓</Kbd> navigate
           </span>
           <span className="flex items-center gap-1">
-            <Kbd>↵</Kbd> open at this moment
+            <Kbd>↵</Kbd> {rows[sel]?.kind === "recording" ? "open recording" : "open at this moment"}
           </span>
         </div>
       </div>

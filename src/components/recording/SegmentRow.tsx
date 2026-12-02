@@ -293,12 +293,13 @@ function SegmentRowImpl({
       )}
 
       {!editing && (
-        // English UI chrome, laid out left-to-right, at the end of the line (left for RTL text)
-        // so it never covers where a sentence starts.
+        // English UI chrome, laid out left-to-right, at the end of the first line (left for RTL
+        // text) so it never covers where a sentence starts.
         <div
           dir="ltr"
           className={clsx(
-            "pointer-events-none absolute -top-3",
+            // Inside the row, on its first line, so it never reaches into the sentence above.
+            "pointer-events-none absolute top-1.5",
             rtl ? "left-3" : "right-3",
             "z-[1] flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 opacity-0 shadow-card transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 in-[[data-selecting]]:hidden",
           )}
