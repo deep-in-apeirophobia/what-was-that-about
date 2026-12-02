@@ -120,7 +120,7 @@ export function ModelsView() {
           <ChevronRight className="size-3" />
         </nav>
         <h1 className="text-[17px] font-semibold">Speech models</h1>
-        <p className="text-[12.5px] text-muted">Models run locally — audio never leaves this computer. Install one or both.</p>
+        <p className="text-[12.5px] text-muted">Models run on this computer, so recordings never leave it to be transcribed. Install one or both.</p>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-4 p-6">

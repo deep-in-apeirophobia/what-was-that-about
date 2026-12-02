@@ -564,7 +564,7 @@ export function SettingsView() {
             </Row>
           </Section>
 
-          <Section title="Transcription" description="Speech models run on this computer; audio never leaves it.">
+          <Section title="Transcription" description="Speech models run on this computer, so recordings never leave it to be transcribed.">
             <Row label="Speech models" description={speechModelsSummary(models)}>
               <Button onClick={() => navigate({ name: "models" })}>Manage models</Button>
             </Row>

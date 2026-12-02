@@ -3,7 +3,7 @@ import clsx from "clsx";
 import { ArrowUpDown, Boxes, Clock, FileAudio, LayoutGrid, List, Plus, Search, Upload } from "lucide-react";
 import type { Recording } from "../lib/types";
 import { formatDay, formatDuration, pluralize } from "../lib/format";
-import { normalizeForMatch } from "../lib/text";
+import { mainDirection, normalizeForMatch } from "../lib/text";
 import { useApp } from "../store/app";
 import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
@@ -38,8 +38,9 @@ function sortRecordings(list: Recording[], sort: Sort): Recording[] {
 function TagChips({ tags, max = 3 }: { tags: string[]; max?: number }) {
   if (!tags.length) return null;
   return (
-    // dir="auto": Persian tags start on the right, like the card's title.
-    <div className="flex flex-wrap gap-1" dir="auto">
+    // Full width, direction from the tags' main script: Persian tags start on the right like the
+    // title. (dir="auto" can't see the chips' text, since each chip sets its own dir.)
+    <div className="flex min-w-0 flex-1 flex-wrap gap-1" dir={mainDirection(tags.join(" "))}>
       {tags.slice(0, max).map((t) => (
         <span key={t} className="rounded-md bg-sunken px-1.5 py-0.5 text-[11.5px] text-muted" dir="auto">
           {t}
@@ -117,7 +118,7 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
             : r.status === "new"
               ? "Not transcribed yet — open it to start."
               : r.status === "needsDecode"
-                ? "This format needs decoding in the app before transcription."
+                ? "Open it to prepare it for transcription."
                 : r.status === "error"
                   ? (r.error ?? "Something went wrong.")
                   : "Transcribing…")}

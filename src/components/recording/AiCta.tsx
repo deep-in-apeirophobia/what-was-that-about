@@ -38,8 +38,8 @@ export function NoKeyCta({ what, compact }: { what: string; compact?: boolean })
       </div>
       <div className="mt-3 text-[13.5px] font-semibold">AI features need an API key</div>
       <p className="mx-auto mt-1 max-w-xs text-[12.5px] text-muted">
-        Paste an OpenRouter key in Settings to {what}. A cheap model costs about a cent per recording. OpenRouter receives the
-        transcript's text, plus anything you attach to a question; audio never leaves this computer.
+        Paste an OpenRouter key in Settings to {what}. A cheap model costs about a cent per recording. Recordings are
+        transcribed on this computer; OpenRouter receives transcript text, and any images or voice clips you attach in Ask.
       </p>
       <Button className="mt-4" variant="primary" icon={<KeyRound className="size-3.5" />} onClick={goToApiKey}>
         Add API key
