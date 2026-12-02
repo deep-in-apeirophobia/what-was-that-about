@@ -774,6 +774,15 @@ Guides you can load:
     )
 }
 
+/// Added to a system prompt when Ask or Docs are limited to some speakers.
+pub fn speaker_scope_note(label: &str) -> String {
+    format!(
+        "\n\nThis is limited to what {label} said: the tools only return their segments (other \
+         speakers' lines, the AI summary and docs are left out). Use only that. When the question \
+         needs what others said, say that you can only see what {label} said."
+    )
+}
+
 /// The request for a new doc; `skill` names a guide to include right away (a template).
 pub fn doc_request(prompt: &str, skill: Option<&str>) -> String {
     match skill.and_then(skills::get) {
@@ -935,6 +944,7 @@ mod tests {
             updated_at: now_iso(),
             status: RecordingStatus::Ready,
             model_id: None,
+            language: None,
             error: None,
             segment_count: 0,
             has_analysis: false,
@@ -953,9 +963,10 @@ mod tests {
                 text: t.to_string(),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect();
-        db.replace_segments("uuid-a", "m", &segs).unwrap();
+        db.replace_segments("uuid-a", "m", None, &segs).unwrap();
         TestHost {
             db,
             tools: ToolBox::new(scope, false),
@@ -987,7 +998,8 @@ mod tests {
         let mut h = host(Scope::Recording("uuid-a".into()));
         let mut segments = h.db.segments("uuid-a").unwrap();
         segments[1].text.push_str(&" حرف".repeat(120));
-        h.db.replace_segments("uuid-a", "m", &segments).unwrap();
+        h.db.replace_segments("uuid-a", "m", None, &segments)
+            .unwrap();
         h.tools = ToolBox::new(Scope::Recording("uuid-a".into()), true);
         h
     }

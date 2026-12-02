@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use wwta_core::types::*;
-use wwta_core::{audio, export, ggml, models, search};
+use wwta_core::{audio, export, ggml, models, search, speakers};
 
 use crate::events;
 use crate::state::{store_settings, AppState};
-use crate::worker::{self, Job};
+use crate::worker::{self, Job, JobKind};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -31,7 +31,8 @@ pub fn get_system_info(state: State<'_, AppState>) -> SystemInfo {
     SystemInfo {
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
-        app_version: env!("CARGO_PKG_VERSION").into(),
+        // package.json's version, the one release tags and analytics use (see build.rs).
+        app_version: env!("WWTA_APP_VERSION").into(),
         cpu_cores: std::thread::available_parallelism()
             .map(|n| n.get() as u32)
             .unwrap_or(1),
@@ -46,9 +47,24 @@ pub fn get_system_info(state: State<'_, AppState>) -> SystemInfo {
         data_dir: state.paths.data.to_string_lossy().into_owned(),
         engines: Engines {
             whisper: whisper::runtime_available(),
-            shenava: true,
+            onnx: true,
         },
     }
+}
+
+/// Hardware summary and how fast each model would transcribe here. The first call runs a
+/// short CPU benchmark (cached per app version).
+#[tauri::command]
+pub async fn get_hardware_report(app: AppHandle) -> CmdResult<wwta_core::hardware::HardwareReport> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let hw = crate::sysinfo::hardware(&state.paths.data, || {
+            state.worker.current.lock().unwrap().is_some()
+        });
+        crate::sysinfo::report(&state, &hw, &state.settings())
+    })
+    .await
+    .map_err(err)
 }
 
 #[tauri::command]
@@ -64,6 +80,17 @@ pub fn save_settings(
 ) -> CmdResult<Settings> {
     store_settings(&state.paths.settings, &settings).map_err(anyhow_err)?;
     let old = std::mem::replace(&mut *state.settings.write().unwrap(), settings.clone());
+    // A new default model takes effect for the next transcription (queued ones included) and
+    // voice message; free the old model's memory now if the engine is idle.
+    if old.default_model_id != settings.default_model_id
+        || old.transcription_language != settings.transcription_language
+    {
+        // an engine a running job holds now is stale for voice messages too
+        worker::defaults_changed();
+        if let Ok(mut cache) = state.engine.try_lock() {
+            *cache = None;
+        }
+    }
     state.analytics.set_enabled(settings.analytics_enabled);
     crate::telemetry::set_crash_reports(settings.crash_reports_enabled);
     // With automatic updates off, nothing downloads until the user checks.
@@ -89,8 +116,10 @@ pub fn save_settings(
             serde_json::json!({
                 "changed": changed,
                 "llm_model": settings.llm_model,
+                "llm_effort": settings.llm_effort,
                 "embedding_model": settings.embedding_model,
                 "default_model": settings.default_model_id,
+                "transcription_language": settings.transcription_language,
                 "ai_language": settings.ai_language,
                 "use_gpu": settings.use_gpu,
                 "whisper_quant": settings.whisper_quant,
@@ -166,11 +195,79 @@ pub fn track_ui(state: State<'_, AppState>, event: String, props: Option<serde_j
         .capture(&event, serde_json::Value::Object(clean));
 }
 
+/// Share this computer's hardware profile with usage statistics: what people run the app on
+/// and which models are fast enough there. The UI calls it once the user has seen the
+/// statistics switch (after the first-run screen) and when statistics are turned on. Sent
+/// once per app version and computer; a no-op with statistics off.
+#[tauri::command]
+pub async fn send_hardware_profile(app: AppHandle) -> CmdResult<()> {
+    // one at a time, so two calls can't both see no marker and send twice
+    static SENDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = SENDING.lock().unwrap_or_else(|p| p.into_inner());
+        let state = app.state::<AppState>();
+        let s = state.settings();
+        if !s.analytics_enabled || !state.analytics.active() {
+            return;
+        }
+        let hw = crate::sysinfo::hardware(&state.paths.data, || {
+            state.worker.current.lock().unwrap().is_some()
+        });
+        // a score measured during a transcription is skewed: send next launch instead
+        if !crate::sysinfo::score_reliable() {
+            return;
+        }
+        let key = crate::sysinfo::hardware_key(hw.cpu_name.as_deref(), hw.cpu_threads);
+        let marker = state.paths.data.join("hardware-profile.json");
+        let sent = std::fs::read(&marker)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .is_some_and(|v| v["key"].as_str() == Some(key.as_str()));
+        let a = &state.analytics;
+        a.set_base("cpu", serde_json::json!(hw.cpu_name));
+        a.set_base("cpu_score", serde_json::json!(hw.cpu_score.round()));
+        if let Some(vram) = hw.gpus.first().and_then(|g| g.memory_bytes) {
+            a.set_base(
+                "gpu_vram_gb",
+                serde_json::json!((vram as f64 / 1e9).round()),
+            );
+        }
+        if sent {
+            return;
+        }
+        let report = crate::sysinfo::report(&state, &hw, &s);
+        a.capture(
+            "hardware profile",
+            serde_json::json!({
+                "cpu_threads": hw.cpu_threads,
+                "ram_gb": (hw.ram_bytes as f64 / 1e9).round(),
+                "gpus": hw.gpus.iter().map(|g| serde_json::json!({
+                    "name": g.name,
+                    "vram_gb": g.memory_bytes.map(|b| (b as f64 / 1e9 * 10.0).round() / 10.0),
+                    "discrete": g.description.contains("discrete"),
+                })).collect::<Vec<_>>(),
+                "whisper_runtime": hw.whisper_runtime,
+                "use_gpu": s.use_gpu,
+                "transcription_language": s.transcription_language,
+                "model_speeds": report.estimates.iter()
+                    .map(|e| (e.model_id.clone(), serde_json::json!((e.speed * 10.0).round() / 10.0)))
+                    .collect::<serde_json::Map<_, _>>(),
+                "model_fits": report.estimates.iter()
+                    .map(|e| (e.model_id.clone(), serde_json::json!(e.fit)))
+                    .collect::<serde_json::Map<_, _>>(),
+            }),
+        );
+        let _ = std::fs::write(&marker, serde_json::json!({ "key": key }).to_string());
+    })
+    .await
+    .map_err(err)
+}
+
 // ------------------------------------------------------------------ models
 
 fn model_infos(state: &AppState) -> Vec<ModelInfo> {
     let overrides = state.model_status.lock().unwrap().clone();
-    models::catalog()
+    models::all_models()
         .iter()
         .map(|spec| models::model_info(&state.paths.models, spec, overrides.get(spec.id).cloned()))
         .collect()
@@ -347,6 +444,10 @@ pub fn delete_model(state: State<'_, AppState>, model_id: String) -> CmdResult<(
     if state.model_jobs.lock().unwrap().contains_key(&model_id) {
         return Err("cancel the running install first".into());
     }
+    // free its memory (and, on Windows, its mapped files) first
+    if !worker::unload(&state, &model_id) {
+        return Err("a transcription is running; delete the model when it has finished".into());
+    }
     state.model_status.lock().unwrap().remove(&model_id);
     models::delete(&state.paths.models, &model_id).map_err(anyhow_err)
 }
@@ -377,19 +478,13 @@ pub fn get_recording(state: State<'_, AppState>, id: String) -> CmdResult<Record
         embeddings_indexed: db
             .has_embeddings(&id, &settings.embedding_model)
             .unwrap_or(false),
+        speakers: db.speakers(&id).map_err(anyhow_err)?,
+        speaker_turns: speakers::turns(&db, &id).map_err(anyhow_err)?,
     })
 }
 
 fn default_model_ready(state: &AppState) -> Option<String> {
-    let s = state.settings();
-    let ready = |id: &str| models::read_manifest(&state.paths.models, id).is_some();
-    if ready(&s.default_model_id) {
-        return Some(s.default_model_id);
-    }
-    models::catalog()
-        .into_iter()
-        .map(|m| m.id.to_string())
-        .find(|id| ready(id))
+    worker::default_model(state).map(String::from)
 }
 
 fn allow_asset(app: &AppHandle, path: &str) {
@@ -444,6 +539,7 @@ pub async fn import_files(app: AppHandle, paths: Vec<String>) -> CmdResult<Vec<R
             updated_at: now,
             status: RecordingStatus::New,
             model_id: None,
+            language: None,
             error: None,
             segment_count: 0,
             has_analysis: false,
@@ -523,8 +619,8 @@ fn prepare_and_queue(app: &AppHandle, id: String, source: &'static str) {
         match outcome {
             Ok(Ok(worker::Prepared::Samples(_))) => {
                 track_import(&app2, &id, source, false);
-                if let Some(model_id) = default_model_ready(&state) {
-                    let _ = queue_transcription(&app2, &id, model_id);
+                if default_model_ready(&state).is_some() {
+                    let _ = queue_transcription(&app2, &id, None, None);
                 } else {
                     let db = state.db.lock().unwrap();
                     let _ = db.set_status(&id, RecordingStatus::New, None);
@@ -590,6 +686,7 @@ pub async fn import_link(app: AppHandle, url: String) -> CmdResult<Recording> {
         updated_at: now,
         status: RecordingStatus::Transcribing,
         model_id: None,
+        language: None,
         error: None,
         segment_count: 0,
         has_analysis: false,
@@ -671,7 +768,13 @@ pub async fn import_link(app: AppHandle, url: String) -> CmdResult<Recording> {
     Ok(rec)
 }
 
-fn queue_transcription(app: &AppHandle, id: &str, model_id: String) -> anyhow::Result<()> {
+/// Queue a transcription. `model_id`/`language` None: the defaults when the job starts.
+fn queue_transcription(
+    app: &AppHandle,
+    id: &str,
+    model_id: Option<String>,
+    language: Option<String>,
+) -> anyhow::Result<()> {
     let state = app.state::<AppState>();
     // A fix still running would write corrections meant for the old transcript.
     if let Some(c) = state
@@ -691,6 +794,8 @@ fn queue_transcription(app: &AppHandle, id: &str, model_id: String) -> anyhow::R
     state.worker.enqueue(Job {
         recording_id: id.to_string(),
         model_id,
+        language,
+        kind: JobKind::Transcribe,
     })
 }
 
@@ -738,8 +843,8 @@ pub fn submit_decoded_audio(
     }
     allow_asset(&app, &pcm);
     track_import(&app, &id, "file", true);
-    if let Some(model_id) = default_model_ready(&state) {
-        queue_transcription(&app, &id, model_id).map_err(anyhow_err)?;
+    if default_model_ready(&state).is_some() {
+        queue_transcription(&app, &id, None, None).map_err(anyhow_err)?;
     }
     let rec = state.db.lock().unwrap().recording(&id);
     rec.map_err(anyhow_err)
@@ -784,20 +889,47 @@ pub fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) 
 }
 
 #[tauri::command]
-pub fn transcribe(app: AppHandle, id: String, model_id: Option<String>) -> CmdResult<()> {
+pub fn transcribe(
+    app: AppHandle,
+    id: String,
+    model_id: Option<String>,
+    language: Option<String>,
+) -> CmdResult<()> {
     let state = app.state::<AppState>();
     if state.worker.is_active(&id) {
         return Err("this recording is already being transcribed".into());
     }
-    let model_id = model_id.unwrap_or_else(|| state.settings().default_model_id);
-    let spec = models::spec(&model_id).ok_or_else(|| format!("unknown model {model_id}"))?;
-    if models::read_manifest(&state.paths.models, spec.id).is_none() {
-        return Err(format!(
-            "{} is not installed yet. Install it from the Models page.",
-            spec.name
-        ));
+    match &model_id {
+        Some(m) => {
+            let spec = models::spec(m).ok_or_else(|| format!("unknown model {m}"))?;
+            if spec.engine == EngineKind::Speakers {
+                return Err(format!(
+                    "{} detects speakers; pick a speech model",
+                    spec.name
+                ));
+            }
+            if models::read_manifest(&state.paths.models, spec.id).is_none() {
+                return Err(format!(
+                    "{} is not installed yet. Install it from the Models page.",
+                    spec.name
+                ));
+            }
+        }
+        None if {
+            let s = state.settings();
+            let lang = language.as_deref().unwrap_or(&s.transcription_language);
+            worker::default_model_for(&state, &s, lang).is_none()
+        } =>
+        {
+            return Err(
+                "None of the installed speech models handles this language. Install one from the \
+                 Models page, or pick a model from the menu next to Transcribe."
+                    .into(),
+            )
+        }
+        None => {}
     }
-    queue_transcription(&app, &id, model_id).map_err(anyhow_err)
+    queue_transcription(&app, &id, model_id, language).map_err(anyhow_err)
 }
 
 #[tauri::command]
@@ -917,25 +1049,119 @@ pub async fn prepare_playback_wav(app: AppHandle, id: String) -> CmdResult<Strin
     Ok(p)
 }
 
+/// One recording's data for an export.
+struct ExportData {
+    rec: Recording,
+    segs: Vec<Segment>,
+    analysis: Option<Analysis>,
+    notes: Vec<Note>,
+    speakers: Vec<Speaker>,
+}
+
+impl ExportData {
+    fn load(state: &AppState, id: &str) -> CmdResult<Self> {
+        let db = state.db.lock().unwrap();
+        Ok(Self {
+            rec: db.recording(id).map_err(anyhow_err)?,
+            segs: db.segments(id).map_err(anyhow_err)?,
+            analysis: db.analysis(id).map_err(anyhow_err)?,
+            notes: db.notes(id).map_err(anyhow_err)?,
+            speakers: db.speakers(id).map_err(anyhow_err)?,
+        })
+    }
+
+    /// The export source, with only the first `limit` segments.
+    fn source(&self, limit: usize) -> export::Source<'_> {
+        export::Source {
+            title: &self.rec.title,
+            duration_sec: self.rec.duration_sec,
+            created_at: &self.rec.created_at,
+            segments: &self.segs,
+            limit,
+            analysis: self.analysis.as_ref(),
+            notes: &self.notes,
+            speakers: &self.speakers,
+        }
+    }
+}
+
+fn export_format(format: &str) -> CmdResult<export::Format> {
+    export::Format::parse(format).ok_or_else(|| format!("unknown export format {format}"))
+}
+
 #[tauri::command]
-pub fn export_transcript(
+pub async fn export_transcript(
     state: State<'_, AppState>,
     id: String,
     format: String,
     path: String,
+    options: Option<export::ExportOptions>,
 ) -> CmdResult<()> {
-    let db = state.db.lock().unwrap();
-    let rec = db.recording(&id).map_err(anyhow_err)?;
-    let segs = db.segments(&id).map_err(anyhow_err)?;
-    let analysis = db.analysis(&id).map_err(anyhow_err)?;
-    let notes = db.notes(&id).map_err(anyhow_err)?;
-    let body = export::render(&format, &rec.title, &segs, analysis.as_ref(), &notes)
-        .ok_or("unknown export format")?;
+    let format = export_format(&format)?;
+    let options = options.unwrap_or_default();
+    let data = ExportData::load(&state, &id)?;
     state.analytics.capture(
         "transcript exported",
-        serde_json::json!({ "format": format, "segments": segs.len(), "with_notes": !notes.is_empty() }),
+        serde_json::json!({
+            "format": format.as_str(),
+            "segments": data.segs.len(),
+            "with_notes": options.notes && !data.notes.is_empty(),
+            "timestamps": options.timestamps,
+            "speakers": options.speakers && !data.speakers.is_empty(),
+            "analysis": options.analysis && data.analysis.is_some(),
+        }),
     );
-    std::fs::write(&path, body).map_err(err)
+    // a long PDF takes a moment to lay out; keep it off the main thread
+    tauri::async_runtime::spawn_blocking(move || -> CmdResult<()> {
+        let body =
+            export::render(format, &data.source(usize::MAX), &options).map_err(anyhow_err)?;
+        std::fs::write(&path, body).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportPreview {
+    #[serde(flatten)]
+    preview: export::Preview,
+    /// Segments in the preview, out of `total`.
+    shown: usize,
+    total: usize,
+}
+
+/// What an export would contain, for the export dialog: its first `limit` segments.
+#[tauri::command]
+pub fn preview_export(
+    state: State<'_, AppState>,
+    id: String,
+    format: String,
+    options: Option<export::ExportOptions>,
+    limit: Option<usize>,
+) -> CmdResult<ExportPreview> {
+    let format = export_format(&format)?;
+    let data = ExportData::load(&state, &id)?;
+    let src = data.source(limit.unwrap_or(usize::MAX));
+    Ok(ExportPreview {
+        shown: src.shown().len(),
+        total: data.segs.len(),
+        preview: export::preview(format, &src, &options.unwrap_or_default()),
+    })
+}
+
+/// Why a PDF of this recording with these options can't be made, if it can't (a transcript in
+/// a script the PDF font lacks). The export dialog asks before offering PDF; same check as the
+/// PDF export itself.
+#[tauri::command]
+pub fn pdf_unsupported(
+    state: State<'_, AppState>,
+    id: String,
+    options: Option<export::ExportOptions>,
+) -> CmdResult<Option<String>> {
+    let data = ExportData::load(&state, &id)?;
+    let src = data.source(usize::MAX);
+    Ok(export::pdf_unsupported(&src, &options.unwrap_or_default()).map(String::from))
 }
 
 // ------------------------------------------------------------------ notes
@@ -1141,6 +1367,7 @@ pub async fn ask(
     question: String,
     attachment_ids: Option<Vec<String>>,
     request_id: String,
+    speaker_scope: Option<SpeakerScope>,
 ) -> CmdResult<AskResult> {
     crate::ai::ask(
         &app,
@@ -1149,6 +1376,7 @@ pub async fn ask(
         question,
         attachment_ids.unwrap_or_default(),
         request_id,
+        speaker_scope.unwrap_or_default(),
     )
     .await
     .map_err(anyhow_err)
@@ -1281,10 +1509,18 @@ pub async fn generate_doc(
     prompt: String,
     skill: Option<String>,
     request_id: String,
+    speakers: Option<Vec<u32>>,
 ) -> CmdResult<Doc> {
-    crate::ai::generate_doc(&app, id, prompt, skill, request_id)
-        .await
-        .map_err(anyhow_err)
+    crate::ai::generate_doc(
+        &app,
+        id,
+        prompt,
+        skill,
+        request_id,
+        speakers.unwrap_or_default(),
+    )
+    .await
+    .map_err(anyhow_err)
 }
 
 #[tauri::command]
@@ -1314,4 +1550,199 @@ pub fn cancel_llm(state: State<'_, AppState>, request_id: String) {
     if let Some(c) = state.llm_jobs.lock().unwrap().get(&request_id) {
         c.store(true, Ordering::Relaxed);
     }
+}
+
+// ------------------------------------------------------------------ speakers
+
+/// Speakers of a recording after a change, for the open transcript.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerUpdate {
+    speakers: Vec<Speaker>,
+    speaker_turns: Vec<SpeakerTurn>,
+    /// (segment id, speaker) for every segment.
+    segment_speakers: Vec<(u32, Option<u32>)>,
+}
+
+fn speaker_update(db: &wwta_core::db::Db, id: &str) -> anyhow::Result<SpeakerUpdate> {
+    Ok(SpeakerUpdate {
+        speakers: db.speakers(id)?,
+        speaker_turns: speakers::turns(db, id)?,
+        segment_speakers: db.segments(id)?.iter().map(|s| (s.id, s.speaker)).collect(),
+    })
+}
+
+/// Run a change on a recording's speakers and return the new state.
+fn change_speakers<T>(
+    app: &AppHandle,
+    id: &str,
+    f: impl FnOnce(&mut wwta_core::db::Db) -> anyhow::Result<T>,
+) -> CmdResult<SpeakerUpdate> {
+    let state = app.state::<AppState>();
+    if state.worker.is_active(id) {
+        return Err("wait until the transcription or speaker detection finishes".into());
+    }
+    let mut db = state.db.lock().unwrap();
+    f(&mut db).map_err(anyhow_err)?;
+    speaker_update(&db, id).map_err(anyhow_err)
+}
+
+fn speaker_thresholds(db: &wwta_core::db::Db, id: &str) -> speakers::Thresholds {
+    let model = db
+        .speaker_window_model(id)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    models::speaker_thresholds(&model)
+}
+
+/// Queue speaker detection of a transcribed recording (no re-transcription). Progress on
+/// `speakers://progress`.
+#[tauri::command]
+pub fn detect_speakers(app: AppHandle, id: String) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    if state.worker.is_active(&id) {
+        return Err("this recording is being transcribed or analyzed already".into());
+    }
+    let Some((spec, _)) = worker::speaker_model(&app) else {
+        return Err("Install a speaker model from the Models page to detect speakers.".into());
+    };
+    let rec = state
+        .db
+        .lock()
+        .unwrap()
+        .recording(&id)
+        .map_err(anyhow_err)?;
+    if rec.segment_count == 0 {
+        return Err("transcribe the recording before detecting speakers".into());
+    }
+    worker::speaker_progress(&app, &id, SpeakerStage::Queued, 0.0, None);
+    state
+        .worker
+        .enqueue(Job {
+            recording_id: id,
+            model_id: Some(spec.id.into()),
+            language: None,
+            kind: JobKind::Speakers,
+        })
+        .map_err(anyhow_err)
+}
+
+#[tauri::command]
+pub fn cancel_speakers(app: AppHandle, state: State<'_, AppState>, id: String) {
+    let was_queued = state.worker.queue.lock().unwrap().contains(&id);
+    if state.worker.cancel(&id) && was_queued {
+        worker::speaker_progress(&app, &id, SpeakerStage::Cancelled, 0.0, None);
+    }
+}
+
+/// Re-cluster the stored voice embeddings into `count` speakers (null = automatic).
+#[tauri::command]
+pub fn set_speaker_count(
+    app: AppHandle,
+    id: String,
+    count: Option<u32>,
+) -> CmdResult<SpeakerUpdate> {
+    change_speakers(&app, &id, |db| {
+        let th = speaker_thresholds(db, &id);
+        speakers::recluster(db, &id, count.map(|c| c.clamp(1, 50) as usize), &th)
+    })
+}
+
+#[tauri::command]
+pub fn merge_speakers(
+    app: AppHandle,
+    id: String,
+    from: u32,
+    into: u32,
+) -> CmdResult<SpeakerUpdate> {
+    change_speakers(&app, &id, |db| speakers::merge(db, &id, from, into))
+}
+
+#[tauri::command]
+pub fn split_speaker(app: AppHandle, id: String, speaker: u32) -> CmdResult<SpeakerUpdate> {
+    change_speakers(&app, &id, |db| speakers::split(db, &id, speaker))
+}
+
+/// Give a segment to another speaker by hand (`speaker` null = a new speaker).
+#[tauri::command]
+pub fn set_segment_speaker(
+    app: AppHandle,
+    id: String,
+    segment_id: u32,
+    speaker: Option<u32>,
+) -> CmdResult<SpeakerUpdate> {
+    change_speakers(&app, &id, |db| {
+        speakers::assign_segment(db, &id, segment_id, speaker)
+    })
+}
+
+/// Name a speaker; with `remember`, its voice is saved under the name and recognized in
+/// other recordings.
+#[tauri::command]
+pub fn rename_speaker(
+    app: AppHandle,
+    id: String,
+    speaker: u32,
+    name: String,
+    remember: bool,
+) -> CmdResult<SpeakerUpdate> {
+    let r = change_speakers(&app, &id, |db| {
+        let th = speaker_thresholds(db, &id);
+        speakers::rename(db, &id, speaker, &name, remember, &th)
+    })?;
+    app.state::<AppState>().analytics.capture(
+        "speaker renamed",
+        serde_json::json!({ "remember": remember && !name.trim().is_empty() }),
+    );
+    Ok(r)
+}
+
+/// Name the recording's unnamed speakers from what is said in it (needs the AI model).
+#[tauri::command]
+pub async fn name_speakers(app: AppHandle, id: String) -> CmdResult<SpeakerUpdate> {
+    if app.state::<AppState>().worker.is_active(&id) {
+        return Err("wait until the transcription or speaker detection finishes".into());
+    }
+    crate::ai::name_speakers(&app, &id)
+        .await
+        .map_err(anyhow_err)?;
+    let state = app.state::<AppState>();
+    let db = state.db.lock().unwrap();
+    speaker_update(&db, &id).map_err(anyhow_err)
+}
+
+/// Remove the detected speakers of a recording.
+#[tauri::command]
+pub fn clear_speakers(app: AppHandle, id: String) -> CmdResult<SpeakerUpdate> {
+    change_speakers(&app, &id, |db| db.clear_speakers(&id))
+}
+
+#[tauri::command]
+pub fn list_speaker_profiles(state: State<'_, AppState>) -> CmdResult<Vec<SpeakerProfile>> {
+    state.db.lock().unwrap().profiles().map_err(anyhow_err)
+}
+
+#[tauri::command]
+pub fn rename_speaker_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+    name: String,
+) -> CmdResult<()> {
+    state
+        .db
+        .lock()
+        .unwrap()
+        .rename_profile(&profile_id, &name)
+        .map_err(anyhow_err)
+}
+
+#[tauri::command]
+pub fn delete_speaker_profile(state: State<'_, AppState>, profile_id: String) -> CmdResult<()> {
+    state
+        .db
+        .lock()
+        .unwrap()
+        .delete_profile(&profile_id)
+        .map_err(anyhow_err)
 }

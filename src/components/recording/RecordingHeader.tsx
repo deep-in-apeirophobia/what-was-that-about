@@ -3,7 +3,7 @@ import { ChevronLeft, Download, Ellipsis, RefreshCw, Sparkles, Trash2, Undo2, X 
 import { api } from "../../lib/api";
 import { formatDate, formatDuration, pluralize } from "../../lib/format";
 import { fileName } from "../../lib/platform";
-import type { ExportFormat, RecordingDetail } from "../../lib/types";
+import type { RecordingDetail } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { useLibrary } from "../../store/library";
 import { useModels } from "../../store/models";
@@ -14,16 +14,10 @@ import { Button, IconButton } from "../ui/Button";
 import { ConfirmDialog } from "../ui/Dialog";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { StatusBadge, isRunning } from "../RecordingStatus";
-import { analyzeRecording, cancelTranscription, enableSemanticSearch, exportTranscript, revertTranscriptFixes, startTranscription } from "./actions";
+import { cancelTranscription, enableSemanticSearch, revertTranscriptFixes, startTranscription } from "./actions";
+import { AnalyzeButton } from "./AnalyzeButton";
+import { ExportDialog } from "./ExportDialog";
 import { TranscribeButton, readyModels } from "./TranscribeControls";
-
-const EXPORTS: { format: ExportFormat; label: string; hint: string }[] = [
-  { format: "txt", label: "Plain text", hint: ".txt" },
-  { format: "md", label: "Markdown with chapters", hint: ".md" },
-  { format: "srt", label: "Subtitles (SRT)", hint: ".srt" },
-  { format: "vtt", label: "Subtitles (WebVTT)", hint: ".vtt" },
-  { format: "json", label: "JSON with word timings", hint: ".json" },
-];
 
 function EditableTitle({ id, title }: { id: string; title: string }) {
   const [editing, setEditing] = useState(false);
@@ -88,17 +82,17 @@ function EditableTitle({ id, title }: { id: string; title: string }) {
 }
 
 export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
-  const { recording, analysis } = detail;
+  const { recording } = detail;
   const navigate = useApp((s) => s.navigate);
   const progress = useLibrary((s) => s.progress[recording.id]);
   const fixing = useLibrary((s) => !!s.fixing[recording.id]);
   const models = useModels((s) => s.models);
   const settings = useSettings((s) => s.settings);
-  const [analyzing, setAnalyzing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const fixedCount = detail.segments.filter((s) => s.originalText != null).length;
   const running = isRunning(recording);
   const ready = recording.status === "ready" && detail.segments.length > 0;
@@ -165,40 +159,10 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
             // Re-transcribing a finished recording lives in the "⋯" menu; a failed one gets a retry here.
             <TranscribeButton recording={recording} />
           ) : null}
-          {ready && !analysis && (
-            <Button
-              variant="primary"
-              icon={<Sparkles className="size-3.5" />}
-              loading={analyzing}
-              disabled={!keyOk}
-              title={keyOk ? "Summary, chapters and topics" : "Add an OpenRouter key in Settings first"}
-              onClick={async () => {
-                setAnalyzing(true);
-                await analyzeRecording(recording.id);
-                setAnalyzing(false);
-              }}
-            >
-              Analyze with AI
-            </Button>
-          )}
-          <Menu
-            align="end"
-            items={[
-              { heading: "Export transcript" },
-              ...EXPORTS.map((e) => ({
-                key: e.format,
-                label: e.label,
-                hint: e.hint,
-                disabled: !ready,
-                onSelect: () => void exportTranscript(recording, e.format),
-              })),
-            ]}
-            trigger={(p) => (
-              <Button {...p} icon={<Download className="size-3.5" />} disabled={!ready}>
-                Export
-              </Button>
-            )}
-          />
+          {ready && <AnalyzeButton detail={detail} />}
+          <Button icon={<Download className="size-3.5" />} disabled={!ready} onClick={() => setExporting(true)}>
+            Export
+          </Button>
           <Menu
             align="end"
             items={[
@@ -234,6 +198,7 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
           />
         </div>
       </div>
+      {ready && <ExportDialog detail={detail} open={exporting} onClose={() => setExporting(false)} />}
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this recording?"

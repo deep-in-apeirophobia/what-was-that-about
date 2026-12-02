@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::context::estimate_tokens;
 use crate::text::fmt_time;
-use crate::types::{Analysis, Chapter, LlmModelInfo, Segment, Tag};
+use crate::types::{Analysis, Chapter, LlmModelInfo, Segment, Speaker, Tag};
 
 pub const BASE_URL: &str = "https://openrouter.ai/api/v1";
 
@@ -356,6 +356,7 @@ pub struct Client {
     http: reqwest::Client,
     key: String,
     base: String,
+    effort: Option<String>,
 }
 
 impl Client {
@@ -378,7 +379,24 @@ impl Client {
             http,
             key: key.trim().to_string(),
             base: base.trim_end_matches('/').to_string(),
+            effort: None,
         })
+    }
+
+    /// Ask chat requests for this reasoning effort; "default" (or empty) leaves it to the model.
+    pub fn with_effort(mut self, effort: &str) -> Self {
+        let e = effort.trim();
+        self.effort = (!e.is_empty() && e != "default").then(|| e.to_string());
+        self
+    }
+
+    /// The `reasoning` request object: the effort, if set, plus `extra`.
+    fn reasoning(&self, extra: Value) -> Option<Value> {
+        let mut r = extra;
+        if let Some(e) = &self.effort {
+            r["effort"] = e.as_str().into();
+        }
+        (r.as_object().is_some_and(|o| !o.is_empty())).then_some(r)
     }
 
     fn req(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
@@ -436,7 +454,7 @@ impl Client {
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": 0.2,
-            "reasoning": { "exclude": true },
+            "reasoning": self.reasoning(json!({ "exclude": true })),
             "usage": { "include": true },
         });
         if json_mode {
@@ -478,6 +496,9 @@ impl Client {
             // hiding them doesn't save tokens (only `delta.content` is shown)
             "usage": { "include": true },
         });
+        if let Some(r) = self.reasoning(json!({})) {
+            body["reasoning"] = r;
+        }
         if !req.tools.is_empty() {
             body["tools"] = req.tools.into();
             if let Some(choice) = req.tool_choice {
@@ -610,6 +631,9 @@ pub async fn list_models() -> Result<Vec<LlmModelInfo>> {
             tools: m["supported_parameters"]
                 .as_array()
                 .is_none_or(|a| a.iter().any(|x| x == "tools")),
+            reasoning: m["supported_parameters"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|x| x == "reasoning")),
         })
         .filter(|m| !m.id.is_empty())
         .collect();
@@ -664,20 +688,75 @@ pub fn language_instruction(ai_language: &str) -> &'static str {
     match ai_language {
         "en" => "Write every piece of prose you produce (titles, summaries, tags, answers) in English, even though the transcript is in another language.",
         "fa" => "Write every piece of prose you produce (titles, summaries, tags, answers) in Persian (فارسی).",
-        _ => "Write every piece of prose you produce in the same language as the transcript (usually Persian/فارسی), unless the user writes to you in another language.",
+        _ => "Write every piece of prose you produce in the same language as the transcript, unless the user writes to you in another language.",
     }
 }
 
-/// One transcript line with its stable id: `[12] (03:21) text`.
-pub fn transcript_line(s: &Segment) -> String {
-    format!("[{}] ({}) {}\n", s.id, fmt_time(s.start), s.text.trim())
+/// The language a recording was transcribed in, for prompts. Recordings from builds before
+/// languages have none and were all Persian.
+pub fn transcript_language(language: Option<&str>) -> &str {
+    language
+        .filter(|l| !l.is_empty() && *l != "auto")
+        .unwrap_or("fa")
+}
+
+/// English name of a transcript language, if the prompts know it.
+fn language_name(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "en" => "English",
+        "zh" => "Chinese",
+        "yue" => "Cantonese",
+        "ar" => "Arabic",
+        "de" => "German",
+        "nl" => "Dutch",
+        "ja" => "Japanese",
+        "fa" => "Persian",
+        "fr" => "French",
+        "es" => "Spanish",
+        "it" => "Italian",
+        "pt" => "Portuguese",
+        "ru" => "Russian",
+        "ko" => "Korean",
+        "tr" => "Turkish",
+        _ => return None,
+    })
+}
+
+/// "a Persian audio recording", "an English audio recording", or "an audio recording".
+fn audio_recording(language: &str) -> String {
+    match language_name(language) {
+        Some(n) if n.starts_with(['A', 'E', 'I', 'O', 'U']) => format!("an {n} audio recording"),
+        Some(n) => format!("a {n} audio recording"),
+        None => "an audio recording".into(),
+    }
+}
+
+/// Speaker labels by id ("Speaker 2" for unnamed ones), for transcript lines.
+pub type SpeakerNames = std::collections::HashMap<u32, String>;
+
+pub fn speaker_names(speakers: &[Speaker]) -> SpeakerNames {
+    speakers.iter().map(|s| (s.id, s.label())).collect()
+}
+
+/// One transcript line with its stable id: `[12] (03:21) text`, or `[12] (03:21) Sara: text`
+/// once speakers are known.
+pub fn transcript_line(s: &Segment, names: &SpeakerNames) -> String {
+    match s.speaker.and_then(|sp| names.get(&sp)) {
+        Some(n) => format!(
+            "[{}] ({}) {n}: {}\n",
+            s.id,
+            fmt_time(s.start),
+            s.text.trim()
+        ),
+        None => format!("[{}] ({}) {}\n", s.id, fmt_time(s.start), s.text.trim()),
+    }
 }
 
 /// Transcript lines with stable ids: `[12] (03:21) text`.
-pub fn transcript_lines(segs: &[Segment], max_chars: usize) -> String {
+pub fn transcript_lines(segs: &[Segment], names: &SpeakerNames, max_chars: usize) -> String {
     let mut out = String::new();
     for s in segs {
-        let line = transcript_line(s);
+        let line = transcript_line(s, names);
         if out.len() + line.len() > max_chars {
             out.push_str("[…transcript truncated…]\n");
             break;
@@ -696,9 +775,9 @@ pub struct TranscriptText {
 }
 
 impl TranscriptText {
-    pub fn full(segs: &[Segment]) -> Self {
+    pub fn full(segs: &[Segment], names: &SpeakerNames) -> Self {
         Self {
-            text: transcript_lines(segs, usize::MAX),
+            text: transcript_lines(segs, names, usize::MAX),
             condensed: false,
         }
     }
@@ -717,16 +796,44 @@ const CONDENSED_NOTE: &str = "The transcript is too long to include in full, so 
 \"### [first–last] time\" heading are notes on that stretch of segments, each line ending with the segment ids it \
 comes from in square brackets.";
 
+/// How the model names speakers, for the `"speakers"` key of a JSON answer.
+const SPEAKER_NAMING: &str = "array of {\"speaker\", \"name\", \"reason\"} naming the speakers listed under \
+\"Speakers to name\" when the transcript makes clear who they are: they introduce themselves, someone addresses \
+them by name and they answer, or others clearly refer to them. \"speaker\" is the label exactly as written before \
+the colon in the transcript lines; \"name\" is how they are called in the recording, in its original script and \
+with a title if one is used (for example \"دکتر احمدی\"); if a speaker is never named but their role is \
+unmistakable (for example the teacher giving a class), a short role is fine (for example \"استاد\"); \"reason\" is \
+one short sentence citing the segment ids that show it. Labels come from voice detection and can be wrong for single \
+sentences, so rely on more than one segment. Leave out every speaker you aren't sure about; an empty array is fine";
+
+/// The "Speakers to name" line of a request, or nothing when there are none.
+fn nameable_line(nameable: &[String]) -> String {
+    if nameable.is_empty() {
+        String::new()
+    } else {
+        format!("Speakers to name: {}\n", nameable.join(", "))
+    }
+}
+
+/// `nameable`: labels of the speakers the analysis may name (unnamed or AI-named ones).
+/// `language`: what the transcript is in (see `transcript_language`).
 pub fn analysis_messages(
     title: &str,
     segs: &[Segment],
     transcript: &TranscriptText,
     ai_language: &str,
+    language: &str,
+    nameable: &[String],
 ) -> Vec<Msg> {
     let last = segs.last().map(|s| s.id).unwrap_or(0);
+    let speakers_key = if nameable.is_empty() {
+        String::new()
+    } else {
+        format!(",\n  \"speakers\": {SPEAKER_NAMING}")
+    };
     let system = format!(
         "You are an expert editor who turns raw speech-recognition transcripts into navigable notes. \
-         The transcript comes from automatic speech recognition of a Persian audio recording, so expect \
+         The transcript comes from automatic speech recognition of {audio}, so expect \
          recognition errors, missing punctuation and spoken-style language; infer intended meaning. \
          {lang}\n\n\
          Respond with ONE JSON object and nothing else, with exactly these keys:\n\
@@ -739,11 +846,12 @@ pub fn analysis_messages(
            \"tags\": array of {{\"name\", \"description\", \"segments\"}} — 4-15 recurring topics/entities/themes; \"segments\" lists \
          every segment id where the topic is discussed,\n\
            \"actionItems\": array of strings (decisions, tasks, follow-ups; empty array if none),\n\
-           \"questions\": array of 3-5 questions a listener might want to ask about this recording\n\
+           \"questions\": array of 3-5 questions a listener might want to ask about this recording{speakers_key}\n\
          }}\n\
          Segment ids are the numbers in square brackets. Use only ids that exist. Tag names should be short (1-3 words) \
          and reusable across recordings (prefer general topics over one-off phrases).{condensed}",
         lang = language_instruction(ai_language),
+        audio = audio_recording(language),
         condensed = if transcript.condensed {
             format!("\n\n{CONDENSED_NOTE} Use those ids for chapters and tags.")
         } else {
@@ -751,10 +859,99 @@ pub fn analysis_messages(
         },
     );
     let user = format!(
-        "Recording: {title}\nSegments: 0..{last}\n\nTranscript:\n{}",
+        "Recording: {title}\nSegments: 0..{last}\n{}\nTranscript:\n{}",
+        nameable_line(nameable),
         transcript.text
     );
     vec![Msg::system(system), Msg::user(user)]
+}
+
+/// Ask only for speaker names (for a recording analyzed before its speakers were known).
+pub fn speaker_naming_messages(
+    title: &str,
+    transcript: &TranscriptText,
+    ai_language: &str,
+    language: &str,
+    nameable: &[String],
+) -> Vec<Msg> {
+    let system = format!(
+        "You identify who is speaking in a transcript made by automatic speech recognition of {audio}, so \
+         expect recognition errors. Each line is `[segment id] (time) speaker label: text`. {lang}\n\n\
+         Respond with ONE JSON object and nothing else: {{\"speakers\": {SPEAKER_NAMING}}}{condensed}",
+        lang = language_instruction(ai_language),
+        audio = audio_recording(language),
+        condensed = if transcript.condensed {
+            format!("\n\n{CONDENSED_NOTE}")
+        } else {
+            String::new()
+        },
+    );
+    let user = format!(
+        "Recording: {title}\n{}\nTranscript:\n{}",
+        nameable_line(nameable),
+        transcript.text
+    );
+    vec![Msg::system(system), Msg::user(user)]
+}
+
+/// The speaker names in a model's JSON answer: (speaker id, name, reason). `nameable` pairs
+/// the speaker ids the model may name with the labels it saw. None when the answer has no
+/// `"speakers"` list (the model ignored it), so earlier names can stay.
+pub fn parse_speaker_names(
+    v: &Value,
+    nameable: &[(u32, String)],
+) -> Option<Vec<(u32, String, String)>> {
+    static GENERIC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(speaker|گوینده)\s*\d*$|^(unknown|نامشخص|ناشناس)$").unwrap()
+    });
+    let items = v.get("speakers")?.as_array()?;
+    let mut out: Vec<(u32, String, String)> = Vec::new();
+    for item in items {
+        let label = item.get("speaker").and_then(|x| match x {
+            Value::String(s) => Some(s.trim().trim_end_matches(':').trim().to_string()),
+            Value::Number(n) => Some(format!("Speaker {n}")),
+            _ => None,
+        });
+        let Some(label) = label else { continue };
+        let Some(&(id, _)) = nameable
+            .iter()
+            .find(|(_, l)| l.trim().eq_ignore_ascii_case(&label))
+        else {
+            continue;
+        };
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if name.is_empty() || name.chars().count() > 60 || GENERIC.is_match(&name) {
+            continue;
+        }
+        if out.iter().any(|(s, _, _)| *s == id) {
+            continue;
+        }
+        let reason: String = item
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(240)
+            .collect();
+        out.push((id, name, reason));
+    }
+    // one name for two voices means the model mixed them up
+    let key = |n: &str| n.to_lowercase();
+    let dup: std::collections::HashSet<String> = out
+        .iter()
+        .enumerate()
+        .filter(|(i, (_, n, _))| out[..*i].iter().any(|(_, m, _)| key(m) == key(n)))
+        .map(|(_, (_, n, _))| key(n))
+        .collect();
+    out.retain(|(_, n, _)| !dup.contains(&key(n)));
+    Some(out)
 }
 /// Extract the first top-level JSON object from a model response.
 pub fn extract_json(s: &str) -> Result<Value> {
@@ -956,10 +1153,14 @@ impl CitationRewriter {
 
 /// Ask the model to condense one transcript section (`level` 0) or a group of section
 /// notes (`level` ≥ 1) into shorter notes that keep segment ids.
-pub fn condense_messages(title: &str, input: &str, level: u32) -> Vec<Msg> {
-    let system = "You condense automatic speech-recognition transcripts of Persian audio into dense notes. The \
-                  notes stand in for the transcript later, when someone asks questions about the recording or \
-                  wants a summary, so nothing important may be lost.";
+pub fn condense_messages(title: &str, input: &str, level: u32, language: &str) -> Vec<Msg> {
+    let system = format!(
+        "You condense automatic speech-recognition transcripts of {} into dense notes. The notes stand in \
+         for the transcript later, when someone asks questions about the recording or wants a summary, so \
+         nothing important may be lost.",
+        audio_recording(language)
+    );
+    let system = system.as_str();
     let user = if level == 0 {
         format!(
             "Condense this part of the transcript of \"{title}\". Keep every fact, name, number, date, claim, \
@@ -1092,16 +1293,39 @@ pub fn fix_batches(segs: &[Segment]) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-const FIX_SYSTEM: &str = "You proofread automatic speech recognition (ASR) transcripts of Persian (Farsi) audio. \
+/// The system prompt for fixing a transcript in `language`. Script-specific rules (Persian
+/// half-spaces and letter forms, spacing in Chinese and Japanese) apply only to their language:
+/// applied elsewhere they would damage the text (Arabic uses ي ك, which Persian rewrites).
+fn fix_system(language: &str) -> String {
+    let specific = match language {
+        "fa" => "- words wrongly split or joined, missing or wrong half-spaces (ZWNJ, e.g. می\u{200c}شود), spelling mistakes\n\
+                 - Arabic letter forms (ي ك) instead of Persian (ی ک)\n\
+                 - missing or wrong punctuation (، . ؟ !)\n"
+            .to_string(),
+        "zh" | "ja" | "yue" => "- wrong characters that sound alike, spelling mistakes\n\
+                 - missing or wrong punctuation (full-width: ，。？！); never add spaces between words\n"
+            .to_string(),
+        "ar" => "- words wrongly split or joined, spelling mistakes; keep Arabic letter forms (ي ك ة) and \
+                 don't add diacritics the transcript doesn't have\n\
+                 - missing or wrong punctuation (، . ؟ !)\n"
+            .to_string(),
+        _ => "- words wrongly split or joined, spelling mistakes\n\
+                 - missing or wrong punctuation and capitalization\n"
+            .to_string(),
+    };
+    let colloquial = if language == "fa" {
+        " (می\u{200c}خوام must not become می\u{200c}خواهم)"
+    } else {
+        ""
+    };
+    format!(
+        "You proofread automatic speech recognition (ASR) transcripts of {audio}. \
     Each line is one segment: `[id] text`. Fix recognition errors so each segment says what the speaker \
     actually said:\n\
     - misheard words: use the context to pick the word that was meant (usually one that sounds similar)\n\
-    - words wrongly split or joined, missing or wrong half-spaces (ZWNJ, e.g. می\u{200c}شود), spelling mistakes\n\
-    - Arabic letter forms (ي ك) instead of Persian (ی ک)\n\
-    - missing or wrong punctuation (، . ؟ !)\n\
+{specific}\
     Rules:\n\
-    - Keep the speaker's words, word order and spoken style. Colloquial forms stay colloquial \
-    (می\u{200c}خوام must not become می\u{200c}خواهم). \
+    - Keep the speaker's words, word order and spoken style. Colloquial forms stay colloquial{colloquial}. \
     Never paraphrase, summarize, translate, censor, complete or reorder.\n\
     - Keep words from other languages, filler words and repetitions; keep numbers in the form they have \
     (digits stay digits, words stay words).\n\
@@ -1109,8 +1333,11 @@ const FIX_SYSTEM: &str = "You proofread automatic speech recognition (ASR) trans
     - Only change what is clearly a recognition error; when unsure, leave the text as it is.\n\
     - Correct only the segments under \"Segments to correct\". Context lines are there to help you \
     understand; never return them.\n\
-    Respond with ONE JSON object and nothing else: {\"fixes\": [{\"id\": 12, \"text\": \"the complete corrected \
-    text of segment 12\"}]}. List only the segments you changed; reply {\"fixes\": []} if none need changes.";
+    Respond with ONE JSON object and nothing else: {{\"fixes\": [{{\"id\": 12, \"text\": \"the complete corrected \
+    text of segment 12\"}}]}}. List only the segments you changed; reply {{\"fixes\": []}} if none need changes.",
+        audio = audio_recording(language),
+    )
+}
 
 fn id_lines(segs: &[Segment]) -> String {
     segs.iter()
@@ -1125,6 +1352,7 @@ pub fn fix_messages(
     summary: Option<&str>,
     segs: &[Segment],
     batch: std::ops::Range<usize>,
+    language: &str,
 ) -> Vec<Msg> {
     let mut user = format!("Recording: {title}\n");
     if let Some(s) = summary.map(str::trim).filter(|s| !s.is_empty()) {
@@ -1150,7 +1378,7 @@ pub fn fix_messages(
             id_lines(after)
         ));
     }
-    vec![Msg::system(FIX_SYSTEM), Msg::user(user)]
+    vec![Msg::system(fix_system(language)), Msg::user(user)]
 }
 
 /// A correction is a small edit of the segment, not a rewrite or a dropped sentence.
@@ -1197,6 +1425,7 @@ mod tests {
                 text: format!("جمله {i}"),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect()
     }
@@ -1357,7 +1586,23 @@ mod tests {
             input_modalities: modalities.iter().map(|m| m.to_string()).collect(),
             created: Some(created),
             tools: true,
+            reasoning: false,
         }
+    }
+
+    #[test]
+    fn sends_a_reasoning_effort_only_when_one_is_chosen() {
+        let c = Client::with_base("key", "http://localhost").unwrap();
+        let exclude = serde_json::json!({ "exclude": true });
+        assert_eq!(c.reasoning(exclude.clone()), Some(exclude));
+        assert_eq!(c.reasoning(serde_json::json!({})), None);
+        let c = c.with_effort("default");
+        assert_eq!(c.reasoning(serde_json::json!({})), None);
+        let c = c.with_effort("high");
+        assert_eq!(
+            c.reasoning(serde_json::json!({ "exclude": true })),
+            Some(serde_json::json!({ "exclude": true, "effort": "high" }))
+        );
     }
 
     #[test]
@@ -1424,14 +1669,16 @@ mod tests {
             Content::Text(t) => t.clone(),
             Content::Parts(_) => panic!("fix prompts are plain text"),
         };
-        let user = text(&fix_messages("t", Some("خلاصه"), &s, b[1].clone())[1]);
+        let user = text(&fix_messages("t", Some("خلاصه"), &s, b[1].clone(), "fa")[1]);
         assert!(user.contains("خلاصه"));
         assert!(user.contains(
             "Context before (don't correct):\n[77] جمله 77\n[78] جمله 78\n[79] جمله 79\n"
         ));
         assert!(user.contains("Segments to correct:\n[80] جمله 80\n"));
         assert!(user.contains("Context after (don't correct):\n[160] جمله 160\n"));
-        assert!(!text(&fix_messages("t", None, &s, b[0].clone())[1]).contains("Context before"));
+        assert!(
+            !text(&fix_messages("t", None, &s, b[0].clone(), "fa")[1]).contains("Context before")
+        );
     }
 
     #[test]
@@ -1460,8 +1707,87 @@ mod tests {
 
     #[test]
     fn transcript_lines_truncate() {
-        let t = transcript_lines(&segs(3), 1000);
+        let t = transcript_lines(&segs(3), &SpeakerNames::new(), 1000);
         assert!(t.starts_with("[0] (0:00) جمله 0"));
-        assert!(transcript_lines(&segs(100), 50).contains("truncated"));
+        assert!(transcript_lines(&segs(100), &SpeakerNames::new(), 50).contains("truncated"));
+    }
+
+    #[test]
+    fn analysis_asks_for_speaker_names_only_when_some_are_open() {
+        let t = TranscriptText::full(&segs(3), &SpeakerNames::new());
+        let plain = analysis_messages("r", &segs(3), &t, "auto", "fa", &[]);
+        assert!(!plain[0].content.text().contains("\"speakers\""));
+        assert!(!plain[1].content.text().contains("Speakers to name"));
+        let named = analysis_messages(
+            "r",
+            &segs(3),
+            &t,
+            "auto",
+            "fa",
+            &["Speaker 1".into(), "Speaker 3".into()],
+        );
+        assert!(named[0].content.text().contains("\"speakers\": array of"));
+        assert!(named[1]
+            .content
+            .text()
+            .contains("Speakers to name: Speaker 1, Speaker 3\n"));
+    }
+
+    #[test]
+    fn speaker_names_come_back_only_for_open_speakers() {
+        let nameable = vec![
+            (0, "Speaker 1".to_string()),
+            (2, "Speaker 3".to_string()),
+            (4, "استاد".to_string()),
+        ];
+        let v = json!({ "speakers": [
+            { "speaker": "speaker 1:", "name": "  دکتر   احمدی ", "reason": "Introduces himself in [3]." },
+            { "speaker": "Speaker 2", "name": "Sara", "reason": "not open" },
+            { "speaker": "Speaker 3", "name": "Speaker 3", "reason": "generic" },
+            { "speaker": "استاد", "name": "استاد", "reason": "gives the class" },
+            { "speaker": "Speaker 1", "name": "Someone else", "reason": "second answer for the same voice" },
+        ]});
+        assert_eq!(
+            parse_speaker_names(&v, &nameable).unwrap(),
+            vec![
+                (
+                    0,
+                    "دکتر احمدی".to_string(),
+                    "Introduces himself in [3].".to_string()
+                ),
+                (4, "استاد".to_string(), "gives the class".to_string()),
+            ]
+        );
+        // one name for two voices is a mix-up: neither keeps it
+        let v = json!({ "speakers": [
+            { "speaker": "Speaker 1", "name": "Reza" },
+            { "speaker": "Speaker 3", "name": "reza" },
+        ]});
+        assert_eq!(parse_speaker_names(&v, &nameable), Some(vec![]));
+        // no list at all: keep what was there
+        assert_eq!(
+            parse_speaker_names(&json!({ "title": "x" }), &nameable),
+            None
+        );
+    }
+
+    #[test]
+    fn fix_rules_follow_the_transcript_language() {
+        let fa = fix_system("fa");
+        assert!(
+            fa.contains("a Persian audio recording") && fa.contains("instead of Persian (ی ک)")
+        );
+        // Arabic must keep its own letter forms; Chinese gets no spaces
+        let ar = fix_system("ar");
+        assert!(ar.contains("an Arabic audio recording") && !ar.contains("instead of Persian"));
+        assert!(ar.contains("keep Arabic letter forms"));
+        assert!(fix_system("zh").contains("never add spaces"));
+        let en = fix_system("en");
+        assert!(en.contains("an English audio recording") && !en.contains("ZWNJ"));
+        // rules line up with the shared ones (no stray indentation)
+        assert!(en.contains("one that sounds similar)\n- words wrongly split"));
+        // recordings from before languages were Persian
+        assert_eq!(transcript_language(None), "fa");
+        assert_eq!(transcript_language(Some("de")), "de");
     }
 }

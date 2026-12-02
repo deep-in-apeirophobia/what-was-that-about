@@ -5,8 +5,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EngineKind {
+    /// whisper.cpp (GPU through Vulkan/Metal, or CPU)
     Whisper,
-    Shenava,
+    /// sherpa-onnx (CPU)
+    #[serde(alias = "shenava")]
+    Onnx,
+    /// Voice embeddings for speaker detection (not a speech recognizer).
+    Speakers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,7 +41,15 @@ pub struct ModelInfo {
     pub engine: EngineKind,
     pub description: String,
     pub license: String,
+    /// Attribution or terms worth knowing (e.g. CC-BY credit).
+    pub license_note: Option<String>,
     pub recommended_for: String,
+    /// Parameter count, e.g. "600M".
+    pub params: String,
+    /// Supported languages; ones with a published error rate first.
+    pub languages: Vec<ModelLanguage>,
+    /// Can run on a GPU (whisper.cpp); otherwise CPU only.
+    pub gpu: bool,
     pub download_bytes: u64,
     pub disk_bytes: u64,
     pub homepage: String,
@@ -45,6 +58,17 @@ pub struct ModelInfo {
     pub install_dir: String,
     pub manual_files: Vec<ManualFile>,
     pub manual_instructions: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelLanguage {
+    /// ISO 639-1 code ("yue" for Cantonese).
+    pub code: String,
+    /// Word error rate in percent (character error rate for Chinese and Japanese).
+    pub error_rate: Option<f32>,
+    /// Test set the error rate comes from, e.g. "FLEURS".
+    pub benchmark: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +141,9 @@ pub struct Recording {
     pub updated_at: String,
     pub status: RecordingStatus,
     pub model_id: Option<String>,
+    /// Language the transcript was made in (ISO 639-1), when known.
+    #[serde(default)]
+    pub language: Option<String>,
     pub error: Option<String>,
     pub segment_count: u32,
     pub has_analysis: bool,
@@ -144,6 +171,84 @@ pub struct Segment {
     /// The speech recognizer's text, kept when an AI fix changed `text`; None otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_text: Option<String>,
+    /// Who speaks (a [`Speaker`] id of the recording), once speakers were detected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<u32>,
+}
+
+/// A voice in one recording. Ids are stable per recording ("Speaker 3" stays 3 when others
+/// are merged away or the count changes).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Speaker {
+    pub id: u32,
+    /// Empty when unnamed; the UI then shows "Speaker {id + 1}".
+    pub name: String,
+    /// The saved voice this speaker is linked to (named by the user or matched automatically).
+    pub profile_id: Option<String>,
+    /// Named from a saved voice profile, not by the user.
+    pub auto_named: bool,
+    /// Named by the AI analysis from what is said in the recording ("I'm Dr. Ahmadi"),
+    /// not by the user. A saved voice or the user's own name replaces it.
+    #[serde(default)]
+    pub ai_named: bool,
+    /// Why the AI chose the name, for the user to check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_reason: Option<String>,
+    /// Seconds of speech and number of segments assigned to this speaker.
+    pub speech_sec: f64,
+    pub segment_count: u32,
+}
+
+impl Speaker {
+    pub fn label(&self) -> String {
+        speaker_label(self.id, &self.name)
+    }
+}
+
+pub fn speaker_label(id: u32, name: &str) -> String {
+    match name.trim() {
+        "" => format!("Speaker {}", id + 1),
+        n => n.to_string(),
+    }
+}
+
+/// Who speaks when, in time order (finer than segments: a segment can hold a change).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerTurn {
+    pub start: f64,
+    pub end: f64,
+    pub speaker: u32,
+}
+
+/// A voice the user named, recognized again in other recordings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerProfile {
+    pub id: String,
+    pub name: String,
+    /// Speaker embedding model the voice print was made with.
+    pub model: String,
+    /// Recordings where a speaker is linked to this voice.
+    pub recording_count: u32,
+    pub created_at: String,
+}
+
+/// Limits what Ask and Docs may read to some speakers. Empty lists mean no limit.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SpeakerScope {
+    /// Speakers of the recording (Ask about a recording, Docs).
+    pub speakers: Vec<u32>,
+    /// Saved voices (Ask your library).
+    pub profiles: Vec<String>,
+}
+
+impl SpeakerScope {
+    pub fn is_empty(&self) -> bool {
+        self.speakers.is_empty() && self.profiles.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -284,6 +389,9 @@ pub struct Doc {
     pub model: String,
     pub created_at: String,
     pub updated_at: String,
+    /// Speakers the doc was limited to (empty = everyone).
+    #[serde(default)]
+    pub speakers: Vec<u32>,
 }
 
 /// A user note/comment on a stretch of a recording, anchored by time so it survives
@@ -324,6 +432,9 @@ pub struct RecordingDetail {
     /// Ask conversations about this recording, most recent first.
     pub threads: Vec<ChatThread>,
     pub embeddings_indexed: bool,
+    /// Detected speakers (empty until speaker detection ran).
+    pub speakers: Vec<Speaker>,
+    pub speaker_turns: Vec<SpeakerTurn>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -355,6 +466,30 @@ pub struct TranscriptionProgress {
     pub progress: f32,
     pub message: Option<String>,
     pub new_segments: Vec<Segment>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpeakerStage {
+    Queued,
+    Decoding,
+    LoadingModel,
+    Embedding,
+    Clustering,
+    Done,
+    Error,
+    Cancelled,
+}
+
+/// Event `speakers://progress`: speaker detection of one recording.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerProgress {
+    pub recording_id: String,
+    pub stage: SpeakerStage,
+    /// 0..1 for the current stage
+    pub progress: f32,
+    pub message: Option<String>,
 }
 
 /// Event `transcript://fix-progress`: one batch of an AI transcript fix finished.
@@ -422,9 +557,15 @@ pub struct TagSummary {
 pub struct Settings {
     pub openrouter_api_key: String,
     pub llm_model: String,
+    /// Reasoning effort sent with chat model requests: "default" (the model's own),
+    /// "low", "medium" or "high".
+    pub llm_effort: String,
     pub embedding_model: String,
     /// "auto" | "en" | "fa"
     pub ai_language: String,
+    /// Language the user transcribes in (ISO 639-1, or "auto"); filters and ranks models.
+    pub transcription_language: String,
+    /// Empty: the best installed model for `transcription_language`.
     pub default_model_id: String,
     pub use_gpu: bool,
     pub threads: u32,
@@ -437,6 +578,9 @@ pub struct Settings {
     pub persian_digits: bool,
     pub precise_word_timings: bool,
     pub auto_analyze: bool,
+    /// Detect speakers after each transcription (when the speaker model is installed).
+    pub detect_speakers: bool,
+    pub speaker_model_id: String,
     /// Anonymous usage statistics (PostHog). On by default, opt-out.
     pub analytics_enabled: bool,
     /// Crash and error reports (Sentry). On by default, opt-out.
@@ -452,9 +596,11 @@ impl Default for Settings {
         Self {
             openrouter_api_key: String::new(),
             llm_model: "deepseek/deepseek-v4-flash".into(),
+            llm_effort: "default".into(),
             embedding_model: "baai/bge-m3".into(),
             ai_language: "auto".into(),
-            default_model_id: "shenava-koochik".into(),
+            transcription_language: "en".into(),
+            default_model_id: String::new(),
             use_gpu: true,
             threads: 0,
             copy_into_library: true,
@@ -464,11 +610,39 @@ impl Default for Settings {
             persian_digits: true,
             precise_word_timings: true,
             auto_analyze: false,
+            detect_speakers: true,
+            speaker_model_id: crate::models::DEFAULT_SPEAKER_MODEL.into(),
             analytics_enabled: true,
             crash_reports_enabled: true,
             auto_update: true,
             update_channel: String::new(),
         }
+    }
+}
+
+impl Settings {
+    /// Settings from the stored `settings.json` (None: no file). Builds before languages only
+    /// transcribed Persian, so their users stay on Persian with the model that was the implicit
+    /// default then. That covers files without `transcriptionLanguage`, and installs from those
+    /// builds that never saved settings (`earlier_install`: they have recordings or a Persian
+    /// model installed).
+    pub fn from_stored(json: Option<serde_json::Value>, earlier_install: bool) -> Self {
+        let mut s: Settings = json
+            .clone()
+            .and_then(|j| serde_json::from_value(j).ok())
+            .unwrap_or_default();
+        let has = |key: &str| json.as_ref().is_some_and(|j| j.get(key).is_some());
+        let from_persian_build = match &json {
+            Some(_) => !has("transcriptionLanguage"),
+            None => earlier_install,
+        };
+        if from_persian_build {
+            s.transcription_language = "fa".into();
+            if !has("defaultModelId") {
+                s.default_model_id = "shenava-koochik".into();
+            }
+        }
+        s
     }
 }
 
@@ -484,7 +658,7 @@ pub struct GpuDevice {
 #[serde(rename_all = "camelCase")]
 pub struct Engines {
     pub whisper: bool,
-    pub shenava: bool,
+    pub onnx: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -519,6 +693,9 @@ pub struct LlmModelInfo {
     /// Takes tool definitions, which Ask and Docs need.
     #[serde(default)]
     pub tools: bool,
+    /// Takes a reasoning effort.
+    #[serde(default)]
+    pub reasoning: bool,
 }
 
 impl LlmModelInfo {
@@ -545,4 +722,36 @@ pub struct LlmStreamEvent {
 
 pub fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn new_installs_start_in_english() {
+        let s = Settings::from_stored(None, false);
+        assert_eq!(s.transcription_language, "en");
+        assert_eq!(s.default_model_id, "");
+    }
+
+    #[test]
+    fn persian_builds_stay_persian() {
+        let lang_and_model =
+            |s: &Settings| (s.transcription_language.clone(), s.default_model_id.clone());
+        // a settings file from before languages
+        let s = Settings::from_stored(Some(json!({ "useGpu": false })), false);
+        assert_eq!(lang_and_model(&s), ("fa".into(), "shenava-koochik".into()));
+        assert!(!s.use_gpu);
+        // ...with a default the user picked
+        let s = Settings::from_stored(Some(json!({ "defaultModelId": "taraneh-wlarge" })), true);
+        assert_eq!(lang_and_model(&s), ("fa".into(), "taraneh-wlarge".into()));
+        // an earlier install that never saved settings
+        let s = Settings::from_stored(None, true);
+        assert_eq!(lang_and_model(&s), ("fa".into(), "shenava-koochik".into()));
+        // current settings are taken as they are
+        let s = Settings::from_stored(Some(json!({ "transcriptionLanguage": "de" })), true);
+        assert_eq!(lang_and_model(&s), ("de".into(), String::new()));
+    }
 }

@@ -38,6 +38,7 @@ import {
 import { toast } from "../store/toasts";
 import { Button, IconButton } from "./ui/Button";
 import { ConfirmDialog, Dialog } from "./ui/Dialog";
+import { SpeakerScopePicker } from "./SpeakerScopePicker";
 import { Markdown } from "./ui/Markdown";
 import { Menu } from "./ui/Menu";
 import { Spinner, inputClass, textareaClass } from "./ui/misc";
@@ -500,6 +501,12 @@ function Composer({
 
   return (
     <div className="border-t border-line p-3">
+      <SpeakerScopePicker
+        recordingId={scope}
+        value={chat.speakerScope}
+        onChange={(v) => useChats.getState().setSpeakerScope(scope, v)}
+        className="mb-1.5"
+      />
       {chat.drafts.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1.5">
           {chat.drafts.map((d) => (

@@ -132,7 +132,7 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
       ) : (
         // Both import sources, grouped under one label so they read as one action, not two places.
         <div role="group" aria-labelledby="sidebar-import" className="mt-2">
-          <div id="sidebar-import" className="px-2.5 pb-0.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
+          <div id="sidebar-import" className="px-2.5 pb-0.5 eyebrow">
             Import
           </div>
           <button type="button" onClick={() => void importViaDialog()} className={item}>
@@ -193,7 +193,7 @@ function RecentList() {
   const openRecording = useApp((s) => s.openRecording);
   return (
     <div className="mt-5 flex min-h-0 flex-1 flex-col">
-      <h2 className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">Recent</h2>
+      <h2 className="px-2.5 pb-1.5 eyebrow">Recent</h2>
       {loaded && !recordings.length ? (
         <p className="px-2.5 text-[12.5px] text-muted">Recordings you import show up here.</p>
       ) : (

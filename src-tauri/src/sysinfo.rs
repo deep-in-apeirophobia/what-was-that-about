@@ -76,3 +76,162 @@ pub fn total_memory() -> u64 {
 pub fn total_memory() -> u64 {
     0
 }
+
+static HARDWARE: OnceLock<wwta_core::hardware::Hardware> = OnceLock::new();
+/// The CPU score came from the cache or was measured while idle (and cached).
+static SCORE_RELIABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether `hardware`'s CPU score can be trusted beyond this session: false when it was
+/// measured while a transcription competed for the CPU.
+pub fn score_reliable() -> bool {
+    SCORE_RELIABLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// This computer's hardware for speed estimates. The CPU benchmark (about half a second at
+/// full load) runs once per app version and CPU, the first time something needs estimates;
+/// the result is kept in `hardware.json`, unless `busy()` (a transcription competing for the
+/// CPU) before or after the benchmark: then the score serves this session only and the next
+/// launch measures again.
+pub fn hardware(
+    data_dir: &std::path::Path,
+    busy: impl Fn() -> bool,
+) -> wwta_core::hardware::Hardware {
+    use wwta_core::hardware::{self, Hardware};
+    HARDWARE
+        .get_or_init(|| {
+            let threads = wwta_core::asr::effective_threads(0) as u32;
+            let cpu_name = hardware::cpu_name();
+            let key = hardware_key(cpu_name.as_deref(), threads);
+            let path = data_dir.join("hardware.json");
+            let cached: Option<f32> = std::fs::read(&path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .filter(|v| v["key"].as_str() == Some(key.as_str()))
+                .and_then(|v| v["cpuScore"].as_f64())
+                .map(|s| s as f32);
+            if cached.is_some() {
+                SCORE_RELIABLE.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            let cpu_score = cached.unwrap_or_else(|| {
+                let busy_before = busy();
+                // Best of three short runs, so a moment of other load (the UI starting, a
+                // decode) doesn't get cached as this computer's speed.
+                let s = (0..3)
+                    .map(|_| {
+                        hardware::cpu_benchmark(
+                            threads as usize,
+                            std::time::Duration::from_millis(170),
+                        )
+                    })
+                    .fold(0f32, f32::max);
+                if !busy_before && !busy() {
+                    SCORE_RELIABLE.store(true, std::sync::atomic::Ordering::Relaxed);
+                    let _ = std::fs::write(
+                        &path,
+                        serde_json::json!({ "key": key, "cpuScore": s }).to_string(),
+                    );
+                }
+                s
+            });
+            let whisper_runtime = wwta_core::asr::whisper::runtime_available();
+            Hardware {
+                cpu_name,
+                cpu_threads: std::thread::available_parallelism()
+                    .map(|n| n.get() as u32)
+                    .unwrap_or(1),
+                cpu_score,
+                bench_threads: threads,
+                ram_bytes: total_memory(),
+                gpus: if whisper_runtime && wwta_core::asr::whisper::GPU_BACKEND != "none" {
+                    gpu_devices_cached()
+                } else {
+                    vec![]
+                },
+                whisper_runtime,
+            }
+        })
+        .clone()
+}
+
+/// Transcription setup from the settings, for estimates.
+pub fn setup(s: &wwta_core::types::Settings) -> wwta_core::hardware::Setup {
+    wwta_core::hardware::Setup {
+        use_gpu: s.use_gpu,
+        threads: s.threads,
+        skip_alignment: !s.precise_word_timings,
+    }
+}
+
+/// Size of a model's installed main file (what the Whisper loader sizes GPU memory by).
+pub fn installed_size(models_root: &std::path::Path, id: &str) -> Option<u64> {
+    let file = wwta_core::models::model_file(models_root, id)?;
+    std::fs::metadata(file).ok().map(|m| m.len())
+}
+
+/// Hardware report for the current settings and installed models.
+pub fn report(
+    state: &crate::state::AppState,
+    hw: &wwta_core::hardware::Hardware,
+    s: &wwta_core::types::Settings,
+) -> wwta_core::hardware::HardwareReport {
+    wwta_core::hardware::report(
+        hw,
+        setup(s),
+        |id| installed_size(&state.paths.models, id),
+        |model, key| measured_speed(&state.paths.data, model, key),
+    )
+}
+
+/// The hardware summary if it was already computed (never starts the benchmark, e.g. during a
+/// transcription, where it would compete for the CPU).
+pub fn hardware_if_ready() -> Option<wwta_core::hardware::Hardware> {
+    HARDWARE.get().cloned()
+}
+
+/// Identifies the app version and computer a benchmark or hardware profile belongs to.
+pub fn hardware_key(cpu_name: Option<&str>, threads: u32) -> String {
+    format!(
+        "{}|{}|{threads}",
+        env!("CARGO_PKG_VERSION"),
+        cpu_name.unwrap_or("")
+    )
+}
+
+fn speeds_path(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("speeds.json")
+}
+
+type Speeds = std::collections::HashMap<String, (f32, u32)>;
+
+fn read_speeds(data_dir: &std::path::Path) -> Speeds {
+    std::fs::read(speeds_path(data_dir))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Speed measured on this computer for a model under a `Setup::speed_key` ("gpu", "cpu" or
+/// "cpu-4t").
+pub fn measured_speed(data_dir: &std::path::Path, model: &str, device: &str) -> Option<f32> {
+    read_speeds(data_dir)
+        .get(&format!("{model}|{device}"))
+        .map(|(s, _)| *s)
+}
+
+/// Remember how fast a transcription ran (moving average, recent runs weigh more).
+pub fn record_speed(data_dir: &std::path::Path, model: &str, device: &str, speed: f32) {
+    if !speed.is_finite() || speed <= 0.0 {
+        return;
+    }
+    let mut all = read_speeds(data_dir);
+    let e = all.entry(format!("{model}|{device}")).or_insert((speed, 0));
+    e.0 = if e.1 == 0 {
+        speed
+    } else {
+        e.0 * 0.6 + speed * 0.4
+    };
+    e.1 += 1;
+    if let Ok(json) = serde_json::to_vec(&all) {
+        let _ = std::fs::write(speeds_path(data_dir), json);
+    }
+}

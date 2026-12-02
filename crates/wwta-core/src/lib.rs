@@ -8,9 +8,11 @@ pub mod db;
 pub mod export;
 pub mod flv;
 pub mod ggml;
+pub mod hardware;
 pub mod llm;
 pub mod models;
 pub mod search;
+pub mod speakers;
 pub mod text;
 pub mod types;
 

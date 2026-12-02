@@ -1,6 +1,7 @@
 //! Engine-independent helpers: grouping VAD speech regions into decoder chunks and
 //! assembling word timings from sub-word tokens.
 
+use crate::text::starts_new_word;
 use crate::types::Word;
 
 /// Merge sorted speech regions (sample ranges) into chunks of at most `max_len` samples,
@@ -71,10 +72,14 @@ pub fn words_from_pieces(
     let mut words: Vec<(String, f64)> = Vec::new();
     for (i, tok) in tokens.iter().enumerate() {
         let t = offset + times.get(i).copied().unwrap_or(0.0) as f64;
-        let starts_word = tok.starts_with('\u{2581}') || tok.starts_with(' ');
+        let spaced = tok.starts_with('\u{2581}') || tok.starts_with(' ');
         let piece = tok.trim_start_matches(['\u{2581}', ' ']);
-        if starts_word || words.is_empty() {
-            if piece.is_empty() && !starts_word {
+        let new_word = match words.last() {
+            None => true,
+            Some((prev, _)) => spaced || starts_new_word(prev, piece),
+        };
+        if new_word {
+            if piece.is_empty() && !spaced {
                 continue;
             }
             words.push((piece.to_string(), t));
@@ -106,23 +111,54 @@ pub fn words_from_pieces(
 }
 
 /// Byte-level BPE tokens (Whisper) with start/end times -> words. A token whose bytes
-/// begin with a space starts a new word; multi-byte UTF-8 may span tokens.
+/// begin with a space starts a new word, as does every character of scripts written without
+/// spaces; multi-byte UTF-8 characters may span tokens.
 pub fn words_from_byte_tokens(tokens: &[(Vec<u8>, f64, f64)]) -> Vec<Word> {
-    let mut acc: Vec<(Vec<u8>, f64, f64)> = Vec::new();
+    // 1) merge tokens until they decode as whole characters
+    let mut units: Vec<(String, f64, f64)> = Vec::new();
+    let mut pending: Option<(Vec<u8>, f64)> = None;
     for (bytes, s, e) in tokens {
         if bytes.is_empty() {
             continue;
         }
-        if bytes[0] == b' ' || acc.is_empty() {
-            acc.push((bytes.clone(), *s, *e));
+        let (buf, start) = match pending.take() {
+            Some((mut p, ps)) => {
+                p.extend_from_slice(bytes);
+                (p, ps)
+            }
+            None => (bytes.clone(), *s),
+        };
+        match std::str::from_utf8(&buf) {
+            Ok(t) => units.push((t.to_string(), start, *e)),
+            // ends inside a character: wait for the rest
+            Err(err) if err.error_len().is_none() && buf.len() < 16 => pending = Some((buf, start)),
+            Err(_) => units.push((String::from_utf8_lossy(&buf).into_owned(), start, *e)),
+        }
+    }
+    if let Some((buf, start)) = pending {
+        let end = tokens.last().map(|t| t.2).unwrap_or(start);
+        units.push((String::from_utf8_lossy(&buf).into_owned(), start, end));
+    }
+    // 2) group into words
+    let mut acc: Vec<(String, f64, f64)> = Vec::new();
+    for (text, s, e) in units {
+        // a newline token separates words like a space
+        let spaced = text.starts_with(char::is_whitespace);
+        let piece = text.trim_start();
+        let new_word = match acc.last() {
+            None => true,
+            Some((prev, _, _)) => spaced || starts_new_word(prev.trim(), piece),
+        };
+        if new_word {
+            acc.push((piece.to_string(), s, e));
         } else if let Some(last) = acc.last_mut() {
-            last.0.extend_from_slice(bytes);
-            last.2 = last.2.max(*e);
+            last.0.push_str(piece);
+            last.2 = last.2.max(e);
         }
     }
     acc.into_iter()
-        .filter_map(|(b, s, e)| {
-            let t = String::from_utf8_lossy(&b).trim().to_string();
+        .filter_map(|(t, s, e)| {
+            let t = t.trim().to_string();
             (!t.is_empty()).then_some(Word {
                 start: s,
                 end: e.max(s),
@@ -187,5 +223,28 @@ mod tests {
         assert_eq!(w[0].text, "سلام.");
         assert_eq!(w[0].end, 0.45);
         assert_eq!(w[1].text, "خوب");
+    }
+
+    #[test]
+    fn cjk_tokens_become_one_word_per_character() {
+        let ni = "你".as_bytes();
+        let toks = vec![
+            (ni[..2].to_vec(), 0.0, 0.1), // a character split across two tokens
+            (ni[2..].to_vec(), 0.1, 0.2),
+            ("好世".as_bytes().to_vec(), 0.2, 0.5),
+            ("。".as_bytes().to_vec(), 0.5, 0.55),
+        ];
+        let w = words_from_byte_tokens(&toks);
+        let texts: Vec<&str> = w.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["你", "好世。"]);
+        assert_eq!(w[0].end, 0.2);
+
+        let toks: Vec<String> = ["今", "天", "很", "好", "。"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let w = words_from_pieces(&toks, &[0.0, 0.2, 0.4, 0.6, 0.8], 0.0, 1.0);
+        let texts: Vec<&str> = w.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["今", "天", "很", "好。"]);
     }
 }

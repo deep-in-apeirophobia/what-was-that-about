@@ -171,7 +171,7 @@ export function SearchPalette() {
 
         <div ref={listRef} id="search-results" role="listbox" className="max-h-[56vh] overflow-y-auto p-1.5">
           {recordingRows.length > 0 && (
-            <div className="px-2.5 pt-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-faint">
+            <div className="px-2.5 pt-2 pb-1 eyebrow">
               {q ? "Recordings" : "Jump to"}
             </div>
           )}
@@ -207,7 +207,7 @@ export function SearchPalette() {
 
           {groups.map((g) => (
             <div key={g.id} className="mt-1">
-              <div className="truncate px-2.5 pt-2.5 pb-1 text-[11px] font-medium uppercase tracking-wide text-faint" dir="auto">
+              <div className="truncate px-2.5 pt-2.5 pb-1 eyebrow" dir="auto">
                 {/* Its name is already in the row above when it's the only recording. */}
                 {groups.length === 1 && recordingRows.some((r) => r.kind === "recording" && r.id === g.id) ? "Moments" : g.title}
               </div>

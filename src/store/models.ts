@@ -1,10 +1,14 @@
 import { create } from "zustand";
 import { api } from "../lib/api";
 import type { ModelInfo, ModelProgress } from "../lib/types";
+import { useHardware } from "./hardware";
 import { attempt, toast } from "./toasts";
 
 interface ModelsState {
+  /** Speech recognition models. */
   models: ModelInfo[];
+  /** Voice models for speaker detection. */
+  speakerModels: ModelInfo[];
   loaded: boolean;
   progress: Record<string, ModelProgress>;
   refresh: () => Promise<void>;
@@ -15,16 +19,19 @@ interface ModelsState {
   importFiles: (id: string, paths: string[]) => Promise<void>;
 }
 
-const nameOf = (models: ModelInfo[], id: string) => models.find((m) => m.id === id)?.name ?? id;
+const nameOf = (s: ModelsState, id: string) => [...s.models, ...s.speakerModels].find((m) => m.id === id)?.name ?? id;
+const isSpeakerModel = (s: ModelsState, id: string) => s.speakerModels.some((m) => m.id === id);
 
 export const useModels = create<ModelsState>((set, get) => ({
   models: [],
+  speakerModels: [],
   loaded: false,
   progress: {},
 
   refresh: async () => {
-    const models = await attempt("Couldn't load speech models", () => api.listModels());
-    set({ models: models ?? get().models, loaded: true });
+    const all = await attempt("Couldn't load speech models", () => api.listModels());
+    if (!all) return set({ loaded: true });
+    set({ models: all.filter((m) => m.engine !== "speakers"), speakerModels: all.filter((m) => m.engine === "speakers"), loaded: true });
   },
 
   applyProgress: (p) => {
@@ -35,23 +42,29 @@ export const useModels = create<ModelsState>((set, get) => ({
       else progress[p.modelId] = p;
       const status: ModelInfo["status"] | null =
         p.stage === "downloading" ? "downloading" : p.stage === "converting" ? "converting" : null;
-      const models = status
-        ? s.models.map((m) => (m.id === p.modelId && m.status !== status ? { ...m, status } : m))
-        : s.models;
-      return { progress, models };
+      const mark = (list: ModelInfo[]) =>
+        status ? list.map((m) => (m.id === p.modelId && m.status !== status ? { ...m, status } : m)) : list;
+      return { progress, models: mark(s.models), speakerModels: mark(s.speakerModels) };
     });
     if (!finished) return;
-    const name = nameOf(get().models, p.modelId);
-    if (p.stage === "done") toast.success(`${name} is ready`, "You can transcribe recordings with it now.");
+    const name = nameOf(get(), p.modelId);
+    if (p.stage === "done")
+      toast.success(
+        `${name} is ready`,
+        isSpeakerModel(get(), p.modelId)
+          ? "Transcripts can show who speaks now: use “Detect speakers” on a transcript."
+          : "You can transcribe recordings with it now.",
+      );
     if (p.stage === "error") toast.error(`Couldn't install ${name}`, p.message ?? "Unknown error");
     void get().refresh();
+    // estimates use the installed file's size (an F16 conversion needs more GPU memory)
+    if (p.stage === "done") void useHardware.getState().load();
   },
 
   install: async (id) => {
-    set((s) => ({
-      models: s.models.map((m) => (m.id === id ? { ...m, status: "downloading", error: null } : m)),
-    }));
-    const ok = await attempt(`Couldn't start installing ${nameOf(get().models, id)}`, async () => {
+    const mark = (list: ModelInfo[]) => list.map((m) => (m.id === id ? { ...m, status: "downloading" as const, error: null } : m));
+    set((s) => ({ models: mark(s.models), speakerModels: mark(s.speakerModels) }));
+    const ok = await attempt(`Couldn't start installing ${nameOf(get(), id)}`, async () => {
       await api.installModel(id);
       return true;
     });
@@ -67,8 +80,9 @@ export const useModels = create<ModelsState>((set, get) => ({
       await api.deleteModel(id);
       return true;
     });
-    if (ok) toast.success(`${nameOf(get().models, id)} removed`);
+    if (ok) toast.success(`${nameOf(get(), id)} removed`);
     await get().refresh();
+    if (ok) void useHardware.getState().load();
   },
 
   importFiles: async (id, paths) => {

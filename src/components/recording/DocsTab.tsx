@@ -13,7 +13,8 @@ import {
 import { api } from "../../lib/api";
 import { formatDate } from "../../lib/format";
 import { newRequestId } from "../../lib/platform";
-import type { Doc } from "../../lib/types";
+import { joinNames, speakerName } from "../../lib/speakers";
+import type { Doc, SpeakerScope } from "../../lib/types";
 import { isCancellation, stopLlm } from "../../store/chat";
 import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
@@ -23,6 +24,7 @@ import { Button } from "../ui/Button";
 import { ProgressBar, textareaClass } from "../ui/misc";
 import { NoKeyCta, PanelSection } from "./AiCta";
 import { DocViewer } from "./DocViewer";
+import { SpeakerScopePicker } from "../SpeakerScopePicker";
 
 /** `key` is also the name of the template's design guide (crates/wwta-core/src/agent/skills). */
 const TEMPLATES: { key: string; label: string; icon: ReactNode; prompt: string }[] = [
@@ -102,7 +104,8 @@ export function DocsTab() {
   /** Picked template; the text box then adds optional instructions to it. */
   const [template, setTemplate] = useState<string | null>(null);
   const [openDoc, setOpenDoc] = useState<string | null>(null);
-  const { recording, docs, segments } = detail;
+  const [scope, setScope] = useState<SpeakerScope | null>(null);
+  const { recording, docs, segments, speakers } = detail;
   const keyOk = hasApiKey(settings);
   const canGenerate = keyOk && segments.length > 0 && recording.status === "ready" && !pending;
   const viewing = docs.find((d) => d.id === openDoc) ?? null;
@@ -116,7 +119,7 @@ export function DocsTab() {
     useStreams.getState().start(requestId);
     useRecording.getState().setPendingDoc({ requestId, prompt: p });
     try {
-      const doc: Doc = await api.generateDoc(id, p, skill, requestId);
+      const doc: Doc = await api.generateDoc(id, p, skill, requestId, scope?.speakers ?? []);
       const rec = useRecording.getState();
       if (rec.id === id) {
         rec.upsertDoc(doc);
@@ -168,6 +171,7 @@ export function DocsTab() {
               </div>
               <div className="mt-1 text-[11px] text-faint" title={`Made with ${d.model}`}>
                 {formatDate(d.updatedAt)}
+                {d.speakers?.length ? ` · only ${joinNames(d.speakers.map((id) => speakerName(speakers, id)))}` : ""}
               </div>
             </div>
           </button>
@@ -230,7 +234,11 @@ export function DocsTab() {
                 className={textareaClass}
               />
               <div className="mt-2 flex items-center justify-between gap-2">
-                <span className="text-[11.5px] text-faint">Creating a doc uses OpenRouter. Saved docs work offline and can play this recording.</span>
+                {speakers.length > 0 ? (
+                  <SpeakerScopePicker recordingId={recording.id} value={scope} onChange={setScope} className="min-w-0" />
+                ) : (
+                  <span className="text-[11.5px] text-faint">Creating a doc uses OpenRouter. Saved docs work offline and can play this recording.</span>
+                )}
                 <Button type="submit" size="sm" variant="primary" icon={<Wand2 className="size-3.5" />} disabled={!ready}>
                   {picked ? `Generate ${picked.label.toLowerCase()}` : "Generate"}
                 </Button>

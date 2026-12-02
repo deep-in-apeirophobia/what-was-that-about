@@ -8,11 +8,17 @@ import {
   Download,
   ExternalLink,
   FolderInput,
+  Gauge,
   Gpu,
+  Star,
+  Target,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
-import type { ModelInfo, ModelProgress } from "../lib/types";
+import type { ModelEstimate, ModelInfo, ModelLanguage, ModelProgress } from "../lib/types";
+import { ESTIMATE_MARGIN, formatPerHour, formatSpeed, type RankedModel } from "../lib/modelRanking";
+import { languageName } from "../lib/languages";
 import { formatByteProgress, formatBytes } from "../lib/format";
 import { openExternal, pickModelFiles } from "../lib/platform";
 import { useModels } from "../store/models";
@@ -86,7 +92,83 @@ export function ManualInstall({ model }: { model: ModelInfo }) {
   );
 }
 
-export function ModelCard({ model, recommended }: { model: ModelInfo; recommended?: boolean }) {
+const FIT_TONE = { fast: "ok", good: "ok", slow: "warn", tooBig: "danger", unavailable: "danger" } as const;
+
+/** An estimate just above real time: too close to count on (see `ESTIMATE_MARGIN`). */
+const borderline = (e: ModelEstimate) => !e.measured && e.fit === "good" && e.speed < ESTIMATE_MARGIN;
+
+/** How fast the model runs on this computer, in words. */
+export function estimateText(e: ModelEstimate): string {
+  switch (e.fit) {
+    case "unavailable":
+      return e.note ?? "Can't run on this computer";
+    case "tooBig":
+      return e.note ?? "Needs more memory than this computer has";
+    default: {
+      const where = e.device === "gpu" ? "on the GPU" : "on the CPU";
+      const verdict =
+        e.fit === "slow"
+          ? "Slower than real time"
+          : borderline(e)
+            ? "About real time, may be slower"
+            : e.fit === "fast"
+              ? "Fast"
+              : "Faster than real time";
+      return `${verdict} ${where}: ${formatPerHour(e.speed)} (${formatSpeed(e.speed)})`;
+    }
+  }
+}
+
+export function EstimateLine({ estimate }: { estimate: ModelEstimate | null }) {
+  if (!estimate) return null;
+  const tone = borderline(estimate) ? "warn" : FIT_TONE[estimate.fit];
+  return (
+    <div className={clsx("flex items-start gap-1.5 text-[12.5px]", { ok: "text-ok", warn: "text-warn", danger: "text-danger" }[tone])}>
+      <Gauge className="mt-0.5 size-3.5 shrink-0" />
+      <span>
+        {estimateText(estimate)}
+        {estimate.fit !== "unavailable" && estimate.fit !== "tooBig" && (
+          <span className="text-faint">{estimate.measured ? " · measured on this computer" : " · estimate"}</span>
+        )}
+        {estimate.note && estimate.fit !== "unavailable" && estimate.fit !== "tooBig" && <span className="text-faint"> · {estimate.note}</span>}
+      </span>
+    </div>
+  );
+}
+
+export function AccuracyLine({ score, language }: { score: ModelLanguage | null; language: string }) {
+  if (language === "auto") return null;
+  const isChar = language === "zh" || language === "ja" || language === "yue";
+  return (
+    <div className="flex items-start gap-1.5 text-[12.5px] text-muted">
+      <Target className="mt-0.5 size-3.5 shrink-0 text-faint" />
+      {score?.errorRate != null ? (
+        <span>
+          {score.errorRate.toFixed(1)}% {isChar ? "character" : "word"} error rate in {languageName(language)}
+          <span className="text-faint"> · {score.benchmark} · lower is better</span>
+        </span>
+      ) : (
+        <span>Supports {languageName(language)}; no comparable published accuracy</span>
+      )}
+    </div>
+  );
+}
+
+export function ModelCard({
+  model,
+  ranked,
+  language,
+  isDefault,
+  onMakeDefault,
+}: {
+  model: ModelInfo;
+  /** Ranking for the selected language (accuracy, estimate, recommendation). */
+  ranked?: RankedModel;
+  language?: string;
+  isDefault?: boolean;
+  onMakeDefault?: () => void;
+}) {
+  const recommended = ranked?.recommended;
   const progress = useModels((s) => s.progress[model.id]);
   const install = useModels((s) => s.install);
   const cancel = useModels((s) => s.cancel);
@@ -107,23 +189,42 @@ export function ModelCard({ model, recommended }: { model: ModelInfo; recommende
         <div
           className={clsx(
             "flex size-10 shrink-0 items-center justify-center rounded-xl",
-            model.engine === "whisper" ? "bg-accent-soft text-accent" : "bg-ok-soft text-ok",
+            model.gpu ? "bg-accent-soft text-accent" : model.engine === "speakers" ? "bg-sunken text-fg" : "bg-ok-soft text-ok",
           )}
         >
-          {model.engine === "whisper" ? <Gpu className="size-5" /> : <Cpu className="size-5" />}
+          {model.gpu ? <Gpu className="size-5" /> : model.engine === "speakers" ? <Users className="size-5" /> : <Cpu className="size-5" />}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[15px] font-semibold">{model.name}</h3>
-            <Badge tone={model.engine === "whisper" ? "accent" : "ok"}>{model.recommendedFor}</Badge>
+            <Badge tone={model.gpu ? "accent" : "ok"}>{model.recommendedFor}</Badge>
             {recommended && <Badge tone="warn">Recommended for this computer</Badge>}
+            {isDefault && ready && (
+              <Badge tone="accent">
+                <Star className="size-3" /> Default
+              </Badge>
+            )}
           </div>
           <p className="mt-1 text-[13px] leading-relaxed text-muted">{model.description}</p>
+          {(ranked || language) && (
+            <div className="mt-2 space-y-1">
+              {language && <AccuracyLine score={ranked?.score ?? null} language={language} />}
+              <EstimateLine estimate={ranked?.estimate ?? null} />
+            </div>
+          )}
           <dl className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-faint">
             <div>
               <dt className="inline">Engine: </dt>
-              <dd className="inline text-muted">{model.engine === "whisper" ? "whisper.cpp" : "Shenava (ONNX)"}</dd>
+              <dd className="inline text-muted">
+                {model.engine === "whisper" ? "whisper.cpp (GPU or CPU)" : model.engine === "speakers" ? "sherpa-onnx speaker embeddings" : "ONNX (CPU)"}
+              </dd>
             </div>
+            {model.params && (
+              <div>
+                <dt className="inline">Size: </dt>
+                <dd className="inline text-muted">{model.params} parameters</dd>
+              </div>
+            )}
             <div>
               <dt className="inline">License: </dt>
               <dd className="inline text-muted">{model.license}</dd>
@@ -153,6 +254,11 @@ export function ModelCard({ model, recommended }: { model: ModelInfo; recommende
               <span className="flex items-center gap-1 text-[12.5px] font-medium text-ok">
                 <CheckCircle2 className="size-4" /> Installed
               </span>
+              {!isDefault && onMakeDefault && (
+                <Button size="sm" icon={<Star className="size-3.5" />} onClick={onMakeDefault}>
+                  Use by default
+                </Button>
+              )}
               <Button size="sm" variant="danger-ghost" icon={<Trash2 className="size-3.5" />} onClick={() => setConfirmDelete(true)}>
                 Delete
               </Button>
@@ -183,6 +289,8 @@ export function ModelCard({ model, recommended }: { model: ModelInfo; recommende
           <span className="break-words">{model.error}</span>
         </div>
       )}
+
+      {model.licenseNote && <p className="mt-2.5 text-[11.5px] leading-relaxed text-faint">{model.licenseNote}</p>}
 
       {ready && model.installDir && (
         <div className="mt-3 truncate font-mono text-[11.5px] text-faint" title={model.installDir}>

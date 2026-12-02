@@ -123,10 +123,13 @@ export async function pickModelFiles(): Promise<string[]> {
 
 const FORMAT_NAMES: Record<ExportFormat, string> = {
   txt: "Plain text",
+  md: "Markdown",
+  docx: "Word document",
+  pdf: "PDF",
   srt: "SubRip subtitles",
   vtt: "WebVTT subtitles",
+  csv: "CSV spreadsheet",
   json: "JSON",
-  md: "Markdown",
 };
 
 /** Ask where to save an export. Returns null when cancelled. */

@@ -1,4 +1,5 @@
-//! Persian text helpers: search normalization, spoken-number ITN, segment splitting.
+//! Text helpers: search normalization, Persian spoken-number ITN, word joining for scripts
+//! written without spaces (Chinese, Japanese, Thai), segment splitting.
 
 use crate::types::{Segment, Word};
 
@@ -96,6 +97,146 @@ pub fn search_terms(query: &str) -> Vec<String> {
         .filter(|t| !t.is_empty())
         .map(String::from)
         .collect()
+}
+
+// ---- scripts without spaces between words
+
+/// Characters of scripts that don't put spaces between words (Han, kana, Thai, Lao, Khmer,
+/// Myanmar), including their punctuation and full-width forms.
+pub fn is_unspaced(c: char) -> bool {
+    matches!(c as u32,
+        0x0E00..=0x0EFF // Thai, Lao
+        | 0x1000..=0x109F // Myanmar
+        | 0x1780..=0x17FF // Khmer
+        | 0x3000..=0x30FF // CJK punctuation, hiragana, katakana
+        | 0x31F0..=0x31FF // katakana extension
+        | 0x3400..=0x4DBF // Han extension A
+        | 0x4E00..=0x9FFF // Han
+        | 0xF900..=0xFAFF // Han compatibility
+        // full-width punctuation and half-width katakana; full-width Latin letters and digits
+        // are words like any other
+        | 0xFF01..=0xFF0F
+        | 0xFF1A..=0xFF20
+        | 0xFF3B..=0xFF40
+        | 0xFF5B..=0xFF9F
+        | 0x20000..=0x3134F // Han extensions B–G
+    )
+}
+
+/// Combining marks (Thai and Lao vowel and tone marks, Latin diacritics) belong to the
+/// character before them.
+fn is_combining(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036F
+        | 0x0E31
+        | 0x0E34..=0x0E3A
+        | 0x0E47..=0x0E4E
+        | 0x0EB1
+        | 0x0EB4..=0x0EBC
+        | 0x0EC8..=0x0ECD
+    )
+}
+
+/// Punctuation that attaches to the previous word, in any script.
+fn is_attached_punct(c: char) -> bool {
+    matches!(
+        c,
+        ',' | '.' | '!' | '?' | ';' | ':' | ')' | ']' | '}' | '%' | '،' | '؛' | '؟' | '…' | '۔'
+    ) || matches!(
+        c as u32,
+        0x3001
+            ..=0x3003
+                | 0x3009
+                | 0x300B
+                | 0x300D
+                | 0x300F
+                | 0x3011
+                | 0xFF01
+                | 0xFF09
+                | 0xFF0C
+                | 0xFF0E
+                | 0xFF1A
+                | 0xFF1B
+                | 0xFF1F
+                | 0xFF61
+                | 0xFF64
+    )
+}
+
+/// Whether `piece` (a token glued to the previous text, without a leading space) starts a new
+/// word after `prev`. In unspaced scripts every character is its own word, so karaoke
+/// highlighting and sentence splitting work character by character.
+pub fn starts_new_word(prev: &str, piece: &str) -> bool {
+    let Some(first) = piece.chars().next() else {
+        return false;
+    };
+    if is_attached_punct(first) || is_combining(first) {
+        return false;
+    }
+    is_unspaced(first) || prev.chars().last().is_some_and(is_unspaced)
+}
+
+/// Join words with spaces, except next to characters of unspaced scripts.
+pub fn join_words<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for w in words {
+        let w = w.trim();
+        if w.is_empty() {
+            continue;
+        }
+        let glue = match (out.chars().last(), w.chars().next()) {
+            (None, _) => false,
+            (Some(a), Some(b)) => is_unspaced(a) || is_unspaced(b) || is_attached_punct(b),
+            _ => false,
+        };
+        if !out.is_empty() && !glue {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    out
+}
+
+// ---- Whisper style prompts
+
+/// A short, punctuated sentence in `lang`. Whisper copies the style of its prompt: without one,
+/// stock models often write a whole recording in lowercase without punctuation.
+pub fn style_prompt(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        "en" => "Hello, and welcome. Let's begin.",
+        "de" => "Hallo und herzlich willkommen. Fangen wir an.",
+        "nl" => "Hallo en welkom. Laten we beginnen.",
+        "zh" => "你好，欢迎大家。我们开始吧。",
+        "ja" => "こんにちは。それでは、始めましょう。",
+        "ar" => "مرحبًا، وأهلًا بكم. لنبدأ.",
+        "fa" => "سلام، خوش آمدید. شروع کنیم.",
+        "fr" => "Bonjour et bienvenue. Commençons.",
+        "es" => "Hola, bienvenidos. Empecemos.",
+        "it" => "Ciao e benvenuti. Cominciamo.",
+        "pt" => "Olá, sejam bem-vindos. Vamos começar.",
+        "ru" => "Здравствуйте, добро пожаловать. Начнём.",
+        "uk" => "Вітаю, ласкаво просимо. Почнімо.",
+        "pl" => "Dzień dobry, witamy. Zaczynajmy.",
+        "tr" => "Merhaba, hoş geldiniz. Başlayalım.",
+        "ko" => "안녕하세요, 환영합니다. 시작하겠습니다.",
+        "hi" => "नमस्ते, आपका स्वागत है। चलिए शुरू करते हैं।",
+        _ => return None,
+    })
+}
+
+/// Whether `text` is the whole style prompt for `lang`, echoed back by the model.
+pub fn is_prompt_echo(text: &str, lang: &str) -> bool {
+    let Some(prompt) = style_prompt(lang) else {
+        return false;
+    };
+    let norm = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    // Only the whole prompt counts: its parts ("Welcome", "Let's begin") are real speech too.
+    norm(text) == norm(prompt)
 }
 
 // ---- Persian inverse text normalization (port of Shenava's persian_itn.py)
@@ -235,16 +376,12 @@ pub fn itn_segment(seg: &mut Segment) {
             text: t,
         })
         .collect();
-    seg.text = words
-        .iter()
-        .map(|w| w.text.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
+    seg.text = join_words(words.iter().map(|w| w.text.as_str()));
     seg.words = words;
 }
 
 fn ends_sentence(word: &str) -> bool {
-    word.ends_with(['.', '!', '?', '؟', '…', '۔'])
+    word.ends_with(['.', '!', '?', '؟', '…', '۔', '。', '！', '？', '｡'])
 }
 
 /// Split long segments into sentence-sized pieces using punctuation, falling back to
@@ -316,13 +453,10 @@ pub fn split_segments(segments: Vec<Segment>, max_secs: f64) -> Vec<Segment> {
                 id: 0,
                 start,
                 end,
-                text: p
-                    .iter()
-                    .map(|w| w.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" "),
+                text: join_words(p.iter().map(|w| w.text.as_str())),
                 words: p,
                 original_text: None,
+                speaker: None,
             });
         }
     }
@@ -406,6 +540,7 @@ mod tests {
                 },
             ],
             original_text: None,
+            speaker: None,
         };
         itn_segment(&mut seg);
         assert_eq!(seg.text, "۲۵ نفر");
@@ -440,6 +575,7 @@ mod tests {
                 w(4.1, 4.5, "می‌زنیم؟"),
             ],
             original_text: None,
+            speaker: None,
         };
         let out = split_segments(vec![seg], 30.0);
         assert_eq!(out.len(), 2);
@@ -459,10 +595,70 @@ mod tests {
                 })
                 .collect(),
             original_text: None,
+            speaker: None,
         };
         let out = split_segments(vec![long], 8.0);
         assert!(out.len() >= 3);
         assert!(out.iter().all(|s| s.end - s.start <= 10.5));
+    }
+
+    #[test]
+    fn joins_unspaced_scripts_without_spaces() {
+        assert_eq!(join_words(["今天", "天气", "很好", "。"]), "今天天气很好。");
+        assert_eq!(
+            join_words(["我", "用", "iPhone", "拍", "的"]),
+            "我用iPhone拍的"
+        );
+        assert_eq!(join_words(["Hello", "world", ","]), "Hello world,");
+        assert_eq!(join_words(["سلام", "دنیا", "؟"]), "سلام دنیا؟");
+        assert!(starts_new_word("今", "天"));
+        assert!(starts_new_word("用", "iPhone"));
+        assert!(!starts_new_word("天", "。"));
+        assert!(!starts_new_word("hel", "lo"));
+        // a Thai vowel mark stays with its letter; full-width Latin words keep their space
+        assert!(!starts_new_word("ก", "\u{0E34}"));
+        assert_eq!(
+            join_words(["Ｈｅｌｌｏ", "ｗｏｒｌｄ"]),
+            "Ｈｅｌｌｏ ｗｏｒｌｄ"
+        );
+    }
+
+    #[test]
+    fn splits_chinese_sentences() {
+        let words: Vec<Word> = "今天天气很好。我们去公园吧！"
+            .chars()
+            .enumerate()
+            .map(|(i, c)| w(i as f64 * 0.25, i as f64 * 0.25 + 0.2, &c.to_string()))
+            .collect();
+        let seg = Segment {
+            id: 0,
+            start: 0.0,
+            end: 4.0,
+            text: String::new(),
+            words,
+            original_text: None,
+            speaker: None,
+        };
+        let out = split_segments(vec![seg], 30.0);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].text, "今天天气很好。");
+        assert_eq!(out[1].text, "我们去公园吧！");
+    }
+
+    #[test]
+    fn recognizes_an_echoed_prompt() {
+        assert!(is_prompt_echo("Hello, and welcome. Let's begin.", "en"));
+        assert!(is_prompt_echo("hello and welcome lets begin", "en"));
+        assert!(is_prompt_echo("你好，欢迎大家。我们开始吧。", "zh"));
+        // parts of it are ordinary speech and stay
+        assert!(!is_prompt_echo("Let's begin.", "en"));
+        assert!(!is_prompt_echo("Welcome", "en"));
+        assert!(!is_prompt_echo("こんにちは。", "ja"));
+        assert!(!is_prompt_echo(
+            "Hello everyone, today we talk about trains.",
+            "en"
+        ));
+        assert!(!is_prompt_echo("Hello, and welcome. Let's begin.", "xx"));
     }
 
     #[test]

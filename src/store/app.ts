@@ -23,6 +23,7 @@ const LS = {
   sidebar: "wwta.sidebarCollapsed",
   panel: "wwta.recordingPanelHidden",
   onboarding: "wwta.onboardingDismissed",
+  statsNotice: "wwta.statsNoticeSeen",
 };
 
 function readBool(key: string): boolean {
@@ -53,6 +54,14 @@ interface AppState {
   shortcutsOpen: boolean;
   linkDialogOpen: boolean;
   onboardingDismissed: boolean;
+  /** The user has been shown the usage-statistics notice (first-run screen or a one-time toast). */
+  statsNoticeSeen: boolean;
+  /** …and that was in an earlier session, so they had time to turn statistics off. */
+  statsNoticeSeenBefore: boolean;
+  markStatsNoticeSeen: () => void;
+  /** The user set the statistics switch in Settings this session (an explicit choice). */
+  statsChoiceMade: boolean;
+  markStatsChoice: () => void;
   /** Seek to apply once the target recording's view is ready. */
   pendingSeek: SeekRequest | null;
   dragging: boolean;
@@ -91,6 +100,18 @@ export const useApp = create<AppState>((set, get) => ({
   linkDialogOpen: false,
   shortcutsOpen: false,
   onboardingDismissed: readBool(LS.onboarding),
+  statsNoticeSeen: readBool(LS.statsNotice),
+  statsNoticeSeenBefore: readBool(LS.statsNotice),
+  markStatsNoticeSeen: () => {
+    if (useApp.getState().statsNoticeSeen) return;
+    writeBool(LS.statsNotice, true);
+    set({ statsNoticeSeen: true });
+  },
+  statsChoiceMade: false,
+  markStatsChoice: () => {
+    useApp.getState().markStatsNoticeSeen();
+    set({ statsChoiceMade: true });
+  },
   pendingSeek: null,
   dragging: false,
   dragOverChat: false,

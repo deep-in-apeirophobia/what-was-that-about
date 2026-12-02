@@ -164,7 +164,7 @@ jobs:
           [ -f target/release/wwta.exe ] && cli=target/release/wwta.exe
           "$cli" info
           model=$("$cli" install shenava-koochik --models-dir ci-models | tail -1)
-          "$cli" transcribe tests/fixtures/radio-geek-002-excerpt.mp3 --model-file "$model" --kind shenava | tee transcript.txt
+          "$cli" transcribe tests/fixtures/radio-geek-002-excerpt.mp3 --model shenava-koochik --model-file "$model" | tee transcript.txt
           # expect Persian text ("اخبار" = news) in the transcript
           grep -q "اخبار" transcript.txt
 

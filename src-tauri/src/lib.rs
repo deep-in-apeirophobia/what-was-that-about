@@ -71,9 +71,26 @@ pub fn run() {
                     let _ = scope.allow_file(p);
                 }
             }
-            let settings = load_settings(&paths.settings);
+            // Builds before languages were Persian-only and may never have saved settings:
+            // recordings or an installed Persian model mark such an install.
+            let earlier_install = !db.list_recordings()?.is_empty()
+                || ["shenava-koochik", "taraneh-wlarge"]
+                    .iter()
+                    .any(|id| wwta_core::models::read_manifest(&paths.models, id).is_some());
+            let settings = load_settings(&paths.settings, earlier_install);
+            // Save on first launch, so a later launch never mistakes this install (once it has
+            // recordings) for one from a Persian-only build.
+            if !paths.settings.exists() {
+                if let Err(e) = crate::state::store_settings(&paths.settings, &settings) {
+                    log::warn!("couldn't save the initial settings: {e:#}");
+                }
+            }
             let analytics =
                 telemetry::Analytics::new(&paths.data, settings.analytics_enabled && analytics_on);
+            // A downloaded UI may be newer than the executable.
+            if let Some(build) = app.state::<updater::Updater>().status().build {
+                analytics.set_build(Some(build));
+            }
             analytics.spawn_flusher();
             let (worker, rx) = worker::Worker::new();
             log::info!("data dir: {}", paths.data.display());
@@ -146,6 +163,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_system_info,
+            commands::get_hardware_report,
+            commands::send_hardware_profile,
             commands::get_settings,
             commands::save_settings,
             commands::track_ui,
@@ -169,6 +188,8 @@ pub fn run() {
             commands::get_waveform,
             commands::prepare_playback_wav,
             commands::export_transcript,
+            commands::preview_export,
+            commands::pdf_unsupported,
             commands::add_note,
             commands::update_note,
             commands::delete_note,
@@ -193,6 +214,18 @@ pub fn run() {
             commands::revise_doc,
             commands::delete_doc,
             commands::cancel_llm,
+            commands::detect_speakers,
+            commands::cancel_speakers,
+            commands::set_speaker_count,
+            commands::merge_speakers,
+            commands::split_speaker,
+            commands::set_segment_speaker,
+            commands::rename_speaker,
+            commands::name_speakers,
+            commands::clear_speakers,
+            commands::list_speaker_profiles,
+            commands::rename_speaker_profile,
+            commands::delete_speaker_profile,
             commands::get_update_status,
             commands::check_for_updates,
             commands::apply_update,
@@ -242,6 +275,7 @@ fn telemetry_app_opened(app: tauri::AppHandle) {
                 "cpu_cores": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
                 "ram_gb": (sysinfo::total_memory() as f64 / 1e9).round(),
                 "default_model": s.default_model_id,
+                "transcription_language": s.transcription_language,
                 "llm_model": if s.openrouter_api_key.trim().is_empty() { None } else { Some(s.llm_model) },
                 "ai_enabled": !s.openrouter_api_key.trim().is_empty(),
                 "ai_language": s.ai_language,

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   api,
@@ -7,12 +7,14 @@ import {
   onModelProgress,
   onRecordingDeleted,
   onRecordingUpdated,
+  onSpeakerProgress,
   onTranscriptionProgress,
   onUpdateStatus,
 } from "../lib/api";
 import { listenFileDrop, isTypingTarget } from "../lib/platform";
 import { useApp } from "../store/app";
 import { useChats } from "../store/chat";
+import { useHardware } from "../store/hardware";
 import { useLibrary } from "../store/library";
 import { useModels } from "../store/models";
 import { useRecording } from "../store/recording";
@@ -69,10 +71,16 @@ export function useBackendEvents(): void {
     onTranscriptionProgress((p) => {
       useLibrary.getState().applyProgress(p);
       if (p.newSegments?.length) useRecording.getState().appendSegments(p.recordingId, p.newSegments);
+      // a finished transcription measured how fast the model runs here
+      if (p.stage === "done" && useHardware.getState().report) void useHardware.getState().load();
     }),
     onFixProgress((p) => {
       useLibrary.getState().applyFixProgress(p);
       useRecording.getState().updateSegments(p.recordingId, p.changed);
+    }),
+    onSpeakerProgress((p) => {
+      useLibrary.getState().applySpeakerProgress(p);
+      if (p.stage === "done" && useRecording.getState().id === p.recordingId) void useRecording.getState().reload();
     }),
     onModelProgress((p) => useModels.getState().applyProgress(p)),
     onLlmStream((e) => useStreams.getState().apply(e)),
@@ -86,11 +94,49 @@ export function useInitialLoad(): void {
     void useSettings.getState().load();
     void useSettings.getState().loadSystem();
     void useModels.getState().refresh();
+    void useHardware.getState().load();
     void useLibrary.getState().refresh();
     void useUpdates.getState().load();
     // The UI is up, so a just-installed update works (it is rolled back otherwise).
     void api.markUpdateHealthy();
   }, []);
+}
+
+/**
+ * Share the hardware profile with usage statistics, with consent: statistics are on, and the
+ * user either set the switch in Settings themselves or was shown the notice in an earlier
+ * session (first-run screen, or a one-time toast for people who set the app up before hardware
+ * was part of the statistics), so they had a chance to turn it off. Skipping setup doesn't
+ * count. The backend sends it once per app version and computer.
+ */
+export function useHardwareProfile(): void {
+  // past the first-run screen: dismissed, or skipped because a model was already installed when
+  // the app started (one installed during setup leaves the screen open until it's closed)
+  const onboardingDismissed = useApp((s) => s.onboardingDismissed);
+  const loaded = useModels((s) => s.loaded);
+  const hasModel = useModels((s) => s.models.some((m) => m.status === "ready"));
+  const [modelAtLaunch, setModelAtLaunch] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (loaded && modelAtLaunch === null) setModelAtLaunch(hasModel);
+  }, [loaded, hasModel, modelAtLaunch]);
+  const dismissed = onboardingDismissed || modelAtLaunch === true;
+  const seen = useApp((s) => s.statsNoticeSeen);
+  const seenBefore = useApp((s) => s.statsNoticeSeenBefore);
+  const choice = useApp((s) => s.statsChoiceMade);
+  const analytics = useSettings((s) => s.settings?.analyticsEnabled);
+  useEffect(() => {
+    if (!analytics) return;
+    if (seenBefore || choice) {
+      void api.sendHardwareProfile().catch((e) => console.warn("hardware profile", e));
+    } else if (dismissed && !seen) {
+      toast.info(
+        "Usage statistics now include this computer's hardware",
+        "CPU, memory and GPU, and how fast each speech model runs here, so we know which models people can use. Nothing about your recordings. You can turn statistics off in Settings → Privacy.",
+        { label: "Settings", onClick: () => useApp.getState().navigate({ name: "settings" }) },
+      );
+      useApp.getState().markStatsNoticeSeen();
+    }
+  }, [analytics, seenBefore, choice, dismissed, seen]);
 }
 
 /** Apply settings.theme ("system" follows the OS) to <html>. */

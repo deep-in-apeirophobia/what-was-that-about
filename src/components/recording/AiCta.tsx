@@ -52,7 +52,7 @@ export function PanelSection({ title, children, action }: { title: string; child
   return (
     <section className="border-b border-line px-4 py-4 last:border-b-0">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-[11px] font-semibold uppercase tracking-wide text-faint">{title}</h3>
+        <h3 className="eyebrow">{title}</h3>
         {action}
       </div>
       {children}

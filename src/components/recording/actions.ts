@@ -3,7 +3,7 @@
 import { api } from "../../lib/api";
 import type { Citation } from "../../lib/citations";
 import { pluralize } from "../../lib/format";
-import type { ExportFormat, Note, Recording } from "../../lib/types";
+import type { ExportFormat, ExportOptions, FixSummary, Note, Recording, SpeakerUpdate } from "../../lib/types";
 import { indexOfSegmentId } from "../../lib/segments";
 import { pickSavePath } from "../../lib/platform";
 import { useApp } from "../../store/app";
@@ -79,34 +79,68 @@ export async function cancelTranscription(id: string): Promise<void> {
   await attempt("Couldn't cancel transcription", () => api.cancelTranscription(id));
 }
 
-export async function analyzeRecording(id: string): Promise<boolean> {
-  const analysis = await attempt("AI analysis failed", () => api.analyze(id));
-  if (!analysis) return false;
-  const rec = useRecording.getState();
-  if (rec.id === id) {
-    rec.setAnalysis(analysis);
-    void rec.reload();
+/**
+ * Summary, chapters and topics. With `fixFirst`, recognition errors are corrected before
+ * the analysis reads the transcript; stopping that fix stops the whole run. The analysis
+ * also names speakers when the conversation makes clear who they are.
+ */
+export async function analyzeRecording(id: string, { fixFirst = false } = {}): Promise<boolean> {
+  if (useLibrary.getState().analyzing[id]) return false;
+  useLibrary.getState().setAnalyzing(id, true);
+  try {
+    let fixed = 0;
+    if (fixFirst) {
+      const fix = await fixTranscript(id, { quiet: true });
+      if (fix === "cancelled") return false;
+      fixed = fix?.changed ?? 0;
+    }
+    const analysis = await attempt("AI analysis failed", () => api.analyze(id));
+    if (!analysis) return false;
+    const rec = useRecording.getState();
+    let named = 0;
+    if (rec.id === id) {
+      rec.setAnalysis(analysis);
+      await rec.reload();
+      named = useRecording.getState().detail?.speakers?.filter((s) => s.aiNamed).length ?? 0;
+    }
+    const added = named
+      ? `a summary, chapters and topics were added, and ${pluralize(named, "speaker")} named from the conversation.`
+      : "a summary, chapters and topics were added.";
+    toast.success(
+      "Analysis ready",
+      fixed ? `${pluralize(fixed, "sentence")} corrected, then ${added}` : added.charAt(0).toUpperCase() + added.slice(1),
+    );
+    return true;
+  } finally {
+    useLibrary.getState().setAnalyzing(id, false);
   }
-  toast.success("Analysis ready", "Summary, chapters and topics were added.");
-  return true;
 }
 
-/** Correct recognition errors with the AI model. Sentences update as batches finish. */
-export async function fixTranscript(id: string): Promise<void> {
+/**
+ * Correct recognition errors with the AI model. Sentences update as batches finish.
+ * `quiet` leaves the success toast to the caller; failures are always reported.
+ * Resolves to the summary, "cancelled" when stopped, or null when it couldn't run.
+ */
+export async function fixTranscript(id: string, { quiet = false } = {}): Promise<FixSummary | "cancelled" | null> {
   const lib = useLibrary.getState();
-  if (lib.fixing[id]) return;
+  if (lib.fixing[id]) return null;
   lib.setFixing(id, { done: 0, total: 0 });
   try {
     const s = await api.fixTranscript(id);
-    if (s.changed) {
+    if (!quiet && s.changed) {
       toast.success("Transcript fixed", `${pluralize(s.changed, "sentence")} corrected. Hover a highlighted word to see what was heard.`);
-    } else if (!s.failed) {
+    } else if (!quiet && !s.failed) {
       toast.info("Nothing to fix", "The model didn't find recognition errors.");
     }
     if (s.failed) toast.error(`${s.failed} of ${s.batches} parts couldn't be fixed`, s.error ?? undefined);
+    return s;
   } catch (e) {
-    if (isCancellation(e)) toast.info("Stopped fixing", "Corrections made so far were kept.");
-    else toast.error("Couldn't fix the transcript", e);
+    if (isCancellation(e)) {
+      toast.info("Stopped fixing", "Corrections made so far were kept.");
+      return "cancelled";
+    }
+    toast.error("Couldn't fix the transcript", e);
+    return null;
   } finally {
     useLibrary.getState().setFixing(id, null);
     // Progress events can race a (re)load of the recording; settle on what was saved.
@@ -138,12 +172,32 @@ export async function enableSemanticSearch(id: string): Promise<boolean> {
   return true;
 }
 
-export async function exportTranscript(recording: Recording, format: ExportFormat): Promise<void> {
+/** Ask where to save, then write the export. True once the file is written. */
+export async function exportTranscript(recording: Recording, format: ExportFormat, options: ExportOptions): Promise<boolean> {
   const path = await attempt("Couldn't open the save dialog", () => pickSavePath(recording.title, format));
-  if (!path) return;
+  if (!path) return false;
   const ok = await attempt("Export failed", async () => {
-    await api.exportTranscript(recording.id, format, path);
+    await api.exportTranscript(recording.id, format, path, options);
     return true;
   });
   if (ok) toast.success("Transcript exported", path);
+  return !!ok;
+}
+
+// ---- speakers
+
+export async function detectSpeakers(id: string): Promise<void> {
+  await attempt("Couldn't start speaker detection", () => api.detectSpeakers(id));
+}
+
+export async function cancelSpeakers(id: string): Promise<void> {
+  await attempt("Couldn't stop speaker detection", () => api.cancelSpeakers(id));
+}
+
+/** Run a speaker change and show its result in the open transcript. */
+export async function changeSpeakers(id: string, what: string, run: () => Promise<SpeakerUpdate>): Promise<boolean> {
+  const u = await attempt(what, run);
+  if (!u) return false;
+  useRecording.getState().applySpeakers(id, u);
+  return true;
 }

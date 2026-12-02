@@ -268,3 +268,12 @@ mark.fix-removed.fix-minor {
     scroll-behavior: auto !important;
   }
 }
+
+/* Small all-caps label above a group (menus, lists, panel sections). One style everywhere. */
+@utility eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.025em;
+  color: var(--faint);
+}

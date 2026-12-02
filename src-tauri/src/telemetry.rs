@@ -23,7 +23,20 @@ pub const CHANNEL: &str = match option_env!("WWTA_CHANNEL") {
     None if cfg!(debug_assertions) => "dev",
     None => "local",
 };
+/// CI run number this executable was built from (unset in local builds).
+pub const BUILD: Option<&str> = option_env!("WWTA_BUILD");
 const MAX_QUEUE: usize = 2000;
+
+pub fn native_build() -> Option<u64> {
+    BUILD.and_then(|b| b.trim().parse().ok())
+}
+
+/// Version for analytics, as the release tag names it: `0.1.0-build.42` (stable),
+/// `0.1.0-nightly.42`, `0.1.0-ci.42`, or `0.1.0-dev` / `0.1.0-local` without a build number.
+/// The base version stays the same across builds, so the build number tells them apart.
+pub fn app_version(build: Option<u64>) -> String {
+    wwta_update::manifest::release_version(env!("WWTA_APP_VERSION"), CHANNEL, build)
+}
 
 // ------------------------------------------------------------------ privacy scrubbing
 
@@ -178,12 +191,14 @@ impl Analytics {
             vec![]
         };
         let mut base = Map::new();
-        base.insert("$app_version".into(), json!(env!("CARGO_PKG_VERSION")));
+        if let Some(b) = native_build() {
+            base.insert("native_build".into(), json!(b));
+        }
         base.insert("$os".into(), json!(os_name()));
         base.insert("arch".into(), json!(std::env::consts::ARCH));
         base.insert("channel".into(), json!(CHANNEL));
         base.insert("$lib".into(), json!("wwta-desktop"));
-        Arc::new(Self {
+        let this = Arc::new(Self {
             enabled: AtomicBool::new(enabled),
             key,
             host: POSTHOG_HOST
@@ -196,7 +211,18 @@ impl Analytics {
             queue_path,
             queue: Mutex::new(queue),
             base: Mutex::new(base),
-        })
+        });
+        this.set_build(native_build());
+        this
+    }
+
+    /// The build in use, which a UI-only update can move past the executable's own build.
+    pub fn set_build(&self, build: Option<u64>) {
+        let mut base = self.base.lock().unwrap();
+        base.insert("$app_version".into(), json!(app_version(build)));
+        if let Some(b) = build {
+            base.insert("$app_build".into(), json!(b));
+        }
     }
 
     pub fn active(&self) -> bool {

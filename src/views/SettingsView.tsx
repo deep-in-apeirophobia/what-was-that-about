@@ -1,17 +1,23 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import clsx from "clsx";
-import { AudioLines, Check, ChevronDown, Eye, EyeOff, ImageIcon, Loader2, RefreshCw, Search } from "lucide-react";
+import { AudioLines, Check, ChevronDown, Eye, EyeOff, ImageIcon, Loader2, Pencil, RefreshCw, Search, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatPrice } from "../lib/format";
 import { openExternal } from "../lib/platform";
-import type { AiLanguage, LlmModelInfo, Settings, Theme, UpdateChannel, UpdateStatus, WhisperQuant } from "../lib/types";
+import type { AiLanguage, LlmEffort, LlmModelInfo, Settings, SpeakerProfile, Theme, UpdateChannel, UpdateStatus, WhisperQuant } from "../lib/types";
+import { languageName } from "../lib/languages";
+import { rankModels, resolveDefaultModel } from "../lib/modelRanking";
+import { EFFORTS, filterLlmModels, useLlmModels } from "../store/llmModels";
 import { useApp } from "../store/app";
+import { useHardware } from "../store/hardware";
 import { useModels } from "../store/models";
 import { useSettings } from "../store/settings";
-import { toast } from "../store/toasts";
+import { LanguageSelect } from "../components/LanguageSelect";
+import { attempt, toast } from "../store/toasts";
 import { formatBytes, useUpdates } from "../store/updates";
-import { Button } from "../components/ui/Button";
+import { Button, IconButton } from "../components/ui/Button";
+import { ConfirmDialog } from "../components/ui/Dialog";
 import { Badge, Segmented, Spinner, Switch, inputClass } from "../components/ui/misc";
 
 const QUICK_PICKS = ["deepseek/deepseek-v4-flash", "openai/gpt-6-luna", "anthropic/claude-haiku-5.5"];
@@ -160,31 +166,16 @@ function attachmentHint(m: LlmModelInfo): string {
 }
 
 function LlmPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
-  const [models, setModels] = useState<LlmModelInfo[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const models = useLlmModels((s) => s.models);
+  const error = useLlmModels((s) => s.error);
+  const load = useLlmModels((s) => s.load);
   const [filter, setFilter] = useState("");
   const [custom, setCustom] = useState("");
   // The full catalogue is for people who want something other than the quick picks.
   const [browsing, setBrowsing] = useState(() => !QUICK_PICKS.includes(value));
+  useEffect(() => load(), [load]);
 
-  const load = () => {
-    setError(null);
-    setModels(null);
-    api
-      .listLlmModels()
-      .then(setModels)
-      .catch((e) => {
-        setModels([]);
-        setError(errorMessage(e));
-      });
-  };
-  useEffect(load, []);
-
-  const visible = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    const list = models ?? [];
-    return (q ? list.filter((m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)) : list).slice(0, 200);
-  }, [models, filter]);
+  const visible = useMemo(() => filterLlmModels(models ?? [], filter), [models, filter]);
 
   const byId = (id: string) => models?.find((m) => m.id === id);
 
@@ -238,7 +229,7 @@ function LlmPicker({ value, onChange }: { value: string; onChange: (id: string) 
               ) : error ? (
                 <div className="flex items-center justify-between gap-3 px-3 py-3 text-[12.5px] text-danger">
                   <span>Couldn't load the model list: {error}</span>
-                  <Button size="sm" icon={<RefreshCw className="size-3" />} onClick={load}>
+                  <Button size="sm" icon={<RefreshCw className="size-3" />} onClick={() => load(true)}>
                     Retry
                   </Button>
                 </div>
@@ -356,6 +347,61 @@ function TextSetting({
   );
 }
 
+/** Voices the user named and asked to remember, with rename and forget. */
+function SavedVoices() {
+  const [profiles, setProfiles] = useState<SpeakerProfile[] | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [forget, setForget] = useState<SpeakerProfile | null>(null);
+  const load = () => void api.listSpeakerProfiles().then(setProfiles, () => setProfiles([]));
+  useEffect(load, []);
+  if (!profiles) return <Spinner className="size-4" />;
+  if (!profiles.length)
+    return <p className="text-[12.5px] text-faint">None yet. Name a speaker in a transcript and keep “Remember this voice” on.</p>;
+  return (
+    <ul className="w-full divide-y divide-line rounded-lg border border-line">
+      {profiles.map((p) => (
+        <li key={p.id} className="flex items-center gap-2 px-3 py-1.5 text-[13px]">
+          {editing === p.id ? (
+            <TextSetting
+              id={`voice-${p.id}`}
+              value={p.name}
+              onSave={(name) => {
+                setEditing(null);
+                if (name) void attempt("Couldn't rename the voice", () => api.renameSpeakerProfile(p.id, name)).then(load);
+              }}
+              className="h-7 flex-1 font-fa"
+            />
+          ) : (
+            <span dir="auto" className="min-w-0 flex-1 truncate font-fa">
+              {p.name}
+            </span>
+          )}
+          <span className="shrink-0 text-[12px] text-faint">{p.recordingCount === 1 ? "1 recording" : `${p.recordingCount} recordings`}</span>
+          <IconButton label={`Rename ${p.name}`} size="xs" onClick={() => setEditing(editing === p.id ? null : p.id)}>
+            <Pencil className="size-3.5" />
+          </IconButton>
+          <IconButton label={`Forget ${p.name}`} size="xs" variant="danger-ghost" onClick={() => setForget(p)}>
+            <Trash2 className="size-3.5" />
+          </IconButton>
+        </li>
+      ))}
+      <ConfirmDialog
+        open={!!forget}
+        title={`Forget ${forget?.name ?? ""}?`}
+        message="Speakers named automatically from this voice become unnamed again. Names you typed yourself stay."
+        confirmLabel="Forget voice"
+        danger
+        onConfirm={() => {
+          const p = forget;
+          setForget(null);
+          if (p) void attempt("Couldn't forget the voice", () => api.deleteSpeakerProfile(p.id)).then(load);
+        }}
+        onCancel={() => setForget(null)}
+      />
+    </ul>
+  );
+}
+
 function updateLine(s: UpdateStatus): string {
   const a = s.available;
   switch (s.state) {
@@ -470,6 +516,8 @@ export function SettingsView() {
   const patch = useSettings((s) => s.patch);
   const models = useModels((s) => s.models);
   const navigate = useApp((s) => s.navigate);
+  const estimates = useHardware((s) => s.report?.estimates ?? null);
+  const speakerModels = useModels((s) => s.speakerModels);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
@@ -490,6 +538,12 @@ export function SettingsView() {
   };
 
   const gpuUsable = !system || (system.gpuBackend !== "none" && system.gpuAvailable);
+  const installedForLanguage = rankModels(
+    models.filter((m) => m.status === "ready"),
+    settings.transcriptionLanguage,
+    null,
+  ).map((r) => r.model);
+  const autoModel = resolveDefaultModel(models, { ...settings, defaultModelId: "" }, estimates);
 
   return (
     <div className="flex h-full flex-col">
@@ -543,6 +597,17 @@ export function SettingsView() {
             <Row label="Language model" stacked description="The recommended models are cheap and work well for summaries and questions.">
               <LlmPicker value={settings.llmModel} onChange={(llmModel) => void update({ llmModel })} />
             </Row>
+            <Row
+              label="Reasoning effort"
+              description="How long reasoning models think before answering. Higher is slower and costs more; Default leaves it to the model."
+            >
+              <Segmented<LlmEffort>
+                label="Reasoning effort"
+                value={settings.llmEffort}
+                onChange={(llmEffort) => void update({ llmEffort })}
+                options={EFFORTS}
+              />
+            </Row>
             <Row label="AI output language" description="“Auto” answers in the language of the recording.">
               <Segmented<AiLanguage>
                 label="AI output language"
@@ -565,30 +630,40 @@ export function SettingsView() {
           </Section>
 
           <Section title="Transcription" description="Speech models run on this computer, so recordings never leave it to be transcribed.">
+            <Row label="Language" htmlFor="settings-language" description="The language your recordings are in. Models are ranked for it.">
+              <LanguageSelect id="settings-language" />
+            </Row>
             <Row label="Speech models" description={speechModelsSummary(models)}>
               <Button onClick={() => navigate({ name: "models" })}>Manage models</Button>
             </Row>
-            <Row label="Default speech model" htmlFor="default-model">
+            <Row
+              label="Default speech model"
+              htmlFor="default-model"
+              description="Used for new transcriptions and voice messages in this language. “Automatic” picks the most accurate installed model that runs faster than real time here."
+            >
               <select
                 id="default-model"
-                value={settings.defaultModelId}
+                value={installedForLanguage.some((m) => m.id === settings.defaultModelId) ? settings.defaultModelId : ""}
                 onChange={(e) => void update({ defaultModelId: e.target.value })}
                 className={clsx(inputClass, "w-60")}
               >
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                    {m.status === "ready" ? "" : " (not installed)"}
-                  </option>
-                ))}
-                {!models.some((m) => m.id === settings.defaultModelId) && <option value={settings.defaultModelId}>{settings.defaultModelId}</option>}
+                <option value="">Automatic{autoModel ? ` (${autoModel.name})` : ` (no ${languageName(settings.transcriptionLanguage)} model installed)`}</option>
+                {installedForLanguage.length > 0 && (
+                  <optgroup label={`Installed · ${languageName(settings.transcriptionLanguage)}`}>
+                    {installedForLanguage.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </Row>
             <Row
               label="Use GPU"
               description={
                 gpuUsable ? (
-                  "Much faster for Taraneh-WLarge."
+                  "Much faster for Whisper models (Taraneh, large-v3, turbo, kotoba)."
                 ) : (
                   <span className="flex items-center gap-1.5">
                     <Badge tone="warn">No usable GPU</Badge> Transcription runs on the CPU.
@@ -598,7 +673,7 @@ export function SettingsView() {
             >
               <Switch label="Use GPU" checked={settings.useGpu && gpuUsable} disabled={!gpuUsable} onChange={(useGpu) => void update({ useGpu })} />
             </Row>
-            <Row label="Persian digits" description="Write spoken numbers as digits (Shenava).">
+            <Row label="Persian digits" description="Write spoken numbers as digits in Persian transcripts.">
               <Switch label="Persian digits" checked={settings.persianDigits} onChange={(persianDigits) => void update({ persianDigits })} />
             </Row>
             <Row label="Precise word timings" description="More accurate karaoke highlighting with Whisper; transcription is slower.">
@@ -607,6 +682,39 @@ export function SettingsView() {
                 checked={settings.preciseWordTimings}
                 onChange={(preciseWordTimings) => void update({ preciseWordTimings })}
               />
+            </Row>
+          </Section>
+
+          <Section
+            title="Speakers"
+            description="Who speaks when, found on this computer from the voices in a recording. Needs a speaker model (Models page)."
+          >
+            <Row label="Detect speakers after transcribing" description="Adds a few seconds per hour of audio. You can also detect them later from the transcript.">
+              <Switch
+                label="Detect speakers after transcribing"
+                checked={settings.detectSpeakers}
+                onChange={(detectSpeakers) => void update({ detectSpeakers })}
+              />
+            </Row>
+            {speakerModels.length > 1 && (
+              <Row label="Speaker model" htmlFor="speaker-model">
+                <select
+                  id="speaker-model"
+                  value={settings.speakerModelId}
+                  onChange={(e) => void update({ speakerModelId: e.target.value })}
+                  className={clsx(inputClass, "w-60")}
+                >
+                  {speakerModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                      {m.status === "ready" ? "" : " (not installed)"}
+                    </option>
+                  ))}
+                </select>
+              </Row>
+            )}
+            <Row label="Saved voices" description="People you named. They are recognized in other recordings and can be asked about in Ask your library.">
+              <SavedVoices />
             </Row>
           </Section>
 
@@ -626,12 +734,16 @@ export function SettingsView() {
           >
             <Row
               label="Share anonymous usage statistics"
-              description="Counts of app opens, which models and file formats are used, recording lengths and speeds. Helps decide what to improve."
+              description="Counts of app opens, which models, languages and file formats are used, recording lengths and speeds, and this computer's CPU, memory and GPU (so we know which models people can run). Helps decide what to improve."
             >
               <Switch
                 label="Share anonymous usage statistics"
                 checked={settings.analyticsEnabled}
-                onChange={(analyticsEnabled) => void update({ analyticsEnabled })}
+                onChange={(analyticsEnabled) => {
+                  // an explicit choice here counts as consent for the hardware profile
+                  useApp.getState().markStatsChoice();
+                  void update({ analyticsEnabled });
+                }}
               />
             </Row>
             <Row

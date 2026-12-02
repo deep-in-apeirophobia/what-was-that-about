@@ -1,19 +1,19 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronUp, Crosshair, Highlighter, PanelRight, Search, StickyNote, Tag as TagIcon, WandSparkles, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Crosshair, Highlighter, PanelRight, Search, StickyNote, Tag as TagIcon, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatTime, formatTimeRange, pluralize } from "../../lib/format";
 import { layoutNotes, spanOfSegments } from "../../lib/notes";
 import { findActiveIndex } from "../../lib/segments";
+import { nextAllowedTime, otherSpeakersIn, passesFilter } from "../../lib/speakers";
 import { segmentIdsInRange } from "../../lib/selection";
 import { detectDirection, findMatches } from "../../lib/text";
-import type { Chapter, Note, Segment } from "../../lib/types";
+import type { Chapter, Note, Segment, Speaker } from "../../lib/types";
 import { MOD, isTypingTarget } from "../../lib/platform";
 import { useApp } from "../../store/app";
 import { useLibrary } from "../../store/library";
 import { usePlayer } from "../../store/player";
 import { FONT_SIZES, useRecording } from "../../store/recording";
-import { hasApiKey, useSettings } from "../../store/settings";
 import { attempt, toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
 import { Spinner } from "../ui/misc";
@@ -21,8 +21,26 @@ import { isOverlayOpen } from "../ui/Dialog";
 import { NoteComposer } from "../notes/NoteComposer";
 import { NoteCard } from "../notes/NoteCard";
 import { NO_RANGES, SegmentRow, type SegmentHandlers } from "./SegmentRow";
-import { cancelFixTranscript, copyMomentLink, fixTranscript, goToNote, revertTranscriptFixes, seekToSegment } from "./actions";
+import {
+  cancelFixTranscript,
+  changeSpeakers,
+  copyMomentLink,
+  goToNote,
+  revertTranscriptFixes,
+  seekToSegment,
+} from "./actions";
 import { DecodePanel, TranscribeCta, TranscriptionErrorCard, TranscriptionProgressCard } from "./StatusPanels";
+import {
+  RenameSpeakerDialog,
+  SpeakerFilterBar,
+  SpeakersPanel,
+  SpeakersToggle,
+  sentenceMenu,
+  startDetection,
+  useAutoDetectSpeakers,
+  useSpeakerModelReady,
+} from "./SpeakersBar";
+import { ContextMenu } from "../ui/Menu";
 
 function FindBar({
   query,
@@ -215,36 +233,18 @@ function FixTooltip({ container }: { container: React.RefObject<HTMLElement | nu
   );
 }
 
-/** Run the AI fix, or show its progress with a stop button. */
-function FixControls({ recordingId, canFix }: { recordingId: string; canFix: boolean }) {
+/** Progress of a running AI fix, with a stop button. Fixes start from the Analyze button. */
+function FixProgress({ recordingId }: { recordingId: string }) {
   const fixing = useLibrary((s) => s.fixing[recordingId]);
-  const keyOk = useSettings((s) => hasApiKey(s.settings));
-  if (fixing) {
-    return (
-      <span className="flex items-center gap-1 text-[12px] text-muted" aria-live="polite">
-        <Spinner className="size-3.5" />
-        <span className="tabular-nums">Fixing{fixing.total ? ` ${fixing.done}/${fixing.total}` : "…"}</span>
-        <IconButton label="Stop fixing (keeps the corrections made so far)" size="xs" onClick={() => void cancelFixTranscript(recordingId)}>
-          <X className="size-3.5" />
-        </IconButton>
-      </span>
-    );
-  }
+  if (!fixing) return null;
   return (
-    <Button
-      size="sm"
-      variant="ghost"
-      icon={<WandSparkles className="size-3.5" />}
-      disabled={!canFix || !keyOk}
-      title={
-        keyOk
-          ? "Correct speech recognition errors with the AI model. The recognized text is kept: hover a fix to see it."
-          : "Add an OpenRouter key in Settings first"
-      }
-      onClick={() => void fixTranscript(recordingId)}
-    >
-      Fix with AI
-    </Button>
+    <span className="flex items-center gap-1 text-[12px] text-muted" aria-live="polite">
+      <Spinner className="size-3.5" />
+      <span className="tabular-nums">Fixing{fixing.total ? ` ${fixing.done}/${fixing.total}` : "…"}</span>
+      <IconButton label="Stop fixing (keeps the corrections made so far)" size="xs" onClick={() => void cancelFixTranscript(recordingId)}>
+        <X className="size-3.5" />
+      </IconButton>
+    </span>
   );
 }
 
@@ -268,6 +268,8 @@ interface SelectionAction {
   ids: number[];
 }
 
+const NO_IDS: number[] = [];
+
 export function Transcript() {
   const detail = useRecording((s) => s.detail);
   const fontSize = useRecording((s) => s.fontSize);
@@ -282,6 +284,9 @@ export function Transcript() {
   const noteReveal = useRecording((s) => s.noteReveal);
   const highlightFixes = useRecording((s) => s.highlightFixes);
   const setHighlightFixes = useRecording((s) => s.setHighlightFixes);
+  const speakerFilter = useRecording((s) => s.speakerFilter);
+  const skipHidden = useRecording((s) => s.skipHidden);
+  const speakersPanel = useRecording((s) => s.speakersPanel);
   const follow = usePlayer((s) => s.follow);
   const playing = usePlayer((s) => s.playing);
 
@@ -289,10 +294,17 @@ export function Transcript() {
   const segments = detail!.segments;
   const analysis = detail!.analysis;
   const notes = detail!.notes;
+  const speakers = detail!.speakers;
+  const turns = detail!.speakerTurns;
 
   const activeIndex = usePlayer((s) => findActiveIndex(segments, s.time));
   const scrollRef = useRef<HTMLDivElement>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [rowMenu, setRowMenu] = useState<{ seg: Segment; at: { x: number; y: number }; fromKeyboard: boolean } | null>(null);
+  const rowMenuRef = useRef(rowMenu);
+  rowMenuRef.current = rowMenu;
+  const [renamingSpeaker, setRenamingSpeaker] = useState<Speaker | null>(null);
+  const speakerModelReady = useSpeakerModelReady();
   const [suspended, setSuspended] = useState(false);
   const [flashId, setFlashId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
@@ -312,6 +324,7 @@ export function Transcript() {
   composing.current = (noteDraft != null && noteDraft.anchorSegmentId != null) || noteEditor?.where === "transcript";
 
   const hasText = segments.length > 0;
+  useAutoDetectSpeakers(recording.id, recording.status === "ready" && hasText, speakers.length > 0);
   const fixedCount = useMemo(() => segments.filter((s) => s.originalText != null).length, [segments]);
   const dir = useMemo(
     () => (hasText ? detectDirection(segments.slice(0, 8).map((s) => s.text).join(" ")) : "ltr"),
@@ -329,20 +342,48 @@ export function Transcript() {
   const tagged = useMemo(() => new Set(tag?.segments ?? []), [tag]);
   const tagIds = useMemo(() => [...tagged].sort((a, b) => a - b), [tagged]);
 
-  // ---- find in transcript
+  // ---- speaker filter
+  const shown = useMemo(() => {
+    if (!speakerFilter) return null;
+    return new Set(segments.filter((s) => passesFilter(s, speakerFilter)).map((s) => s.id));
+  }, [segments, speakerFilter]);
+  const speakerById = useMemo(() => new Map(speakers.map((s) => [s.id, s])), [speakers]);
+  const alsoSpeaking = useMemo(() => {
+    const m = new Map<number, number[]>();
+    if (!turns.length) return m;
+    for (const seg of segments) {
+      const other = otherSpeakersIn(seg, turns);
+      if (other.length) m.set(seg.id, other);
+    }
+    return m;
+  }, [segments, turns]);
+
+  // play only the sentences shown: jump over the hidden ones
+  useEffect(() => {
+    if (!shown || !skipHidden) return;
+    return usePlayer.subscribe((p, prev) => {
+      if (!p.playing || p.time === prev.time) return;
+      const next = nextAllowedTime(segments, (s) => shown.has(s.id), p.time);
+      if (next === null) p.pause();
+      else if (next > p.time + 0.25) p.seek(next);
+    });
+  }, [segments, shown, skipHidden]);
+
+  // ---- find in transcript (within the speakers shown)
   const q = findOpen ? query.trim() : "";
   const matches = useMemo(() => {
     const perSeg = new Map<number, [number, number][]>();
     const flat: { segId: number; range: number }[] = [];
     if (!q) return { perSeg, flat };
     for (const seg of segments) {
+      if (shown && !shown.has(seg.id)) continue;
       const m = findMatches(seg.text, q);
       if (!m.length) continue;
       perSeg.set(seg.id, m);
       m.forEach((_, range) => flat.push({ segId: seg.id, range }));
     }
     return { perSeg, flat };
-  }, [segments, q]);
+  }, [segments, q, shown]);
 
   useEffect(() => setFindIdx(0), [q]);
   const current = matches.flat[Math.min(findIdx, matches.flat.length - 1)];
@@ -559,9 +600,21 @@ export function Transcript() {
         if (id) void revertTranscriptFixes(id, [seg.id]);
       },
       focus: (seg: Segment) => setRovingId(seg.id),
+      setSpeaker: (seg: Segment, speaker: number | null) => {
+        const id = useRecording.getState().id;
+        if (id)
+          void changeSpeakers(id, "Couldn't change the speaker", () => api.setSegmentSpeaker(id, seg.id, speaker));
+      },
+      contextMenu: (seg: Segment, at: { x: number; y: number }, fromKeyboard = false) => setRowMenu({ seg, at, fromKeyboard }),
     }),
     [],
   );
+  const closeRowMenu = useCallback(() => {
+    const m = rowMenuRef.current;
+    setRowMenu(null);
+    // Opened from the keyboard: give focus back to the sentence (an action may move it on).
+    if (m?.fromKeyboard) document.querySelector<HTMLElement>(`[data-seg-id="${m.seg.id}"] [data-seg-text]`)?.focus();
+  }, []);
 
   const renderNote = (note: Note) => {
     const store = useRecording.getState();
@@ -623,7 +676,10 @@ export function Transcript() {
           </span>
         )}
         <div className="ml-auto flex items-center gap-0.5">
-          {hasText && <FixControls recordingId={recording.id} canFix={recording.status === "ready"} />}
+          {hasText && recording.status === "ready" && (
+            <SpeakersToggle recordingId={recording.id} count={speakers.filter((s) => s.segmentCount > 0).length} />
+          )}
+          {hasText && <FixProgress recordingId={recording.id} />}
           {fixedCount > 0 && (
             <IconButton
               label={highlightFixes ? "Hide AI fix highlights" : "Highlight AI fixes"}
@@ -668,6 +724,30 @@ export function Transcript() {
         </div>
       </div>
 
+      {hasText && speakersPanel && recording.status === "ready" && <SpeakersPanel recordingId={recording.id} speakers={speakers} />}
+      {hasText && <SpeakerFilterBar speakers={speakers} />}
+      <ContextMenu
+        at={rowMenu?.at ?? null}
+        onClose={closeRowMenu}
+        label="Sentence"
+        items={
+          rowMenu
+            ? sentenceMenu({
+                seg: rowMenu.seg,
+                speakers: speakers.filter((s) => s.segmentCount > 0),
+                filter: speakerFilter,
+                handlers,
+                edit: () => setEditingId(rowMenu.seg.id),
+                rename: setRenamingSpeaker,
+                detect:
+                  recording.status === "ready" && !useLibrary.getState().speakerProgress[recording.id]
+                    ? () => startDetection(recording.id, speakerModelReady)
+                    : null,
+              })
+            : []
+        }
+      />
+      <RenameSpeakerDialog recordingId={recording.id} speaker={renamingSpeaker} onClose={() => setRenamingSpeaker(null)} />
       {findOpen && hasText && (
         <FindBar
           query={query}
@@ -706,14 +786,24 @@ export function Transcript() {
           >
             {noteLayout.before.map(renderNote)}
             {segments.map((seg, i) => {
+              if (shown && !shown.has(seg.id)) return null;
               const chapter = chapterById.get(seg.id);
               const ranges = matches.perSeg.get(seg.id) ?? NO_RANGES;
+              const speaker = seg.speaker != null ? (speakerById.get(seg.speaker) ?? null) : null;
+              // name the speaker when it changes (or a chapter starts)
+              let prev = i - 1;
+              while (shown && prev >= 0 && !shown.has(segments[prev].id)) prev--;
+              const newSpeaker = !!speaker && (!!chapter || prev < 0 || segments[prev].speaker !== seg.speaker);
               return (
                 <Fragment key={seg.id}>
                   {chapter && <ChapterHeading chapter={chapter} />}
                   <SegmentRow
                     seg={seg}
                     index={i}
+                    speaker={speaker}
+                    showSpeaker={newSpeaker}
+                    speakers={speakers}
+                    alsoSpeaking={alsoSpeaking.get(seg.id) ?? NO_IDS}
                     active={i === activeIndex}
                     tagged={tagged.has(seg.id)}
                     flash={flashId === seg.id}

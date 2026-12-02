@@ -17,6 +17,7 @@ import {
   useBackendEvents,
   useFileDrop,
   useGlobalShortcuts,
+  useHardwareProfile,
   useInitialLoad,
   useNarrowWindow,
   useTheme,
@@ -44,6 +45,7 @@ function CurrentView() {
 
 export default function App() {
   useInitialLoad();
+  useHardwareProfile();
   useBackendEvents();
   useTheme();
   useNarrowWindow();

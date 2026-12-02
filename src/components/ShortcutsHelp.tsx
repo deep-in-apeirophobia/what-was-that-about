@@ -47,7 +47,7 @@ export function ShortcutsHelp() {
       <div className="grid gap-5 sm:grid-cols-2">
         {GROUPS.map((g) => (
           <section key={g.title} className={g.title === "Playback" ? "sm:row-span-2" : undefined}>
-            <h3 className="mb-2 text-[11px] font-medium uppercase tracking-wide text-faint">{g.title}</h3>
+            <h3 className="mb-2 eyebrow">{g.title}</h3>
             <dl className="space-y-2">
               {g.items.map(([keys, label]) => (
                 <div key={label} className="flex items-center justify-between gap-3 text-[13px]">

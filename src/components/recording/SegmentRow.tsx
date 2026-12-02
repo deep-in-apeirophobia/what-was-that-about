@@ -1,15 +1,16 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { Check, Copy, Link, MoreHorizontal, Network, Pencil, Play, StickyNote, Undo2, X } from "lucide-react";
+import { Check, MoreHorizontal, StickyNote, UserPlus, X } from "lucide-react";
 import { diffFix, segmentWordRanges, type FixPiece } from "../../lib/fixes";
 import { formatTime } from "../../lib/format";
 import { noteColor } from "../../lib/notes";
 import { findContainingIndex } from "../../lib/segments";
+import { speakerColor, speakerLabel, speakerName } from "../../lib/speakers";
 import { splitByRanges } from "../../lib/text";
-import type { Note, Segment } from "../../lib/types";
+import type { Note, Segment, Speaker } from "../../lib/types";
 import { usePlayer } from "../../store/player";
+import { Menu, type MenuEntry } from "../ui/Menu";
 import { textareaClass } from "../ui/misc";
-import { Menu } from "../ui/Menu";
 
 export const NO_RANGES: [number, number][] = [];
 
@@ -24,6 +25,78 @@ export interface SegmentHandlers {
   restoreOriginal: (seg: Segment) => void;
   /** The sentence got keyboard focus (it becomes the transcript's Tab stop). */
   focus: (seg: Segment) => void;
+  /** Give the sentence to another speaker (null = a new one). */
+  setSpeaker: (seg: Segment, speaker: number | null) => void;
+  /** Open the sentence's menu: right-click, its "⋯" button, or Shift+F10 (`fromKeyboard`
+   *  returns focus to the sentence when the menu closes). */
+  contextMenu: (seg: Segment, at: { x: number; y: number }, fromKeyboard?: boolean) => void;
+}
+
+/** Menu items that move a sentence to another speaker. */
+export function speakerItems(seg: Segment, speakers: Speaker[], handlers: Pick<SegmentHandlers, "setSpeaker">): MenuEntry[] {
+  return [
+    { heading: "This sentence is by" },
+    ...speakers.map((s) => ({
+      key: `s${s.id}`,
+      label: (
+        <span className="flex items-center gap-2">
+          <span className="size-2 shrink-0 rounded-full" style={{ background: speakerColor(s.id) }} aria-hidden />
+          <span dir="auto" className="truncate font-fa">
+            {speakerLabel(s)}
+          </span>
+        </span>
+      ),
+      checked: seg.speaker === s.id,
+      onSelect: () => seg.speaker !== s.id && handlers.setSpeaker(seg, s.id),
+    })),
+    "separator",
+    { key: "new", label: "Someone else (new speaker)", icon: <UserPlus />, onSelect: () => handlers.setSpeaker(seg, null) },
+  ];
+}
+
+/** The speaker's name above a sentence where the speaker changes; opens the reassign menu. */
+function SpeakerTag({
+  seg,
+  speaker,
+  speakers,
+  alsoSpeaking,
+  handlers,
+}: {
+  seg: Segment;
+  speaker: Speaker;
+  speakers: Speaker[];
+  alsoSpeaking: number[];
+  handlers: SegmentHandlers;
+}) {
+  return (
+    <div className="flex items-center gap-2 pt-1 font-sans text-[12px] leading-5">
+      <Menu
+        trigger={(p) => (
+          <button
+            type="button"
+            {...p}
+            title="Change who says this sentence"
+            className="inline-flex items-center gap-1.5 rounded-md px-1 -mx-1 font-semibold hover:bg-hover"
+            style={{ color: speakerColor(speaker.id) }}
+          >
+            <span dir="auto" className="font-fa">
+              {speakerLabel(speaker)}
+            </span>
+          </button>
+        )}
+        items={speakerItems(seg, speakers, handlers)}
+      />
+      {alsoSpeaking.length > 0 && (
+        <span
+          dir="ltr"
+          className="rounded px-1 text-[11px] leading-4 text-faint ring-1 ring-line"
+          title={`Also heard in this sentence: ${alsoSpeaking.map((id) => speakerName(speakers, id)).join(", ")}`}
+        >
+          +{alsoSpeaking.length}
+        </span>
+      )}
+    </div>
+  );
 }
 
 /** Active-row text with the word being spoken highlighted (only this row re-renders per word). */
@@ -180,6 +253,14 @@ export interface SegmentRowProps {
   tabbable: boolean;
   /** Right-to-left transcript: the row toolbar goes at the line's end (left), off the first words. */
   rtl?: boolean;
+  /** Who says it (null until speakers are detected). */
+  speaker?: Speaker | null;
+  /** Name the speaker above the text (it changes here). */
+  showSpeaker?: boolean;
+  /** Speakers of the recording, for reassigning the sentence. */
+  speakers?: Speaker[];
+  /** Other voices heard inside the sentence. */
+  alsoSpeaking?: number[];
 }
 
 /** Colored bars in the margin, one per note (up to three). */
@@ -208,10 +289,20 @@ function SegmentRowImpl({
   highlightFixes,
   tabbable,
   rtl,
+  speaker = null,
+  showSpeaker = false,
+  speakers = [],
+  alsoSpeaking = [],
 }: SegmentRowProps) {
   const moreRef = useRef<HTMLButtonElement | null>(null);
+  /** The same menu as a right-click, opened under the "⋯" button. */
+  const openMenu = (fromKeyboard: boolean) => {
+    const r = moreRef.current?.getBoundingClientRect();
+    if (!r) return;
+    // the menu is at least 220px wide; in a right-to-left row it grows leftward from the button
+    handlers.contextMenu(seg, { x: rtl ? r.right - 220 : r.left, y: r.bottom + 4 }, fromKeyboard);
+  };
   const hasWords = seg.words.length > 0;
-  const fixed = seg.originalText != null;
   const fixPieces = useMemo(
     () => (highlightFixes && seg.originalText != null ? diffFix(seg.originalText, seg.text) : null),
     [highlightFixes, seg.originalText, seg.text],
@@ -227,6 +318,11 @@ function SegmentRowImpl({
     <div
       data-seg-index={index}
       data-seg-id={seg.id}
+      onContextMenu={(e) => {
+        if (editing) return; // the edit box keeps the system menu (paste)
+        e.preventDefault();
+        handlers.contextMenu(seg, { x: e.clientX, y: e.clientY });
+      }}
       className={clsx(
         "group relative flex gap-3 rounded-xl px-3 py-1.5 transition-colors duration-200",
         active ? "bg-active-row" : tagged ? "bg-ok-soft/50 hover:bg-ok-soft/80" : "hover:bg-hover/50",
@@ -235,10 +331,22 @@ function SegmentRowImpl({
       )}
     >
       {notes && <NoteMarkers notes={notes} />}
+      {speaker && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-1.5 start-0.5 w-[3px] rounded-full opacity-70"
+          style={{ background: speakerColor(speaker.id) }}
+        />
+      )}
       {/* The gutter holds everything about the sentence that isn't its text. At rest it shows the
           time; on hover or focus the time gives way, in the same spot, to note / more (clicking the
           sentence plays it), so the actions never float over the words or into the next row. */}
-      <div className="relative mt-[0.55em] flex h-fit w-16 shrink-0 flex-col items-start">
+      <div
+        className={clsx(
+          "relative flex h-fit w-16 shrink-0 flex-col items-start",
+          showSpeaker && speaker ? "mt-[calc(0.55em+1.5rem)]" : "mt-[0.55em]",
+        )}
+      >
         <button
           type="button"
           onClick={() => handlers.play(seg)}
@@ -263,48 +371,28 @@ function SegmentRowImpl({
               rtl ? "right-0" : "left-0",
             )}
           >
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={() => handlers.addNote(seg)}
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={() => handlers.addNote(seg)}
                 aria-label="Add note"
                 title="Add note (N)"
                 className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
               >
                 <StickyNote className="size-3.5" />
               </button>
-              <Menu
-                align={rtl ? "end" : "start"}
-                items={[
-                  { key: "play", label: "Play from here", icon: <Play className="size-3.5" />, onSelect: () => handlers.play(seg) },
-                  { key: "related", label: "Find related moments", icon: <Network className="size-3.5" />, onSelect: () => handlers.related(seg) },
-                  "separator",
-                  { key: "copy", label: "Copy sentence", icon: <Copy className="size-3.5" />, onSelect: () => handlers.copy(seg) },
-                  { key: "link", label: "Copy link to this moment", icon: <Link className="size-3.5" />, onSelect: () => handlers.copyLink(seg) },
-                  "separator",
-                  { key: "edit", label: "Edit text", icon: <Pencil className="size-3.5" />, onSelect: () => setEditing(seg.id) },
-                  ...(fixed
-                    ? [{ key: "restore", label: "Undo the AI fix", icon: <Undo2 className="size-3.5" />, onSelect: () => handlers.restoreOriginal(seg) }]
-                    : []),
-                ]}
-                trigger={(p) => (
-                  <button
-                    {...p}
-                    ref={(el) => {
-                      moreRef.current = el;
-                      if (typeof p.ref === "function") p.ref(el);
-                      else if (p.ref) (p.ref as React.MutableRefObject<HTMLButtonElement | null>).current = el;
-                    }}
-                    type="button"
-                    tabIndex={-1}
-                    aria-label="More actions for this sentence"
-                    title="More actions"
-                    className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"
-                  >
-                    <MoreHorizontal className="size-4" />
-                  </button>
-                )}
-              />
+              <button
+                ref={moreRef}
+                type="button"
+                tabIndex={-1}
+                aria-haspopup="menu"
+                aria-label="More actions for this sentence"
+                title="More actions"
+                onClick={(e) => openMenu(e.detail === 0)}
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
+              >
+                <MoreHorizontal className="size-4" />
+              </button>
           </div>
         )}
       </div>
@@ -312,40 +400,45 @@ function SegmentRowImpl({
       {editing ? (
         <EditBox seg={seg} save={handlers.save} onDone={() => setEditing(null)} />
       ) : (
-        <div
-          role="button"
-          tabIndex={tabbable ? 0 : -1}
-          aria-keyshortcuts="Enter N Shift+F10"
-          dir="auto"
-          data-seg-text
-          data-player-keys
-          onClick={clickText}
-          onFocus={() => handlers.focus(seg)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              handlers.play(seg);
-            } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
-              // Sentence actions without leaving the sentence.
-              e.preventDefault();
-              moreRef.current?.click();
-            }
-          }}
-          className={clsx(
-            // Focus shows as an underline-like inset bar plus tint, which hugs the row instead of boxing empty space.
-            "min-w-0 flex-1 cursor-pointer font-fa leading-[1.9] outline-none focus-visible:rounded-md focus-visible:bg-accent-soft/60 focus-visible:shadow-[inset_0_-2px_0_var(--accent)]",
-            active ? "text-fg" : "text-fg/85",
+        <div className="min-w-0 flex-1">
+          {showSpeaker && speaker && (
+            <SpeakerTag seg={seg} speaker={speaker} speakers={speakers} alsoSpeaking={alsoSpeaking} handlers={handlers} />
           )}
-        >
-          {findRanges.length ? (
-            <FindText text={seg.text} ranges={findRanges} current={currentFind} />
-          ) : fixPieces ? (
-            active && hasWords ? <FixKaraokeText seg={seg} pieces={fixPieces} /> : <FixText pieces={fixPieces} />
-          ) : active && hasWords ? (
-            <KaraokeText seg={seg} />
-          ) : (
-            seg.text
-          )}
+          <div
+            role="button"
+            tabIndex={tabbable ? 0 : -1}
+            aria-keyshortcuts="Enter N Shift+F10"
+            dir="auto"
+            data-seg-text
+            data-player-keys
+            onClick={clickText}
+            onFocus={() => handlers.focus(seg)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handlers.play(seg);
+              } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                // Sentence actions without leaving the sentence.
+                e.preventDefault();
+                openMenu(true);
+              }
+            }}
+            className={clsx(
+              // Focus shows as an underline-like inset bar plus tint, which hugs the row instead of boxing empty space.
+              "min-w-0 flex-1 cursor-pointer font-fa leading-[1.9] outline-none focus-visible:rounded-md focus-visible:bg-accent-soft/60 focus-visible:shadow-[inset_0_-2px_0_var(--accent)]",
+              active ? "text-fg" : "text-fg/85",
+            )}
+          >
+            {findRanges.length ? (
+              <FindText text={seg.text} ranges={findRanges} current={currentFind} />
+            ) : fixPieces ? (
+              active && hasWords ? <FixKaraokeText seg={seg} pieces={fixPieces} /> : <FixText pieces={fixPieces} />
+            ) : active && hasWords ? (
+              <KaraokeText seg={seg} />
+            ) : (
+              seg.text
+            )}
+          </div>
         </div>
       )}
 
