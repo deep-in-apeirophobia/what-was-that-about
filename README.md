@@ -177,13 +177,13 @@ your computer). Your recordings' audio never leaves your computer.
 Official builds send **anonymous** usage statistics (PostHog) and crash reports (Sentry). Both
 are on by default and can be turned off in **Settings → Privacy** (or on the first-run screen).
 
-- **Sent:** a random install id, app version, OS, CPU/RAM/GPU model, a CPU benchmark score, GPU
-  memory and how fast each speech model would run on the computer (once per app version; only
-  after the statistics notice was shown in an earlier session, or after you set the switch in
-  Settings yourself), app
-  opens, the transcription language, which speech and AI models are used, file formats, recording lengths (bucketed), transcription speed,
-  AI request latency/token counts/cost, and counts (searches, notes, exports, images and voice
-  messages attached to questions).
+- **Sent:** a random install id, app version and build number, OS, CPU/RAM/GPU model, app
+  opens, the transcription language, which speech and AI models are used, file formats,
+  recording lengths (bucketed), transcription speed, AI request latency/token counts/cost, and
+  counts (searches, notes, exports, images and voice messages attached to questions). Once per
+  app version, a hardware profile: a CPU benchmark score, GPU memory and how fast each speech
+  model would run on the computer (only after the statistics notice was shown in an earlier
+  session, or after you set the switch in Settings yourself).
 - **Never sent:** audio, transcripts, notes, chat, attachments, generated docs, recording titles,
   file names or paths, search text, or API keys. Crash reports are scrubbed of paths and tokens.
 - Events queue on disk while offline and are sent later; turning statistics off deletes the queue.
