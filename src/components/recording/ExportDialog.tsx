@@ -166,7 +166,7 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
     let live = true;
     api
       .pdfUnsupported(recording.id, JSON.parse(pdfOptionsKey) as ExportOptions)
-      .then((c) => live && setPdfBlocked(c ? "Not for this script yet; use Word" : null))
+      .then((c) => live && setPdfBlocked(c ? "Can't show this language yet; use Word" : null))
       .catch(() => live && setPdfBlocked(null));
     return () => {
       live = false;

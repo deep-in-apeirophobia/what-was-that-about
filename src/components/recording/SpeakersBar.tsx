@@ -4,7 +4,6 @@ import {
   ChevronDown,
   Copy,
   Eye,
-  EyeOff,
   Link,
   Merge,
   Network,
@@ -152,7 +151,7 @@ export async function nameSpeakersWithAi(recordingId: string): Promise<void> {
   if (!ok) return;
   const after = useRecording.getState().detail?.speakers ?? before;
   const named = after.filter((s) => s.aiNamed).length;
-  if (named) toast.success(`Named ${pluralize(named, "speaker")}`, "From what's said in the recording. Right-click a sentence to rename.");
+  if (named) toast.success(`Named ${pluralize(named, "speaker")}`, "From what's said in the recording. Click a name above the transcript to rename it.");
   else toast.info("No names found", "Nobody is clearly named in the recording.");
 }
 
@@ -494,13 +493,12 @@ interface SentenceMenuArgs {
   filter: SpeakerFilter | null;
   handlers: SegmentHandlers;
   edit: () => void;
-  rename: (s: Speaker) => void;
   detect: (() => void) | null;
 }
 
-/** The menu of a right-clicked sentence: its actions, then who said it (filter, rename,
- *  reassign). */
-export function sentenceMenu({ seg, speakers, filter, handlers, edit, rename, detect }: SentenceMenuArgs): MenuEntry[] {
+/** The menu of a sentence (right-click, "⋯", Shift+F10): its actions, a filter shortcut,
+ *  then who said it. */
+export function sentenceMenu({ seg, speakers, filter, handlers, edit, detect }: SentenceMenuArgs): MenuEntry[] {
   const setFilter = useRecording.getState().setSpeakerFilter;
   const items: MenuEntry[] = [
     { key: "play", label: "Play from here", icon: <Play />, onSelect: () => handlers.play(seg) },
@@ -514,32 +512,16 @@ export function sentenceMenu({ seg, speakers, filter, handlers, edit, rename, de
   ];
   if (seg.originalText != null)
     items.push({ key: "restore", label: "Undo the AI fix", icon: <Undo2 />, onSelect: () => handlers.restoreOriginal(seg) });
+  // One filter shortcut; hiding and renaming live on the speaker chips and the name above a turn.
   const speaker = seg.speaker != null ? speakers.find((s) => s.id === seg.speaker) : undefined;
-  if (speaker) {
-    const label = speakerLabel(speaker);
-    const onlyThis = filter?.mode === "only" && filter.ids.length === 1 && filter.ids[0] === speaker.id;
-    items.push("separator", { heading: label });
-    if (!onlyThis)
-      items.push({
-        key: "only",
-        label: `Show only ${label}`,
-        icon: <Eye />,
-        onSelect: () => setFilter({ mode: "only", ids: [speaker.id] }),
-      });
-    items.push({
-      key: "hide",
-      label: `Hide ${label}`,
-      icon: <EyeOff />,
-      onSelect: () =>
-        setFilter(
-          filter?.mode === "hide"
-            ? { mode: "hide", ids: [...new Set([...filter.ids, speaker.id])] }
-            : { mode: "hide", ids: [speaker.id] },
-        ),
+  if (filter) items.push("separator", { key: "everyone", label: "Show everyone", icon: <Users />, onSelect: () => setFilter(null) });
+  else if (speaker && speakers.length > 1)
+    items.push("separator", {
+      key: "only",
+      label: `Show only ${speakerLabel(speaker)}`,
+      icon: <Eye />,
+      onSelect: () => setFilter({ mode: "only", ids: [speaker.id] }),
     });
-    if (filter) items.push({ key: "everyone", label: "Show everyone", icon: <Users />, onSelect: () => setFilter(null) });
-    items.push({ key: "rename", label: `Rename ${label}…`, icon: <Pencil />, onSelect: () => rename(speaker) });
-  }
   if (speakers.length) items.push("separator", ...speakerItems(seg, speakers, handlers));
   else if (detect) items.push("separator", { key: "detect", label: "Detect speakers", icon: <Users />, onSelect: detect });
   return items;

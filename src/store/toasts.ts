@@ -37,8 +37,8 @@ export const useToasts = create<ToastState>((set, get) => ({
 export const toast = {
   success: (title: string, message?: string, action?: Toast["action"]) =>
     useToasts.getState().push({ kind: "success", title, message, action }),
-  info: (title: string, message?: string, action?: Toast["action"]) =>
-    useToasts.getState().push({ kind: "info", title, message, action }),
+  info: (title: string, message?: string, action?: Toast["action"], opts?: { sticky?: boolean }) =>
+    useToasts.getState().push({ kind: "info", title, message, action }, opts?.sticky ? 0 : undefined),
   error: (title: string, error?: unknown, action?: Toast["action"]) =>
     useToasts.getState().push({
       kind: "error",

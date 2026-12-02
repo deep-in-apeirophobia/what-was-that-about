@@ -183,7 +183,7 @@ function SpeakerStrip({ turns, speakers, duration }: { turns: readonly SpeakerTu
           tabIndex={-1}
           title={speakerName(speakers, t.speaker)}
           onClick={() => usePlayer.getState().seek(t.start)}
-          className="absolute inset-y-0"
+          className="absolute inset-y-0 opacity-45 hover:opacity-100"
           style={{
             left: `${(t.start / duration) * 100}%`,
             width: `${(Math.max(t.end - t.start, 0.5) / duration) * 100}%`,

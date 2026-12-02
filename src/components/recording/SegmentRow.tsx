@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { Check, MoreHorizontal, StickyNote, UserPlus, X } from "lucide-react";
+import { Check, MoreHorizontal, Pencil, StickyNote, UserPlus, X } from "lucide-react";
 import { diffFix, segmentWordRanges, type FixPiece } from "../../lib/fixes";
 import { formatTime } from "../../lib/format";
 import { noteColor } from "../../lib/notes";
@@ -25,6 +25,8 @@ export interface SegmentHandlers {
   restoreOriginal: (seg: Segment) => void;
   /** The sentence got keyboard focus (it becomes the transcript's Tab stop). */
   focus: (seg: Segment) => void;
+  /** Open the rename dialog for a speaker. */
+  renameSpeaker: (speaker: Speaker) => void;
   /** Give the sentence to another speaker (null = a new one). */
   setSpeaker: (seg: Segment, speaker: number | null) => void;
   /** Open the sentence's menu: right-click, its "⋯" button, or Shift+F10 (`fromKeyboard`
@@ -75,16 +77,21 @@ function SpeakerTag({
           <button
             type="button"
             {...p}
-            title="Change who says this sentence"
-            className="inline-flex items-center gap-1.5 rounded-md px-1 -mx-1 font-semibold hover:bg-hover"
-            style={{ color: speakerColor(speaker.id) }}
+            title="Rename, or change who says this sentence"
+            className="inline-flex items-center gap-1.5 rounded-md px-1 -mx-1 font-semibold text-muted hover:bg-hover hover:text-fg"
           >
+            {/* the color is a dot, the name stays in a readable text color */}
+            <span className="size-2 shrink-0 rounded-full" style={{ background: speakerColor(speaker.id) }} aria-hidden />
             <span dir="auto" className="font-fa">
               {speakerLabel(speaker)}
             </span>
           </button>
         )}
-        items={speakerItems(seg, speakers, handlers)}
+        items={[
+          { key: "rename", label: `Rename ${speakerLabel(speaker)}…`, icon: <Pencil />, onSelect: () => handlers.renameSpeaker(speaker) },
+          "separator",
+          ...speakerItems(seg, speakers, handlers),
+        ]}
       />
       {alsoSpeaking.length > 0 && (
         <span
@@ -331,13 +338,6 @@ function SegmentRowImpl({
       )}
     >
       {notes && <NoteMarkers notes={notes} />}
-      {speaker && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-y-1.5 start-0.5 w-[3px] rounded-full opacity-70"
-          style={{ background: speakerColor(speaker.id) }}
-        />
-      )}
       {/* The gutter holds everything about the sentence that isn't its text. At rest it shows the
           time; on hover or focus the time gives way, in the same spot, to note / more (clicking the
           sentence plays it), so the actions never float over the words or into the next row. */}

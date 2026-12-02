@@ -133,6 +133,8 @@ export function useHardwareProfile(): void {
         "Usage statistics now include this computer's hardware",
         "CPU, memory and GPU, and how fast each speech model runs here, so we know which models people can use. Nothing about your recordings. You can turn statistics off in Settings → Privacy.",
         { label: "Settings", onClick: () => useApp.getState().navigate({ name: "settings" }) },
+        // a privacy notice is read, not glimpsed: it stays until dismissed
+        { sticky: true },
       );
       useApp.getState().markStatsNoticeSeen();
     }

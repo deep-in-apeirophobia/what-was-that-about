@@ -320,7 +320,7 @@ export function Sidebar() {
                   installing ? "bg-accent-soft text-accent" : "bg-warn-soft text-warn",
                 )}
               >
-                {installing ? "Installing…" : "Set up"}
+                {installing ? "Installing…" : "Needs a model"}
               </span>
             ))}
         </button>

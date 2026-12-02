@@ -600,6 +600,7 @@ export function Transcript() {
         if (id) void revertTranscriptFixes(id, [seg.id]);
       },
       focus: (seg: Segment) => setRovingId(seg.id),
+      renameSpeaker: (speaker: Speaker) => setRenamingSpeaker(speaker),
       setSpeaker: (seg: Segment, speaker: number | null) => {
         const id = useRecording.getState().id;
         if (id)
@@ -738,7 +739,6 @@ export function Transcript() {
                 filter: speakerFilter,
                 handlers,
                 edit: () => setEditingId(rowMenu.seg.id),
-                rename: setRenamingSpeaker,
                 detect:
                   recording.status === "ready" && !useLibrary.getState().speakerProgress[recording.id]
                     ? () => startDetection(recording.id, speakerModelReady)

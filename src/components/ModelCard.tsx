@@ -143,14 +143,27 @@ export function AccuracyLine({ score, language }: { score: ModelLanguage | null;
     <div className="flex items-start gap-1.5 text-[12.5px] text-muted">
       <Target className="mt-0.5 size-3.5 shrink-0 text-faint" />
       {score?.errorRate != null ? (
-        <span>
+        <span title={`${score.benchmark}. Lower is better.`}>
           {score.errorRate.toFixed(1)}% {isChar ? "character" : "word"} error rate in {languageName(language)}
-          <span className="text-faint"> · {score.benchmark} · lower is better</span>
         </span>
       ) : (
         <span>Supports {languageName(language)}; no comparable published accuracy</span>
       )}
     </div>
+  );
+}
+
+function Disclosure({ open, onToggle, children }: { open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      className="flex items-center gap-1.5 text-[12.5px] font-medium text-muted hover:text-fg"
+    >
+      <ChevronDown className={clsx("size-3.5 transition-transform", open && "rotate-180")} />
+      {children}
+    </button>
   );
 }
 
@@ -174,6 +187,7 @@ export function ModelCard({
   const cancel = useModels((s) => s.cancel);
   const remove = useModels((s) => s.remove);
   const [manualOpen, setManualOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const installing = model.status === "downloading" || model.status === "converting" || !!progress;
   const ready = model.status === "ready" && !installing;
@@ -212,41 +226,10 @@ export function ModelCard({
               <EstimateLine estimate={ranked?.estimate ?? null} />
             </div>
           )}
-          <dl className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-faint">
-            <div>
-              <dt className="inline">Engine: </dt>
-              <dd className="inline text-muted">
-                {model.engine === "whisper" ? "whisper.cpp (GPU or CPU)" : model.engine === "speakers" ? "sherpa-onnx speaker embeddings" : "ONNX (CPU)"}
-              </dd>
-            </div>
-            {model.params && (
-              <div>
-                <dt className="inline">Size: </dt>
-                <dd className="inline text-muted">{model.params} parameters</dd>
-              </div>
-            )}
-            <div>
-              <dt className="inline">License: </dt>
-              <dd className="inline text-muted">{model.license}</dd>
-            </div>
-            <div>
-              <dt className="inline">Download: </dt>
-              <dd className="inline text-muted">{formatBytes(model.downloadBytes)}</dd>
-            </div>
-            <div>
-              <dt className="inline">On disk: </dt>
-              <dd className="inline text-muted">{formatBytes(model.diskBytes)}</dd>
-            </div>
-            {model.homepage && (
-              <button
-                type="button"
-                onClick={() => openExternal(model.homepage).catch((e) => toast.error("Couldn't open the link", e))}
-                className="inline-flex items-center gap-1 text-accent hover:underline"
-              >
-                Model page <ExternalLink className="size-3" />
-              </button>
-            )}
-          </dl>
+          <div className="mt-2 text-[12px] text-faint">
+            {formatBytes(model.downloadBytes)} download
+            {model.diskBytes !== model.downloadBytes && <> · {formatBytes(model.diskBytes)} on disk</>}
+          </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {ready && (
@@ -290,32 +273,62 @@ export function ModelCard({
         </div>
       )}
 
-      {model.licenseNote && <p className="mt-2.5 text-[11.5px] leading-relaxed text-faint">{model.licenseNote}</p>}
-
       {ready && model.installDir && (
         <div className="mt-3 truncate font-mono text-[11.5px] text-faint" title={model.installDir}>
           {model.installDir}
         </div>
       )}
 
-      {!ready && (
-        <div className="mt-4 border-t border-line pt-3">
-          <button
-            type="button"
-            onClick={() => setManualOpen((o) => !o)}
-            aria-expanded={manualOpen}
-            className="flex items-center gap-1.5 text-[12.5px] font-medium text-muted hover:text-fg"
-          >
-            <ChevronDown className={clsx("size-3.5 transition-transform", manualOpen && "rotate-180")} />
-            Manual install — I downloaded the files myself
-          </button>
-          {manualOpen && (
-            <div className="mt-3">
-              <ManualInstall model={model} />
-            </div>
+      {/* Specs and manual install are for the few who need them: folded away. */}
+      <div className="mt-4 border-t border-line pt-3">
+        <div className="flex flex-wrap gap-x-5 gap-y-2">
+          <Disclosure open={detailsOpen} onToggle={() => setDetailsOpen((o) => !o)}>
+            Details
+          </Disclosure>
+          {!ready && (
+            <Disclosure open={manualOpen} onToggle={() => setManualOpen((o) => !o)}>
+              Manual install — I downloaded the files myself
+            </Disclosure>
           )}
         </div>
-      )}
+          {detailsOpen && (
+            <div className="mt-3 space-y-2">
+              <dl className="flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-faint">
+                <div>
+                  <dt className="inline">Engine: </dt>
+                  <dd className="inline text-muted">
+                    {model.engine === "whisper" ? "whisper.cpp (GPU or CPU)" : model.engine === "speakers" ? "sherpa-onnx speaker embeddings" : "ONNX (CPU)"}
+                  </dd>
+                </div>
+                {model.params && (
+                  <div>
+                    <dt className="inline">Size: </dt>
+                    <dd className="inline text-muted">{model.params} parameters</dd>
+                  </div>
+                )}
+                <div>
+                  <dt className="inline">License: </dt>
+                  <dd className="inline text-muted">{model.license}</dd>
+                </div>
+                {model.homepage && (
+                  <button
+                    type="button"
+                    onClick={() => openExternal(model.homepage).catch((e) => toast.error("Couldn't open the link", e))}
+                    className="inline-flex items-center gap-1 text-accent hover:underline"
+                  >
+                    Model page <ExternalLink className="size-3" />
+                  </button>
+                )}
+              </dl>
+              {model.licenseNote && <p className="text-[11.5px] leading-relaxed text-faint">{model.licenseNote}</p>}
+            </div>
+          )}
+        {!ready && manualOpen && (
+          <div className="mt-3">
+            <ManualInstall model={model} />
+          </div>
+        )}
+      </div>
 
       <ConfirmDialog
         open={confirmDelete}

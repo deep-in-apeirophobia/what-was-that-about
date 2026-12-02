@@ -92,7 +92,7 @@ function ModelStep({ onNext }: { onNext: () => void }) {
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   const [manual, setManual] = useState(false);
   const selected = ranked.find((r) => r.model.id === selectedId)?.model ?? models.find((m) => m.id === recommendedId);
-  const visible = showAll ? ranked : ranked.slice(0, 4);
+  const visible = showAll ? ranked : ranked.slice(0, 2);
   const selProgress = selected ? progress[selected.id] : undefined;
   const installing = !!selected && (selected.status === "downloading" || selected.status === "converting" || !!selProgress);
   // ready for the chosen language (a model for another language doesn't help here)
@@ -135,7 +135,7 @@ function ModelStep({ onNext }: { onNext: () => void }) {
           </div>
           {ranked.length > visible.length && (
             <button type="button" onClick={() => setShowAll(true)} className="text-[12.5px] font-medium text-accent hover:underline">
-              Show all {ranked.length} models for {languageName(language)}
+              Show all {ranked.length} models for {languageName(language)}…
             </button>
           )}
         </>

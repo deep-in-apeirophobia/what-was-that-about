@@ -159,7 +159,8 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
             // Re-transcribing a finished recording lives in the "⋯" menu; a failed one gets a retry here.
             <TranscribeButton recording={recording} />
           ) : null}
-          {ready && <AnalyzeButton detail={detail} />}
+          {/* Once analyzed, "Re-analyze" lives on the Summary tab. */}
+          {ready && !detail.analysis && <AnalyzeButton detail={detail} />}
           <Button icon={<Download className="size-3.5" />} disabled={!ready} onClick={() => setExporting(true)}>
             Export
           </Button>

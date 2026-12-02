@@ -18,6 +18,7 @@ const handlers: SegmentHandlers = {
   focus: vi.fn(),
   restoreOriginal: vi.fn(),
   setSpeaker: vi.fn(),
+  renameSpeaker: vi.fn(),
   contextMenu: vi.fn(),
 };
 
@@ -33,35 +34,37 @@ const menu = (s: Segment, detect: (() => void) | null = null) =>
     filter: useRecording.getState().speakerFilter,
     handlers,
     edit: vi.fn(),
-    rename: vi.fn(),
     detect,
   });
 
 describe("right-click menu of a sentence", () => {
   beforeEach(() => useRecording.getState().setSpeakerFilter(null));
 
-  it("filters by the sentence's speaker", () => {
+  it("shows only the sentence's speaker, then offers the way back", () => {
     const items = menu(seg(3, 0));
-    expect(labels(items)).toEqual(expect.arrayContaining(["Show only Reza", "Hide Reza", "Rename Reza…"]));
+    expect(labels(items)).toContain("Show only Reza");
     expect(labels(items)).not.toContain("Show everyone");
 
     pick(items, "only").onSelect();
     expect(useRecording.getState().speakerFilter).toEqual({ mode: "only", ids: [0] });
-    // already showing only Reza: offer the way back instead
     const again = labels(menu(seg(3, 0)));
     expect(again).not.toContain("Show only Reza");
     expect(again).toContain("Show everyone");
+    pick(menu(seg(3, 0)), "everyone").onSelect();
+    expect(useRecording.getState().speakerFilter).toBeNull();
   });
 
-  it("hides more speakers one by one", () => {
-    pick(menu(seg(3, 0)), "hide").onSelect();
-    pick(menu(seg(4, 1)), "hide").onSelect();
-    expect(useRecording.getState().speakerFilter).toEqual({ mode: "hide", ids: [0, 1] });
+  it("keeps hiding and renaming off the sentence menu", () => {
+    const keys = menu(seg(3, 0)).filter(isItem).map((i) => i.key);
+    expect(keys).not.toContain("hide");
+    expect(keys).not.toContain("rename");
+    // sentence actions come first
+    expect(keys.slice(0, 3)).toEqual(["play", "note", "related"]);
   });
 
   it("offers detection when there are no speakers", () => {
     const detect = vi.fn();
-    const items = sentenceMenu({ seg: seg(0, null), speakers: [], filter: null, handlers, edit: vi.fn(), rename: vi.fn(), detect });
+    const items = sentenceMenu({ seg: seg(0, null), speakers: [], filter: null, handlers, edit: vi.fn(), detect });
     expect(labels(items)).toContain("Detect speakers");
     expect(labels(items)).not.toContain("Hide Reza");
     pick(items, "detect").onSelect();
