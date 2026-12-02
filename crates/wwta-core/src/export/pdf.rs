@@ -492,7 +492,42 @@ fn lay_out(doc: &Doc, fonts: &Fonts) -> Vec<Vec<Line>> {
     l.pages
 }
 
+/// Every piece of text the PDF draws.
+fn doc_texts(doc: &Doc) -> impl Iterator<Item = &str> {
+    [doc.title.as_str(), doc.meta.as_str()]
+        .into_iter()
+        .chain(doc.blocks.iter().flat_map(|b| -> Vec<&str> {
+            match b {
+                Block::Heading { text, .. } => vec![text.as_str()],
+                Block::Speaker { name } => vec![name.as_str()],
+                Block::Para { runs } | Block::Item { runs, .. } => {
+                    runs.iter().map(|r| r.text.as_str()).collect()
+                }
+            }
+        }))
+}
+
+/// A character the bundled font can't draw (Vazirmatn covers Persian, Arabic and Latin; not
+/// Chinese, Japanese, Korean, Cyrillic…), so the PDF would show empty boxes.
+pub fn unsupported_char(doc: &Doc) -> Option<char> {
+    let face = Face::from_slice(REGULAR, 0)?;
+    doc_texts(doc).flat_map(str::chars).find(|&c| {
+        !c.is_whitespace() && !c.is_control() && !is_invisible(c) && face.glyph_index(c).is_none()
+    })
+}
+
+/// Format characters the layout handles without a glyph (ZWNJ, direction marks…).
+fn is_invisible(c: char) -> bool {
+    matches!(c as u32, 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2069 | 0xFEFF)
+}
+
 pub fn write(doc: &Doc) -> anyhow::Result<Vec<u8>> {
+    if let Some(c) = unsupported_char(doc) {
+        anyhow::bail!(
+            "PDF export can't show some of this transcript's characters (such as “{c}”) yet. \
+             Export as Word or Markdown instead."
+        );
+    }
     let fonts = Fonts::load()?;
     let pages = lay_out(doc, &fonts);
 
@@ -554,6 +589,27 @@ pub fn write(doc: &Doc) -> anyhow::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuses_scripts_the_font_lacks() {
+        let doc = |text: &str| Doc {
+            title: "t".into(),
+            meta: String::new(),
+            rtl: false,
+            blocks: vec![Block::Para {
+                runs: vec![Run {
+                    text: text.into(),
+                    style: Style::Plain,
+                }],
+            }],
+        };
+        assert_eq!(unsupported_char(&doc("سلام دنیا، hello world 123.")), None);
+        assert_eq!(unsupported_char(&doc("می\u{200c}شود")), None);
+        assert_eq!(unsupported_char(&doc("Hello 你好")), Some('你'));
+        assert_eq!(unsupported_char(&doc("こんにちは")), Some('こ'));
+        let err = write(&doc("你好")).unwrap_err().to_string();
+        assert!(err.contains("Word or Markdown"), "{err}");
+    }
 
     fn sample(paras: usize) -> Doc {
         let mut blocks = vec![

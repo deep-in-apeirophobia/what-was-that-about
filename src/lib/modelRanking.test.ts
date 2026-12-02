@@ -54,6 +54,15 @@ describe("rankModels", () => {
     expect(ranked[3].realtime).toBe(false);
   });
 
+  it("treats near-equal accuracy as a tie and recommends the faster model", () => {
+    const models = [model("big", [["en", 6.7]]), model("small", [["en", 6.9]]), model("worse", [["en", 8]])];
+    const ranked = rankModels(models, "en", [est("big", 4), est("small", 10), est("worse", 30)]);
+    expect(ranked[0].model.id).toBe("small");
+    // a real accuracy gap still wins
+    const gap = rankModels(models, "en", [est("big", 4), est("worse", 30), est("small", 0.5)]);
+    expect(gap[0].model.id).toBe("big");
+  });
+
   it("recommends the most accurate model that keeps up with real time", () => {
     const ranked = rankModels(MODELS, "en", [est("accurate-slow", 2), est("good-fast", 20), est("unscored", 50), est("huge", 1.5)]);
     expect(ranked[0].model.id).toBe("huge");

@@ -14,6 +14,7 @@ use whisper_rs::{
 use super::{effective_threads, Engine, Progress, TranscribeOptions};
 use crate::audio::TARGET_RATE;
 use crate::chunking::{merge_regions, words_from_byte_tokens};
+use crate::text::{is_prompt_echo, style_prompt};
 use crate::types::{GpuDevice, Segment};
 
 /// Compiled GPU backend.
@@ -141,31 +142,6 @@ pub struct Whisper {
     detected: Option<String>,
     /// Prompt with a punctuated sentence in the decode language (stock Whisper models).
     style_prompt: bool,
-}
-
-/// A short, punctuated sentence in `lang`. Whisper copies the style of its prompt: without one,
-/// stock models often write a whole recording in lowercase without punctuation.
-pub fn style_prompt(lang: &str) -> Option<&'static str> {
-    Some(match lang {
-        "en" => "Hello, and welcome. Let's begin.",
-        "de" => "Hallo und herzlich willkommen. Fangen wir an.",
-        "nl" => "Hallo en welkom. Laten we beginnen.",
-        "zh" => "你好，欢迎大家。我们开始吧。",
-        "ja" => "こんにちは。それでは、始めましょう。",
-        "ar" => "مرحبًا، وأهلًا بكم. لنبدأ.",
-        "fa" => "سلام، خوش آمدید. شروع کنیم.",
-        "fr" => "Bonjour et bienvenue. Commençons.",
-        "es" => "Hola, bienvenidos. Empecemos.",
-        "it" => "Ciao e benvenuti. Cominciamo.",
-        "pt" => "Olá, sejam bem-vindos. Vamos começar.",
-        "ru" => "Здравствуйте, добро пожаловать. Начнём.",
-        "uk" => "Вітаю, ласкаво просимо. Почнімо.",
-        "pl" => "Dzień dobry, witamy. Zaczynajmy.",
-        "tr" => "Merhaba, hoş geldiniz. Başlayalım.",
-        "ko" => "안녕하세요, 환영합니다. 시작하겠습니다.",
-        "hi" => "नमस्ते, आपका स्वागत है। चलिए शुरू करते हैं।",
-        _ => return None,
-    })
 }
 
 impl Whisper {
@@ -437,6 +413,10 @@ impl Engine for Whisper {
                 for w in &mut words {
                     w.start = w.start.clamp(t0, t1);
                     w.end = w.end.clamp(w.start, t1.max(w.start));
+                }
+                // Whisper sometimes echoes its prompt on near-silent audio: never keep that.
+                if self.style_prompt && is_prompt_echo(&text, &language) {
+                    continue;
                 }
                 new.push(Segment {
                     id: 0,

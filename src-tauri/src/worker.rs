@@ -446,8 +446,17 @@ pub fn transcribe_clip(
             return run(&mut load(spec, file, &opts)?, &opts);
         }
     };
-    // Use the current default model, reloading if the cached engine is a different one (the
-    // default may have changed since it was loaded).
+    // A loaded model that handles the language is reused (it may be one picked from the
+    // Transcribe menu; changing the default unloads the old one, see save_settings).
+    let loaded = cache.as_ref().and_then(|c| {
+        let (spec, file) = installed.iter().find(|(m, _)| m.id == c.model_id)?;
+        let opts = transcribe_options(&settings, spec, &language);
+        (spec.supports(&language) && c.key == engine_key(spec, file, &opts)).then_some(opts)
+    });
+    if let Some(opts) = loaded {
+        return run(cache.as_mut().unwrap(), &opts);
+    }
+    // Otherwise the current default model.
     let (spec, file) = pick(false).ok_or_else(no_model)?;
     let opts = transcribe_options(&settings, spec, &language);
     let key = engine_key(spec, file, &opts);

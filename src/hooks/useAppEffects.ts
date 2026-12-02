@@ -108,7 +108,10 @@ export function useInitialLoad(): void {
  * count. The backend sends it once per app version and computer.
  */
 export function useHardwareProfile(): void {
-  const dismissed = useApp((s) => s.onboardingDismissed);
+  // past the first-run screen: dismissed, or skipped because a model is installed
+  const onboardingDismissed = useApp((s) => s.onboardingDismissed);
+  const hasModel = useModels((s) => s.models.some((m) => m.status === "ready"));
+  const dismissed = onboardingDismissed || hasModel;
   const seen = useApp((s) => s.statsNoticeSeen);
   const seenBefore = useApp((s) => s.statsNoticeSeenBefore);
   const choice = useApp((s) => s.statsChoiceMade);

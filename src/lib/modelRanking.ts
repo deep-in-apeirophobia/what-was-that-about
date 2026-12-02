@@ -28,6 +28,12 @@ export function scoreFor(model: ModelInfo, lang: string): ModelLanguage | null {
  */
 export const ESTIMATE_MARGIN = 1.3;
 
+/**
+ * Error rates this close (percentage points) count as equally accurate when recommending: the
+ * faster model wins. Keep in sync with `models::ACCURACY_TIE`.
+ */
+export const ACCURACY_TIE = 0.5;
+
 const usable = (e: ModelEstimate | null) => !e || (e.fit !== "unavailable" && e.fit !== "tooBig");
 const realtime = (e: ModelEstimate | null) => (e ? usable(e) && e.speed >= (e.measured ? 1 : ESTIMATE_MARGIN) : null);
 
@@ -49,8 +55,15 @@ export function rankModels(models: readonly ModelInfo[], lang: string, estimates
   const err = (r: RankedModel) => r.score?.errorRate ?? Number.POSITIVE_INFINITY;
   rows.sort((a, b) => Number(!usable(a.estimate)) - Number(!usable(b.estimate)) || err(a) - err(b));
   if (estimates) {
+    // Among scored models that keep up, the most accurate; within ACCURACY_TIE points of it,
+    // the fastest (a fraction of a point isn't worth a model twice as slow).
+    const keepUp = rows.filter((r) => r.realtime && r.score);
+    const best = Math.min(...keepUp.map(err));
+    const nearBest = keepUp
+      .filter((r) => err(r) <= best + ACCURACY_TIE)
+      .reduce<RankedModel | undefined>((a, r) => (!a || (r.estimate?.speed ?? 0) > (a.estimate?.speed ?? 0) ? r : a), undefined);
     const pick =
-      rows.find((r) => r.realtime && r.score) ??
+      nearBest ??
       rows.find((r) => r.realtime) ??
       [...rows].filter((r) => usable(r.estimate)).sort((a, b) => (b.estimate?.speed ?? 0) - (a.estimate?.speed ?? 0))[0];
     if (pick) {

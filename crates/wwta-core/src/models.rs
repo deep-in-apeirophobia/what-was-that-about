@@ -578,6 +578,10 @@ pub fn ranked_for(language: &str) -> Vec<ModelSpec> {
     v
 }
 
+/// Error rates this close (percentage points) count as equally accurate when picking a model:
+/// the faster one wins. Keep in sync with `ACCURACY_TIE` in src/lib/modelRanking.ts.
+pub const ACCURACY_TIE: f32 = 0.5;
+
 /// Model to transcribe in `language` with when none is chosen. Mirrors `resolveDefaultModel`
 /// and `rankModels` in src/lib/modelRanking.ts exactly, so the UI shows the model that runs.
 ///
@@ -622,9 +626,29 @@ pub fn resolve_default(
             })
             .map(|(m, _)| m)
     };
-    candidates
+    // Among scored models that keep up, the most accurate; within ACCURACY_TIE points of it,
+    // the fastest (ties to the more accurate).
+    let err = |m: &ModelSpec| m.score(language).map(|l| l.error_rate);
+    let keep_up: Vec<&ModelSpec> = candidates
         .iter()
-        .find(|m| realtime(m) && m.score(language).is_some())
+        .filter(|m| realtime(m) && err(m).is_some())
+        .collect();
+    let best = keep_up
+        .iter()
+        .filter_map(|m| err(m))
+        .fold(f32::INFINITY, f32::min);
+    let near_best = keep_up
+        .iter()
+        .filter(|m| err(m).is_some_and(|e| e <= best + ACCURACY_TIE))
+        .fold(None::<(&ModelSpec, f32)>, |acc, m| {
+            let s = speed(m.id).map(|(s, _)| s).unwrap_or(0.0);
+            match acc {
+                Some((_, a)) if s <= a => acc,
+                _ => Some((m, s)),
+            }
+        })
+        .map(|(m, _)| m);
+    near_best
         .or_else(|| candidates.iter().find(realtime))
         .or_else(fastest)
         .or(candidates.first())
@@ -1491,6 +1515,24 @@ mod tests {
         assert_eq!(
             resolve_default("", "fa", installed, mixed),
             Some("shenava-koochik")
+        );
+        // near-equal accuracy: the faster model (Parakeet v2 6.93 vs Cohere 6.72 for English)
+        let en = |id: &str| {
+            matches!(
+                id,
+                "parakeet-tdt-0.6b-v2" | "cohere-transcribe" | "whisper-large-v3"
+            )
+        };
+        let speeds = |id: &str| {
+            Some(match id {
+                "parakeet-tdt-0.6b-v2" => (10.0, false),
+                "cohere-transcribe" => (4.0, false),
+                _ => (6.0, false),
+            })
+        };
+        assert_eq!(
+            resolve_default("", "en", en, speeds),
+            Some("parakeet-tdt-0.6b-v2")
         );
         // thresholds are exact: measured 0.96× isn't real time, an estimated 1.26× is under
         // the 1.3× margin

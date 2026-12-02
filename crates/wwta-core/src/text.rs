@@ -178,6 +178,48 @@ pub fn join_words<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
     out
 }
 
+// ---- Whisper style prompts
+
+/// A short, punctuated sentence in `lang`. Whisper copies the style of its prompt: without one,
+/// stock models often write a whole recording in lowercase without punctuation.
+pub fn style_prompt(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        "en" => "Hello, and welcome. Let's begin.",
+        "de" => "Hallo und herzlich willkommen. Fangen wir an.",
+        "nl" => "Hallo en welkom. Laten we beginnen.",
+        "zh" => "你好，欢迎大家。我们开始吧。",
+        "ja" => "こんにちは。それでは、始めましょう。",
+        "ar" => "مرحبًا، وأهلًا بكم. لنبدأ.",
+        "fa" => "سلام، خوش آمدید. شروع کنیم.",
+        "fr" => "Bonjour et bienvenue. Commençons.",
+        "es" => "Hola, bienvenidos. Empecemos.",
+        "it" => "Ciao e benvenuti. Cominciamo.",
+        "pt" => "Olá, sejam bem-vindos. Vamos começar.",
+        "ru" => "Здравствуйте, добро пожаловать. Начнём.",
+        "uk" => "Вітаю, ласкаво просимо. Почнімо.",
+        "pl" => "Dzień dobry, witamy. Zaczynajmy.",
+        "tr" => "Merhaba, hoş geldiniz. Başlayalım.",
+        "ko" => "안녕하세요, 환영합니다. 시작하겠습니다.",
+        "hi" => "नमस्ते, आपका स्वागत है। चलिए शुरू करते हैं।",
+        _ => return None,
+    })
+}
+
+/// Whether `text` is (part of) the style prompt for `lang`, echoed back by the model.
+pub fn is_prompt_echo(text: &str, lang: &str) -> bool {
+    let Some(prompt) = style_prompt(lang) else {
+        return false;
+    };
+    let norm = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let t = norm(text);
+    !t.is_empty() && norm(prompt).contains(&t) && t.chars().count() >= 4
+}
+
 // ---- Persian inverse text normalization (port of Shenava's persian_itn.py)
 
 fn unit(w: &str) -> Option<u64> {
@@ -576,6 +618,19 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].text, "今天天气很好。");
         assert_eq!(out[1].text, "我们去公园吧！");
+    }
+
+    #[test]
+    fn recognizes_an_echoed_prompt() {
+        assert!(is_prompt_echo("Hello, and welcome. Let's begin.", "en"));
+        assert!(is_prompt_echo("Let's begin.", "en"));
+        assert!(is_prompt_echo("你好，欢迎大家。", "zh"));
+        assert!(!is_prompt_echo(
+            "Hello everyone, today we talk about trains.",
+            "en"
+        ));
+        assert!(!is_prompt_echo("OK.", "en"));
+        assert!(!is_prompt_echo("Hello, and welcome.", "xx"));
     }
 
     #[test]

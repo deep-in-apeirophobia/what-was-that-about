@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Analysis, Note, Speaker } from "../../lib/types";
-import { effectiveOptions, optionBlocker, textDir } from "./ExportDialog";
+import { effectiveOptions, formatBlocker, optionBlocker, textDir } from "./ExportDialog";
 
 const speaker: Speaker = { id: 0, name: "", profileId: null, autoNamed: false, aiNamed: false, speechSec: 3, segmentCount: 1 };
 const full = { speakers: [speaker], analysis: {} as Analysis, notes: [{} as Note] };
@@ -48,5 +48,14 @@ describe("textDir", () => {
     expect(textDir("Transformer با توجه، وابستگی‌های دور را مستقیم می‌بیند.")).toBe("rtl");
     expect(textDir("0:01‎–‎1:05 یادداشت")).toBe("rtl");
     expect(textDir("12:30")).toBeNull();
+  });
+});
+
+describe("formatBlocker", () => {
+  it("keeps PDF for scripts its font has and blocks the others", () => {
+    expect(formatBlocker("pdf", [{ text: "سلام دنیا" }, { text: "Hello, world." }])).toBeNull();
+    expect(formatBlocker("pdf", [{ text: "今天天气很好。" }])).toMatch(/Word/);
+    expect(formatBlocker("pdf", [{ text: "こんにちは" }])).toMatch(/Word/);
+    expect(formatBlocker("docx", [{ text: "今天天气很好。" }])).toBeNull();
   });
 });
