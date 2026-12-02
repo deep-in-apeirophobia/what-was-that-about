@@ -142,3 +142,33 @@ pub fn current_platform() -> Option<&'static str> {
 pub fn channel_url(repo: &str, channel: &str) -> String {
     format!("https://github.com/{repo}/releases/download/channel-{channel}/channel.json")
 }
+
+/// A build's version as its release tag names it (without the leading `v`): CI tags stable
+/// builds `v<version>-build.<n>` and other channels `v<version>-<channel>.<n>`. Builds
+/// without a number (local ones) get `<version>-<channel>`.
+pub fn release_version(version: &str, channel: &str, build: Option<u64>) -> String {
+    match (channel, build) {
+        ("stable", Some(b)) => format!("{version}-build.{b}"),
+        (channel, Some(b)) => format!("{version}-{channel}.{b}"),
+        (channel, None) => format!("{version}-{channel}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_version_matches_ci_tags() {
+        assert_eq!(
+            release_version("0.2.0", "stable", Some(42)),
+            "0.2.0-build.42"
+        );
+        assert_eq!(
+            release_version("0.2.0", "nightly", Some(42)),
+            "0.2.0-nightly.42"
+        );
+        assert_eq!(release_version("0.2.0", "ci", Some(7)), "0.2.0-ci.7");
+        assert_eq!(release_version("0.2.0", "dev", None), "0.2.0-dev");
+    }
+}

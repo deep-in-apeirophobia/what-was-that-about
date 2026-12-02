@@ -31,7 +31,8 @@ pub fn get_system_info(state: State<'_, AppState>) -> SystemInfo {
     SystemInfo {
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
-        app_version: env!("CARGO_PKG_VERSION").into(),
+        // package.json's version, the one release tags and analytics use (see build.rs).
+        app_version: env!("WWTA_APP_VERSION").into(),
         cpu_cores: std::thread::available_parallelism()
             .map(|n| n.get() as u32)
             .unwrap_or(1),
