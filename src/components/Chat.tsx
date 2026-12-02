@@ -174,6 +174,8 @@ function DraftChip({ d, onRemove }: { d: DraftAttachment; onRemove: () => void }
 
 // ------------------------------------------------------------------ messages
 
+const TOP_FADE = "linear-gradient(to bottom, transparent 0, black 18px)";
+
 function UserBubble({ content, attachments }: { content: string; attachments: ChatAttachment[] }) {
   return (
     <div data-user-message className="flex flex-col items-end gap-1.5">
@@ -642,6 +644,8 @@ export function ChatPanel({
       <div
         ref={scrollRef}
         className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4"
+        // Soften whatever scrolls under the conversation header (the padding covers it at rest).
+        style={{ maskImage: TOP_FADE, WebkitMaskImage: TOP_FADE }}
         onScroll={(e) => {
           const el = e.currentTarget;
           stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;

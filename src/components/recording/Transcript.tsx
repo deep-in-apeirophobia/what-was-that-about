@@ -16,7 +16,7 @@ import { FONT_SIZES, useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { attempt, toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
-import { Kbd, Spinner } from "../ui/misc";
+import { Spinner } from "../ui/misc";
 import { isOverlayOpen } from "../ui/Dialog";
 import { NoteComposer } from "../notes/NoteComposer";
 import { NoteCard } from "../notes/NoteCard";
@@ -725,6 +725,7 @@ export function Transcript() {
                     notes={noteLayout.bySegment.get(seg.id)}
                     highlightFixes={highlightFixes}
                     tabbable={seg.id === tabStopId}
+                    rtl={dir === "rtl"}
                   />
                   {noteLayout.after.get(seg.id)?.map(renderNote)}
                   {noteDraft?.anchorSegmentId === seg.id && draftComposer}
@@ -735,20 +736,27 @@ export function Transcript() {
         )}
       </div>
 
-      {/* Pinned to the bottom of the pane so it never covers the text being selected. */}
+      {/* A footer that takes its own space while text is selected, so it never covers the text. */}
       {selAction && (
-        <button
-          type="button"
+        <div
           data-selection-action
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={addNoteFromSelection}
-          className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-1.5 text-[12.5px] font-medium text-fg shadow-pop animate-slide-up hover:bg-hover"
+          className="flex shrink-0 items-center gap-3 border-t border-line bg-surface px-4 py-2 text-[12.5px] animate-slide-up"
         >
-          <StickyNote className="size-3.5 text-accent" aria-hidden />
-          Add note
-          {selSpan && <span className="text-faint tabular-nums">{formatTimeRange(selSpan.start, selSpan.end)}</span>}
-          <Kbd>N</Kbd>
-        </button>
+          <span className="min-w-0 flex-1 truncate text-muted">
+            Selected {pluralize(selAction.ids.length, "sentence")}
+            {selSpan && <span className="tabular-nums"> · {formatTimeRange(selSpan.start, selSpan.end)}</span>}
+          </span>
+          <Button
+            size="sm"
+            variant="primary"
+            icon={<StickyNote className="size-3.5" />}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={addNoteFromSelection}
+          >
+            Add note
+            <kbd className="ms-1 rounded border border-accent-fg/40 px-1 font-sans text-[11px] leading-4 text-accent-fg">N</kbd>
+          </Button>
+        </div>
       )}
       {suspended && follow && !selAction && (
         <button

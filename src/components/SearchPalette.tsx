@@ -240,17 +240,20 @@ export function SearchPalette() {
                       {formatTime(h.start)}
                     </span>
                     <span
-                      className={clsx("min-w-0 flex-1 font-fa text-[13.5px] leading-relaxed", h.kind === "note" && "whitespace-pre-line")}
+                      className="line-clamp-2 min-w-0 flex-1 font-fa text-[13.5px] leading-relaxed"
                       dir="auto"
                     >
                       <HighlightedText text={snip.text} ranges={snip.ranges} />
                     </span>
                     {/* Plain text matches are the norm; only label the other kinds. */}
+                    {/* A fixed slot, so badges line up and never crowd the text. */}
                     {h.kind !== "lexical" && (
-                      <Badge tone={k.tone} className="mt-0.5 shrink-0">
-                        {k.icon}
-                        {k.label}
-                      </Badge>
+                      <span className="mt-0.5 flex w-[72px] shrink-0 justify-end">
+                        <Badge tone={k.tone}>
+                          {k.icon}
+                          {k.label}
+                        </Badge>
+                      </span>
                     )}
                     {sel === i && <CornerDownLeft className="mt-1 size-3.5 shrink-0 text-faint" />}
                   </button>

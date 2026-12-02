@@ -252,6 +252,7 @@ export function Sidebar() {
         <MainAction icon={<MessagesSquare />} label="Ask" route={{ name: "ask" }} active={route.name === "ask"} collapsed={collapsed} />
       </nav>
 
+      {collapsed && <div className="mt-3 h-px w-8 bg-line" aria-hidden />}
       <QuickActions collapsed={collapsed} />
 
       {!collapsed ? (

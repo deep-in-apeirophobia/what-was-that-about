@@ -1,9 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { Pencil, Trash2 } from "lucide-react";
 import type { Citation } from "../../lib/citations";
 import { formatDate, formatTimeRange } from "../../lib/format";
 import { isPendingNote, noteColor, noteTint } from "../../lib/notes";
+import { detectDirection } from "../../lib/text";
 import type { Note } from "../../lib/types";
 import { useLibrary } from "../../store/library";
 import { useRecording } from "../../store/recording";
@@ -39,7 +40,9 @@ export function NoteBody({ note, className }: { note: Pick<Note, "body" | "recor
     },
     [recordings, own, times, openSegments],
   );
-  return <Markdown content={note.body} onCite={onCite} renderCite={renderCite} className={clsx("font-fa text-[13.5px]", className)} />;
+  // One direction per note, from its first letter, so lists and paragraphs line up.
+  const dir = useMemo(() => detectDirection(note.body), [note.body]);
+  return <Markdown content={note.body} dir={dir} onCite={onCite} renderCite={renderCite} className={clsx("font-fa text-[13.5px]", className)} />;
 }
 
 /** Clickable "1:05–1:22" chip. */
@@ -104,6 +107,8 @@ export function NoteCard({ note, flash, clamp, active, onPlay, onEdit, onDelete,
     <div
       data-note-id={note.id}
       data-note-ui
+      // The card's chrome (time, date, actions) is laid out the same everywhere; the body sets its own direction.
+      dir="ltr"
       className={clsx(
         "group/note relative rounded-lg border border-s-[3px] px-3 py-2 transition-[box-shadow,opacity]",
         flash && "ring-2 ring-accent/50",

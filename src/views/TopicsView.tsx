@@ -73,6 +73,7 @@ export function TopicsView({ initialTag }: { initialTag?: string }) {
   }, [tags, filter]);
 
   const max = Math.max(1, ...(tags ?? []).map((t) => t.segmentCount));
+  const multiRecording = (tags ?? []).some((t) => t.recordingCount > 1);
 
   const groups = useMemo(() => {
     const map = new Map<string, { title: string; hits: SearchHit[] }>();
@@ -167,7 +168,10 @@ export function TopicsView({ initialTag }: { initialTag?: string }) {
                     <span className="min-w-0 flex-1 truncate font-medium" dir="auto">
                       {t.name}
                     </span>
-                    <span className="text-[12px] text-faint tabular-nums">{pluralize(t.recordingCount, "recording")}</span>
+                    {/* Only worth a column when topics span different numbers of recordings. */}
+                    {multiRecording && (
+                      <span className="text-[12px] text-faint tabular-nums">{pluralize(t.recordingCount, "recording")}</span>
+                    )}
                     <span className="w-20 text-right text-[12px] text-muted tabular-nums">{pluralize(t.segmentCount, "moment")}</span>
                   </button>
                 </li>

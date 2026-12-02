@@ -1,12 +1,9 @@
 import type { ReactNode } from "react";
 import clsx from "clsx";
-import { ChevronDown, Link2, Plus } from "lucide-react";
 import { pickAudioFiles } from "../lib/platform";
 import { useApp, type Route } from "../store/app";
 import { useLibrary } from "../store/library";
 import { attempt } from "../store/toasts";
-import { Button } from "./ui/Button";
-import { Menu } from "./ui/Menu";
 
 export async function importViaDialog(): Promise<void> {
   const paths = await attempt("Couldn't open the file picker", () => pickAudioFiles());
@@ -19,44 +16,14 @@ const TABS: { route: Route["name"]; label: string }[] = [
   { route: "topics", label: "Topics" },
 ];
 
-/** Import files, with Adobe Connect links one click away. */
-export function ImportButton() {
-  return (
-    <div className="flex">
-      <Button variant="primary" icon={<Plus className="size-3.5" />} onClick={() => void importViaDialog()} className="rounded-r-none">
-        Import
-      </Button>
-      <Menu
-        align="end"
-        items={[
-          { key: "files", label: "Audio or video files…", icon: <Plus />, onSelect: () => void importViaDialog() },
-          {
-            key: "connect",
-            label: "Adobe Connect link…",
-            icon: <Link2 />,
-            onSelect: () => useApp.getState().setLinkDialogOpen(true),
-          },
-        ]}
-        trigger={(p) => (
-          <Button {...p} variant="primary" aria-label="More ways to import" className="rounded-l-none border-l border-accent-fg/25 px-2">
-            <ChevronDown className="size-3.5" />
-          </Button>
-        )}
-      />
-    </div>
-  );
-}
-
 /** Header shared by the Library's tabs: Recordings, Notes and Topics. */
 export function LibraryHeader({ actions }: { actions?: ReactNode }) {
   const route = useApp((s) => s.route);
   const navigate = useApp((s) => s.navigate);
   return (
     <header className="border-b border-line px-6 pt-3.5">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto text-[17px] font-semibold">Library</h1>
-        <ImportButton />
-      </div>
+      {/* Import lives in the sidebar, on every page; it isn't repeated here. */}
+      <h1 className="text-[17px] font-semibold">Library</h1>
       <div className="mt-2 flex flex-wrap items-end gap-3">
         <nav aria-label="Library sections" className="-mb-px flex gap-1">
           {TABS.map((t) => {

@@ -86,6 +86,15 @@ function cssVar(name: string): string {
 type Regions = ReturnType<typeof RegionsPlugin.create>;
 type Region = ReturnType<Regions["addRegion"]>;
 
+/** Labels too narrow for their title show the chapter number instead (the title stays in the tooltip). */
+function fitChapterLabels(root: HTMLElement | null): void {
+  const shadow = root?.firstElementChild?.shadowRoot;
+  shadow?.querySelectorAll<HTMLElement>("button[data-full]").forEach((label) => {
+    label.textContent = label.dataset.full ?? "";
+    if (label.scrollWidth > label.clientWidth + 1) label.textContent = label.dataset.short ?? "";
+  });
+}
+
 /** Replace the previous chapter bands with new ones; returns the regions it added. */
 function drawChapters(regions: Regions, chapters: readonly Chapter[], previous: readonly Region[]): Region[] {
   previous.forEach((r) => r.remove());
@@ -99,6 +108,8 @@ function drawChapters(regions: Regions, chapters: readonly Chapter[], previous: 
     label.style.cssText = LABEL_STYLE;
     label.textContent = c.title;
     label.title = c.title;
+    label.dataset.full = c.title;
+    label.dataset.short = String(i + 1);
     label.setAttribute("aria-label", `Chapter: ${c.title}, ${formatTime(c.start)}`);
     label.dir = "auto";
     label.addEventListener("click", (e) => {
@@ -208,10 +219,17 @@ export function Waveform({
     const draw = () => {
       chapterRegions.current = drawChapters(plugin, chaptersRef.current, chapterRegions.current);
       noteRegions.current = drawNotes(plugin, notesRef.current, noteRegions.current);
+      requestAnimationFrame(() => fitChapterLabels(container.current));
     };
+    // Chapter bands change width with the window; refit their labels.
+    const resize = new ResizeObserver(() => fitChapterLabels(container.current));
+    resize.observe(container.current);
     instance.on("decode", draw);
+    // Region widths are only known once wavesurfer has laid the waveform out.
+    instance.on("redrawcomplete", () => fitChapterLabels(container.current));
     instance.on("error", (e) => console.warn("waveform:", e));
     return () => {
+      resize.disconnect();
       instance.destroy();
       ws.current = null;
       regions.current = null;
@@ -224,6 +242,7 @@ export function Waveform({
   useEffect(() => {
     if (regions.current && ws.current && ws.current.getDuration() > 0)
       chapterRegions.current = drawChapters(regions.current, chapters, chapterRegions.current);
+    requestAnimationFrame(() => fitChapterLabels(container.current));
   }, [chapters]);
 
   // Redraw note pins when notes are added, moved, recolored or deleted.

@@ -178,6 +178,8 @@ export interface SegmentRowProps {
   highlightFixes: boolean;
   /** The transcript's single Tab stop (roving tabindex); ↑/↓ move between sentences. */
   tabbable: boolean;
+  /** Right-to-left transcript: the row toolbar goes at the line's end (left), off the first words. */
+  rtl?: boolean;
 }
 
 /** Colored bars in the margin, one per note (up to three). */
@@ -205,6 +207,7 @@ function SegmentRowImpl({
   notes,
   highlightFixes,
   tabbable,
+  rtl,
 }: SegmentRowProps) {
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const hasWords = seg.words.length > 0;
@@ -290,10 +293,15 @@ function SegmentRowImpl({
       )}
 
       {!editing && (
-        // English UI chrome: always left-to-right, at the right edge of the row.
+        // English UI chrome, laid out left-to-right, at the end of the line (left for RTL text)
+        // so it never covers where a sentence starts.
         <div
           dir="ltr"
-          className="pointer-events-none absolute -top-3 right-3 z-[1] flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 opacity-0 shadow-card transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 in-[[data-selecting]]:hidden"
+          className={clsx(
+            "pointer-events-none absolute -top-3",
+            rtl ? "left-3" : "right-3",
+            "z-[1] flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 opacity-0 shadow-card transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 in-[[data-selecting]]:hidden",
+          )}
         >
           <button
             type="button"
@@ -305,7 +313,7 @@ function SegmentRowImpl({
             Add note
           </button>
           <Menu
-            align="end"
+            align={rtl ? "start" : "end"}
             items={[
               { key: "play", label: "Play from here", icon: <Play className="size-3.5" />, onSelect: () => handlers.play(seg) },
               { key: "related", label: "Find related moments", icon: <Network className="size-3.5" />, onSelect: () => handlers.related(seg) },
