@@ -1,0 +1,668 @@
+//! PDF export: lays the document model out on A4 pages with the bundled Vazirmatn font.
+//!
+//! Text is shaped with rustybuzz (Persian letters join), split into lines at spaces, and each
+//! line is reordered with the Unicode bidi algorithm so mixed Persian and English reads right.
+//! Persian paragraphs are right-aligned. The glyphs keep their source text, so the PDF's text
+//! can be selected, copied and searched.
+
+use std::ops::Range;
+
+use krilla::color::rgb;
+use krilla::geom::Point;
+use krilla::metadata::Metadata;
+use krilla::num::NormalizedF32;
+use krilla::page::PageSettings;
+use krilla::paint::Fill;
+use krilla::text::{Font, GlyphId, KrillaGlyph};
+use krilla::Document;
+use rustybuzz::{Direction, Face, UnicodeBuffer};
+use unicode_bidi::{BidiInfo, Level};
+
+use super::{runs_rtl, Block, Doc, Run, Style};
+
+static REGULAR: &[u8] = include_bytes!("../../../../assets/fonts/Vazirmatn-Regular.ttf");
+static BOLD: &[u8] = include_bytes!("../../../../assets/fonts/Vazirmatn-Bold.ttf");
+
+const PAGE_W: f32 = 595.28;
+const PAGE_H: f32 = 841.89;
+const MARGIN_X: f32 = 60.0;
+const MARGIN_TOP: f32 = 56.0;
+const MARGIN_BOTTOM: f32 = 64.0;
+const CONTENT_W: f32 = PAGE_W - 2.0 * MARGIN_X;
+/// Bullet column of list items.
+const INDENT: f32 = 16.0;
+
+type Color = (u8, u8, u8);
+const INK: Color = (0x1f, 0x1f, 0x1f);
+const MUTED: Color = (0x80, 0x80, 0x80);
+const ACCENT: Color = (0x2f, 0x6f, 0xc4);
+
+struct Fonts {
+    regular: (Font, Face<'static>),
+    bold: (Font, Face<'static>),
+}
+
+impl Fonts {
+    fn load() -> anyhow::Result<Self> {
+        let load = |data: &'static [u8]| -> anyhow::Result<(Font, Face<'static>)> {
+            let font = Font::new(data.into(), 0).ok_or_else(|| anyhow::anyhow!("bad font"))?;
+            let face = Face::from_slice(data, 0).ok_or_else(|| anyhow::anyhow!("bad font"))?;
+            Ok((font, face))
+        };
+        Ok(Self {
+            regular: load(REGULAR)?,
+            bold: load(BOLD)?,
+        })
+    }
+
+    fn get(&self, bold: bool) -> &(Font, Face<'static>) {
+        if bold {
+            &self.bold
+        } else {
+            &self.regular
+        }
+    }
+}
+
+/// Typography of one kind of paragraph.
+#[derive(Clone, Copy)]
+struct Look {
+    size: f32,
+    leading: f32,
+    before: f32,
+    after: f32,
+    bold: bool,
+    color: Color,
+}
+
+const TITLE: Look = Look {
+    size: 20.0,
+    leading: 1.35,
+    before: 0.0,
+    after: 4.0,
+    bold: true,
+    color: INK,
+};
+const META: Look = Look {
+    size: 9.5,
+    leading: 1.4,
+    before: 0.0,
+    after: 18.0,
+    bold: false,
+    color: MUTED,
+};
+const H2: Look = Look {
+    size: 14.0,
+    leading: 1.4,
+    before: 14.0,
+    after: 6.0,
+    bold: true,
+    color: INK,
+};
+const H3: Look = Look {
+    size: 11.5,
+    leading: 1.4,
+    before: 10.0,
+    after: 4.0,
+    bold: true,
+    color: INK,
+};
+const SPEAKER: Look = Look {
+    size: 10.0,
+    leading: 1.4,
+    before: 8.0,
+    after: 1.0,
+    bold: true,
+    color: ACCENT,
+};
+const BODY: Look = Look {
+    size: 10.5,
+    leading: 1.65,
+    before: 0.0,
+    after: 3.0,
+    bold: false,
+    color: INK,
+};
+
+/// A shaped piece of one line, ready to draw.
+struct Piece {
+    text: String,
+    glyphs: Vec<KrillaGlyph>,
+    bold: bool,
+    color: Color,
+    size: f32,
+    width: f32,
+}
+
+struct Line {
+    x: f32,
+    /// Baseline.
+    y: f32,
+    pieces: Vec<Piece>,
+}
+
+/// Shape `text` in one direction. Advances come back in em units.
+fn shape(face: &Face, text: &str, rtl: bool) -> (Vec<KrillaGlyph>, f32) {
+    let mut buf = UnicodeBuffer::new();
+    buf.push_str(text);
+    buf.guess_segment_properties();
+    buf.set_direction(if rtl {
+        Direction::RightToLeft
+    } else {
+        Direction::LeftToRight
+    });
+    let out = rustybuzz::shape(face, &[], buf);
+    let upem = face.units_per_em() as f32;
+    let (infos, pos) = (out.glyph_infos(), out.glyph_positions());
+    // a cluster's text runs to the next cluster in logical order
+    let mut clusters: Vec<usize> = infos.iter().map(|g| g.cluster as usize).collect();
+    clusters.sort_unstable();
+    clusters.dedup();
+    let mut glyphs = Vec::with_capacity(infos.len());
+    let mut width = 0.0;
+    for i in 0..infos.len() {
+        let start = infos[i].cluster as usize;
+        let next = clusters.partition_point(|c| *c <= start);
+        let end = clusters.get(next).copied().unwrap_or(text.len());
+        let adv = pos[i].x_advance as f32 / upem;
+        width += adv;
+        glyphs.push(KrillaGlyph::new(
+            GlyphId::new(infos[i].glyph_id),
+            adv,
+            pos[i].x_offset as f32 / upem,
+            pos[i].y_offset as f32 / upem,
+            pos[i].y_advance as f32 / upem,
+            start..end,
+            None,
+        ));
+    }
+    (glyphs, width)
+}
+
+struct Layout<'a> {
+    fonts: &'a Fonts,
+    pages: Vec<Vec<Line>>,
+    /// Top of the free space on the current page.
+    y: f32,
+}
+
+impl<'a> Layout<'a> {
+    fn new(fonts: &'a Fonts) -> Self {
+        Self {
+            fonts,
+            pages: vec![vec![]],
+            y: MARGIN_TOP,
+        }
+    }
+
+    fn new_page(&mut self) {
+        self.pages.push(vec![]);
+        self.y = MARGIN_TOP;
+    }
+
+    fn room(&self) -> f32 {
+        PAGE_H - MARGIN_BOTTOM - self.y
+    }
+
+    /// Lay out one paragraph. `keep` asks for that many lines of room after it, so a heading
+    /// isn't left alone at the bottom of a page.
+    /// `rtl` sets the direction; by default it follows the text.
+    fn paragraph(
+        &mut self,
+        runs: &[Run],
+        look: Look,
+        bullet: Option<&str>,
+        keep: usize,
+        rtl: Option<bool>,
+    ) {
+        let mut text = String::new();
+        let mut spans: Vec<(Range<usize>, Style)> = vec![];
+        for r in runs {
+            let start = text.len();
+            text.push_str(&r.text.replace(['\n', '\r', '\t'], " "));
+            spans.push((start..text.len(), r.style));
+        }
+        if text.trim().is_empty() {
+            return;
+        }
+        let rtl = rtl.unwrap_or_else(|| runs_rtl(runs));
+        let indent = if bullet.is_some() { INDENT } else { 0.0 };
+        let lines = self.break_lines(&text, &spans, look, CONTENT_W - indent);
+        let bidi = BidiInfo::new(&text, Some(if rtl { Level::rtl() } else { Level::ltr() }));
+        let line_h = look.size * look.leading;
+
+        if self.pages.last().is_some_and(|p| !p.is_empty()) {
+            self.y += look.before;
+        }
+        let needed = line_h * (lines.len().min(2) + keep) as f32;
+        if needed > self.room() && self.pages.last().is_some_and(|p| !p.is_empty()) {
+            self.new_page();
+        }
+        for (i, range) in lines.into_iter().enumerate() {
+            if line_h > self.room() {
+                self.new_page();
+            }
+            let baseline = self.y + look.size * 1.15;
+            let pieces = self.visual_pieces(&text, &spans, &bidi, range, look);
+            let width: f32 = pieces.iter().map(|p| p.width).sum();
+            let x = if rtl {
+                MARGIN_X + CONTENT_W - indent - width
+            } else {
+                MARGIN_X + indent
+            };
+            let page = self.pages.last_mut().expect("a page");
+            if i == 0 {
+                if let Some(b) = bullet.filter(|b| !b.is_empty()) {
+                    let (glyphs, w) = shape(&self.fonts.regular.1, b, false);
+                    let bx = if rtl {
+                        MARGIN_X + CONTENT_W - w * look.size
+                    } else {
+                        MARGIN_X
+                    };
+                    page.push(Line {
+                        x: bx,
+                        y: baseline,
+                        pieces: vec![Piece {
+                            text: b.to_string(),
+                            glyphs,
+                            bold: false,
+                            color: MUTED,
+                            size: look.size,
+                            width: w * look.size,
+                        }],
+                    });
+                }
+            }
+            page.push(Line {
+                x,
+                y: baseline,
+                pieces,
+            });
+            self.y += line_h;
+        }
+        self.y += look.after;
+    }
+
+    /// A body paragraph whose line breaks (in notes) are kept. Every line takes the
+    /// paragraph's direction; the bullet goes on the first.
+    fn lines(&mut self, runs: &[Run], bullet: Option<&str>) {
+        let mut lines: Vec<Vec<Run>> = vec![vec![]];
+        for r in runs {
+            for (i, part) in r.text.split('\n').enumerate() {
+                if i > 0 {
+                    lines.push(vec![]);
+                }
+                if !part.is_empty() {
+                    let line = lines.last_mut().expect("a line");
+                    line.push(Run {
+                        text: part.to_string(),
+                        style: r.style,
+                    });
+                }
+            }
+        }
+        lines.retain(|l| l.iter().any(|r| !r.text.trim().is_empty()));
+        let rtl = Some(runs_rtl(runs));
+        let last = lines.len().saturating_sub(1);
+        for (i, line) in lines.iter().enumerate() {
+            let look = Look {
+                before: if i == 0 { BODY.before } else { 0.0 },
+                after: if i == last { BODY.after } else { 0.0 },
+                ..BODY
+            };
+            // later lines of a bullet keep its indent, without the bullet
+            let bullet = bullet.map(|b| if i == 0 { b } else { "" });
+            self.paragraph(line, look, bullet, 0, rtl);
+        }
+    }
+
+    /// Greedy line breaking at spaces, in logical order.
+    fn break_lines(
+        &self,
+        text: &str,
+        spans: &[(Range<usize>, Style)],
+        look: Look,
+        max_w: f32,
+    ) -> Vec<Range<usize>> {
+        // words with their trailing spaces
+        let mut words: Vec<Range<usize>> = vec![];
+        let mut start = 0;
+        let mut in_space = false;
+        for (i, c) in text.char_indices() {
+            let space = c == ' ';
+            if !space && in_space {
+                words.push(start..i);
+                start = i;
+            }
+            in_space = space;
+        }
+        words.push(start..text.len());
+
+        // each style span of the range measured in its own font, as it is drawn
+        let width = |r: &Range<usize>| -> f32 {
+            spans
+                .iter()
+                .filter_map(|(sr, style)| {
+                    let (a, b) = (sr.start.max(r.start), sr.end.min(r.end));
+                    (a < b).then_some((a..b, *style))
+                })
+                .map(|(part, style)| {
+                    let w = &text[part];
+                    let (_, face) = self.fonts.get(look.bold || style == Style::Bold);
+                    // shaped in its own direction: Persian shaped left to right wouldn't join
+                    shape(face, w, super::is_rtl(w)).1 * look.size
+                })
+                .sum()
+        };
+
+        // a word wider than the line (a long link) is cut into pieces that fit. Each candidate
+        // piece is measured as shaped (joined Persian letters are wider than isolated ones),
+        // with a binary search over the places it may be cut: never before a combining mark.
+        let mut pieces = Vec::with_capacity(words.len());
+        for w in words {
+            let core_end = w.start + text[w.clone()].trim_end().len();
+            if width(&(w.start..core_end)) <= max_w {
+                pieces.push(w);
+                continue;
+            }
+            let cuts: Vec<usize> = text[w.start..core_end]
+                .char_indices()
+                .filter(|(_, c)| unicode_bidi::bidi_class(*c) != unicode_bidi::BidiClass::NSM)
+                .map(|(i, _)| w.start + i)
+                .skip(1)
+                .chain(std::iter::once(core_end))
+                .collect();
+            let mut from = w.start;
+            let mut first = 0; // cuts[first..] all lie after `from`
+            while from < core_end {
+                // the furthest cut whose piece still fits; at least one cut, so it advances
+                let fits = cuts[first..].partition_point(|&end| width(&(from..end)) <= max_w);
+                let end = cuts[first + fits.saturating_sub(1)];
+                pieces.push(from..end);
+                first = cuts.partition_point(|&c| c <= end);
+                from = end;
+            }
+            // the word's trailing spaces stay with its last piece
+            if let Some(last) = pieces.last_mut() {
+                last.end = w.end;
+            }
+        }
+        let words = pieces;
+
+        let mut lines = vec![];
+        let mut line_start = 0;
+        let mut line_w = 0.0;
+        for w in words {
+            let ww = width(&w);
+            // trailing spaces may hang past the margin
+            let core = width(&(w.start..w.start + text[w.clone()].trim_end().len()));
+            if line_w + core > max_w && w.start > line_start {
+                lines.push(line_start..w.start);
+                line_start = w.start;
+                line_w = 0.0;
+            }
+            line_w += ww;
+        }
+        lines.push(line_start..text.len());
+        lines
+    }
+
+    /// One line's pieces in visual (left-to-right) order: split by bidi run and style, each
+    /// shaped in its own direction.
+    fn visual_pieces(
+        &self,
+        text: &str,
+        spans: &[(Range<usize>, Style)],
+        bidi: &BidiInfo,
+        line: Range<usize>,
+        look: Look,
+    ) -> Vec<Piece> {
+        let mut line = line;
+        while line.end > line.start && text[..line.end].ends_with(' ') {
+            line.end -= 1;
+        }
+        let para = &bidi.paragraphs[0];
+        let (levels, runs) = bidi.visual_runs(para, line.clone());
+        let mut out = vec![];
+        for run in runs {
+            let rtl = levels[run.start].is_rtl();
+            let mut parts: Vec<(Range<usize>, Style)> = spans
+                .iter()
+                .filter_map(|(r, s)| {
+                    let a = r.start.max(run.start);
+                    let b = r.end.min(run.end);
+                    (a < b).then_some((a..b, *s))
+                })
+                .collect();
+            if rtl {
+                parts.reverse();
+            }
+            for (r, style) in parts {
+                let t = &text[r];
+                let bold = look.bold || style == Style::Bold;
+                let (_, face) = self.fonts.get(bold);
+                let (glyphs, w) = shape(face, t, rtl);
+                out.push(Piece {
+                    text: t.to_string(),
+                    glyphs,
+                    bold,
+                    color: if style == Style::Muted {
+                        MUTED
+                    } else {
+                        look.color
+                    },
+                    size: look.size,
+                    width: w * look.size,
+                });
+            }
+        }
+        out
+    }
+}
+
+fn lay_out(doc: &Doc, fonts: &Fonts) -> Vec<Vec<Line>> {
+    let mut l = Layout::new(fonts);
+    // the title keeps its own direction when it has one; the line under it follows
+    let title = [Run::plain(doc.title.as_str())];
+    let title_rtl = super::direction(&doc.title).unwrap_or(doc.rtl);
+    l.paragraph(&title, TITLE, None, 1, Some(title_rtl));
+    if !doc.meta.is_empty() {
+        l.paragraph(
+            &[Run::plain(doc.meta.as_str())],
+            META,
+            None,
+            0,
+            Some(title_rtl),
+        );
+    }
+    let doc_dir = Some(doc.rtl);
+    for b in &doc.blocks {
+        match b {
+            Block::Heading { level, text } => {
+                let look = if *level <= 2 { H2 } else { H3 };
+                l.paragraph(&[Run::plain(text.as_str())], look, None, 2, doc_dir);
+            }
+            Block::Speaker { name } => {
+                l.paragraph(&[Run::plain(name.as_str())], SPEAKER, None, 1, doc_dir)
+            }
+            Block::Para { runs } => l.lines(runs, None),
+            Block::Item { runs, .. } => l.lines(runs, Some("•")),
+        }
+    }
+    l.pages
+}
+
+pub fn write(doc: &Doc) -> anyhow::Result<Vec<u8>> {
+    let fonts = Fonts::load()?;
+    let pages = lay_out(doc, &fonts);
+
+    let mut document = Document::new();
+    document.set_metadata(
+        Metadata::new()
+            .title(doc.title.clone())
+            .creator("What Was That About".into()),
+    );
+    let total = pages.len();
+    for (n, lines) in pages.iter().enumerate() {
+        let mut page = document.start_page_with(
+            PageSettings::from_wh(PAGE_W, PAGE_H).ok_or_else(|| anyhow::anyhow!("page size"))?,
+        );
+        let mut surface = page.surface();
+        let footer = format!("{} / {}", n + 1, total);
+        let (glyphs, w) = shape(&fonts.regular.1, &footer, false);
+        let footer = Line {
+            x: (PAGE_W - w * 8.5) / 2.0,
+            y: PAGE_H - MARGIN_BOTTOM / 2.0,
+            pieces: vec![Piece {
+                text: footer,
+                glyphs,
+                bold: false,
+                color: MUTED,
+                size: 8.5,
+                width: w * 8.5,
+            }],
+        };
+        for line in lines.iter().chain(std::iter::once(&footer)) {
+            let mut x = line.x;
+            for p in &line.pieces {
+                let (r, g, b) = p.color;
+                surface.set_fill(Some(Fill {
+                    paint: rgb::Color::new(r, g, b).into(),
+                    opacity: NormalizedF32::ONE,
+                    rule: Default::default(),
+                }));
+                let font = fonts.get(p.bold).0.clone();
+                surface.draw_glyphs(
+                    Point::from_xy(x, line.y),
+                    &p.glyphs,
+                    font,
+                    &p.text,
+                    p.size,
+                    false,
+                );
+                x += p.width;
+            }
+        }
+        surface.finish();
+        page.finish();
+    }
+    document
+        .finish()
+        .map_err(|e| anyhow::anyhow!("couldn't write the PDF: {e:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(paras: usize) -> Doc {
+        let mut blocks = vec![
+            Block::Heading {
+                level: 2,
+                text: "Summary".into(),
+            },
+            Block::Para {
+                runs: super::super::inline_md(
+                    "در این جلسه درباره‌ی **مدل‌های زبانی بزرگ** مثل GPT-4 و Claude صحبت شد و استاد توضیح داد که چرا آموزش آن‌ها ۳ ماه طول می‌کشد.",
+                ),
+            },
+            Block::Item {
+                runs: super::super::inline_md("**مهلت تمرین**\n- شنبه ساعت ۱۲ شب\n- روی سامانه"),
+                task: false,
+            },
+            Block::Item {
+                runs: vec![
+                    Run::muted("0:01\u{200e}–\u{200e}1:05"),
+                    Run::plain(" "),
+                    Run::plain("یادداشت درباره‌ی تکلیف هفته‌ی بعد"),
+                ],
+                task: false,
+            },
+            Block::Heading {
+                level: 2,
+                text: "Transcript".into(),
+            },
+            Block::Speaker {
+                name: "دکتر احمدی".into(),
+            },
+        ];
+        for i in 0..paras {
+            blocks.push(Block::Para {
+                runs: vec![
+                    Run::muted(crate::text::fmt_time(i as f64 * 7.0)),
+                    Run::plain(" "),
+                    Run::plain(if i % 3 == 2 {
+                        "This sentence is in English, with a word in Persian: سلام, and it is long enough to wrap onto a second line."
+                    } else {
+                        "خب بچه‌ها امروز می‌خواهیم درباره‌ی شبکه‌های عصبی صحبت کنیم، یعنی همان چیزی که در جلسه‌ی ۱۲ گفتیم و حالا با جزئیات بیشتری بررسی می‌کنیم."
+                    }),
+                ],
+            });
+        }
+        Doc {
+            title: "جلسه‌ی پنجم: یادگیری عمیق".into(),
+            meta: "1:02:05 · 2026-11-30".into(),
+            rtl: true,
+            blocks,
+        }
+    }
+
+    #[test]
+    fn writes_a_paged_pdf() {
+        let short = write(&sample(3)).unwrap();
+        assert!(short.starts_with(b"%PDF-"));
+        let fonts = Fonts::load().unwrap();
+        assert_eq!(lay_out(&sample(3), &fonts).len(), 1);
+        let pages = lay_out(&sample(200), &fonts);
+        assert!(pages.len() > 5, "{} pages", pages.len());
+        // every line stays inside the margins
+        for line in pages.iter().flatten() {
+            let w: f32 = line.pieces.iter().map(|p| p.width).sum();
+            assert!(
+                line.x >= MARGIN_X - 0.01 && line.x + w <= PAGE_W - MARGIN_X + 0.01,
+                "x {} w {} {:?}",
+                line.x,
+                w,
+                line.pieces
+                    .iter()
+                    .map(|p| (&p.text, p.width))
+                    .collect::<Vec<_>>()
+            );
+            assert!(line.y <= PAGE_H - MARGIN_BOTTOM);
+        }
+        // a long link in a note, and a long run of joined Persian letters (wider joined than
+        // isolated), are cut to fit the line
+        let mut doc = sample(1);
+        let url = format!("https://example.com/{}", "a".repeat(400));
+        for text in [
+            format!("لینک: {url} پایان"),
+            "ه".repeat(300),
+            "ـ".repeat(500),
+        ] {
+            doc.blocks.push(Block::Item {
+                runs: vec![Run::plain(text.as_str())],
+                task: false,
+            });
+            doc.blocks.push(Block::Para {
+                runs: vec![Run::plain(text)],
+            });
+        }
+        // a word whose middle is bold is measured in both fonts
+        doc.blocks.push(Block::Para {
+            runs: super::super::inline_md(&format!("a**{}**", "i".repeat(180))),
+        });
+        for line in lay_out(&doc, &fonts).iter().flatten() {
+            let w: f32 = line.pieces.iter().map(|p| p.width).sum();
+            assert!(line.x >= MARGIN_X - 0.01 && line.x + w <= PAGE_W - MARGIN_X + 0.01);
+        }
+        let long = write(&sample(200)).unwrap();
+        // the fonts are subset: a long transcript doesn't embed all of Vazirmatn twice
+        assert!(long.len() < 200_000, "{} bytes", long.len());
+        // for eyeballing: WWTA_PDF_SAMPLE=/tmp/x.pdf (and the same document as .docx next to it)
+        if let Ok(path) = std::env::var("WWTA_PDF_SAMPLE") {
+            std::fs::write(&path, &short).unwrap();
+            let docx = super::super::docx::write(&sample(3)).unwrap();
+            std::fs::write(std::path::Path::new(&path).with_extension("docx"), docx).unwrap();
+        }
+    }
+}

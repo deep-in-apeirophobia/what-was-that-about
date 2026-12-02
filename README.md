@@ -97,7 +97,9 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
   ("Copy link to this moment"). Notes appear inline, in a Notes tab, as waveform pins, on a
   library-wide Notes page, in search, in exports, and as context for AI answers. They are
   anchored by time, so they survive re-transcription.
-- Export as TXT, SRT, VTT, Markdown or JSON.
+- Export as PDF, Word, Markdown, plain text, CSV, JSON or SRT/WebVTT subtitles, with a live
+  preview. Choose whether timestamps, speaker names, the AI summary and your notes go in.
+  PDFs embed the Vazirmatn font (OFL, `assets/fonts/`), so Persian text prints correctly.
 
 ### Adobe Connect recordings
 

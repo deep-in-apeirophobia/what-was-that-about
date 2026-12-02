@@ -184,6 +184,7 @@ pub fn run() {
             commands::get_waveform,
             commands::prepare_playback_wav,
             commands::export_transcript,
+            commands::preview_export,
             commands::add_note,
             commands::update_note,
             commands::delete_note,

@@ -3,7 +3,7 @@
 import { api } from "../../lib/api";
 import type { Citation } from "../../lib/citations";
 import { pluralize } from "../../lib/format";
-import type { ExportFormat, FixSummary, Note, Recording, SpeakerUpdate } from "../../lib/types";
+import type { ExportFormat, ExportOptions, FixSummary, Note, Recording, SpeakerUpdate } from "../../lib/types";
 import { indexOfSegmentId } from "../../lib/segments";
 import { pickSavePath } from "../../lib/platform";
 import { useApp } from "../../store/app";
@@ -172,14 +172,16 @@ export async function enableSemanticSearch(id: string): Promise<boolean> {
   return true;
 }
 
-export async function exportTranscript(recording: Recording, format: ExportFormat): Promise<void> {
+/** Ask where to save, then write the export. True once the file is written. */
+export async function exportTranscript(recording: Recording, format: ExportFormat, options: ExportOptions): Promise<boolean> {
   const path = await attempt("Couldn't open the save dialog", () => pickSavePath(recording.title, format));
-  if (!path) return;
+  if (!path) return false;
   const ok = await attempt("Export failed", async () => {
-    await api.exportTranscript(recording.id, format, path);
+    await api.exportTranscript(recording.id, format, path, options);
     return true;
   });
   if (ok) toast.success("Transcript exported", path);
+  return !!ok;
 }
 
 // ---- speakers
