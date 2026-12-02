@@ -236,8 +236,8 @@ function SegmentRowImpl({
     >
       {notes && <NoteMarkers notes={notes} />}
       {/* The gutter holds everything about the sentence that isn't its text. At rest it shows the
-          time; on hover or focus the time gives way, in the same spot, to play / note / more, so
-          the actions never float over the words or into the next row. */}
+          time; on hover or focus the time gives way, in the same spot, to note / more (clicking the
+          sentence plays it), so the actions never float over the words or into the next row. */}
       <div className="relative mt-[0.55em] flex h-fit w-16 shrink-0 flex-col items-start">
         <button
           type="button"
@@ -258,7 +258,7 @@ function SegmentRowImpl({
           <div
             dir="ltr"
             className={clsx(
-              "pointer-events-none absolute -top-[5px] flex items-center rounded-lg border border-line bg-surface opacity-0 shadow-card transition-opacity",
+              "pointer-events-none absolute -top-[7px] flex items-center rounded-lg border border-line bg-surface opacity-0 shadow-card transition-opacity",
               "z-[1] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 in-[[data-selecting]]:hidden",
               rtl ? "right-0" : "left-0",
             )}
@@ -266,21 +266,10 @@ function SegmentRowImpl({
               <button
                 type="button"
                 tabIndex={-1}
-                onClick={() => handlers.play(seg)}
-                aria-label={`Play from ${formatTime(seg.start)}`}
-                title={`Play from ${formatTime(seg.start)}`}
-                data-player-keys
-                className="inline-flex size-5 items-center justify-center rounded-md text-accent hover:bg-hover"
-              >
-                <Play className="size-3" fill="currentColor" />
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
                 onClick={() => handlers.addNote(seg)}
                 aria-label="Add note"
                 title="Add note (N)"
-                className="inline-flex size-5 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg"
               >
                 <StickyNote className="size-3.5" />
               </button>
@@ -310,7 +299,7 @@ function SegmentRowImpl({
                     tabIndex={-1}
                     aria-label="More actions for this sentence"
                     title="More actions"
-                    className="inline-flex size-5 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"
                   >
                     <MoreHorizontal className="size-4" />
                   </button>

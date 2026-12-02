@@ -184,9 +184,19 @@ function AiStep({ onNext }: { onNext: () => void }) {
     }
   };
 
+  const [saving, setSaving] = useState(false);
+  // Only move on once the key is really saved; on failure stay here with the key still typed in.
   const save = async () => {
-    if (key.trim() && (await patch({ openrouterApiKey: key.trim() }))) toast.success("API key saved");
-    onNext();
+    if (!key.trim()) return;
+    setSaving(true);
+    const ok = await patch({ openrouterApiKey: key.trim() });
+    setSaving(false);
+    if (ok) {
+      toast.success("API key saved");
+      onNext();
+    } else {
+      setResult({ ok: false, text: "Couldn't save the key. Try again, or skip for now and add it later in Settings." });
+    }
   };
 
   return (
@@ -237,7 +247,7 @@ function AiStep({ onNext }: { onNext: () => void }) {
         <Button variant="ghost" onClick={onNext}>
           Skip for now
         </Button>
-        <Button variant="primary" icon={<KeyRound className="size-3.5" />} onClick={() => void save()} disabled={!key.trim()}>
+        <Button variant="primary" icon={<KeyRound className="size-3.5" />} onClick={() => void save()} loading={saving} disabled={!key.trim()}>
           Save key
         </Button>
       </div>
