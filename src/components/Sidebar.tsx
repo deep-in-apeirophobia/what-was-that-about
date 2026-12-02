@@ -12,8 +12,7 @@ import { IconButton } from "./ui/Button";
 import { Kbd } from "./ui/misc";
 import { Menu } from "./ui/Menu";
 import { importViaDialog } from "./LibraryHeader";
-import { overallProgress } from "./RecordingStatus";
-import type { Recording } from "../lib/types";
+import { STATUS_WORDS, overallProgress } from "./RecordingStatus";
 
 /** Shown once an update has downloaded; installs it on click. */
 function UpdateReady({ collapsed }: { collapsed: boolean }) {
@@ -149,14 +148,6 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-/** Said in words under a recent recording that isn't ready (instead of a colored dot). */
-const STATUS_WORDS: Partial<Record<Recording["status"], string>> = {
-  new: "Not transcribed",
-  queued: "Queued",
-  transcribing: "Transcribing",
-  needsDecode: "Needs decoding",
-  error: "Transcription failed",
-};
 
 /** Collapsed sidebar: the recent recordings in a popover. */
 function RecentMenu() {
@@ -171,7 +162,7 @@ function RecentMenu() {
           ...recordings.slice(0, 15).map((r) => ({
             key: r.id,
             label: r.title,
-            hint: r.status === "ready" ? formatDuration(r.durationSec) : (STATUS_WORDS[r.status] ?? ""),
+            hint: r.status === "ready" ? formatDuration(r.durationSec) : STATUS_WORDS[r.status],
             onSelect: () => openRecording(r.id),
           })),
         ]}
@@ -220,8 +211,8 @@ function RecentList() {
                       {pct != null ? (
                         <span className="text-accent">Transcribing · {Math.round(pct * 100)}%</span>
                       ) : r.status !== "ready" ? (
-                        <span className={r.status === "error" ? "text-danger" : r.status === "needsDecode" ? "text-warn" : undefined}>
-                          {STATUS_WORDS[r.status] ?? "Not transcribed"}
+                        <span className={r.status === "error" ? "text-danger" : undefined}>
+                          {STATUS_WORDS[r.status]}
                         </span>
                       ) : (
                         [r.durationSec != null ? formatDuration(r.durationSec) : null, formatDay(r.createdAt)].filter(Boolean).join(" · ")
@@ -247,7 +238,8 @@ export function Sidebar() {
   const models = useModels((s) => s.models);
   const modelsLoaded = useModels((s) => s.loaded);
   const installing = useModels((s) => Object.keys(s.progress).length > 0);
-  const needsSetup = modelsLoaded && !hasReadyModel(models);
+  // the Library's banner says it there; elsewhere the Settings tag carries it
+  const needsSetup = modelsLoaded && !hasReadyModel(models) && route.name !== "library";
 
   const inLibrary = route.name === "library" || route.name === "notes" || route.name === "topics";
   const inSettings = route.name === "settings" || route.name === "models";

@@ -1,12 +1,14 @@
 import { useMemo, useState } from "react";
 import clsx from "clsx";
-import { ArrowUpDown, Boxes, Clock, FileAudio, LayoutGrid, List, Plus, Search, Upload } from "lucide-react";
+import { ArrowUpDown, Boxes, Clock, FileAudio, Info, LayoutGrid, List, Plus, Search, Upload } from "lucide-react";
 import type { Recording } from "../lib/types";
 import { formatDay, formatDuration, pluralize } from "../lib/format";
 import { mainDirection, normalizeForMatch } from "../lib/text";
 import { useApp } from "../store/app";
 import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
+import { useSettings } from "../store/settings";
+import { Banner } from "../components/ui/Banner";
 import { Button } from "../components/ui/Button";
 import { Menu } from "../components/ui/Menu";
 import { ProgressBar, Segmented, Spinner, inputClass } from "../components/ui/misc";
@@ -115,11 +117,9 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
         {r.blurb ??
           (r.status === "ready"
             ? `${pluralize(r.segmentCount, "sentence")} transcribed.`
-            : r.status === "new"
+            : r.status === "new" || r.status === "needsDecode"
               ? "Not transcribed yet — open it to start."
-              : r.status === "needsDecode"
-                ? "Open it to prepare it for transcription."
-                : r.status === "error"
+              : r.status === "error"
                   ? (r.error ?? "Something went wrong.")
                   : "Transcribing…")}
       </div>
@@ -167,6 +167,11 @@ export function LibraryView() {
   };
 
   const needsModel = modelsLoaded && !hasReadyModel(models);
+  // One-time privacy notice: stays until dismissed (or a statistics choice is made in onboarding).
+  const statsUnseen = useApp((s) => !s.statsNoticeSeen && !s.statsChoiceMade);
+  const analytics = useSettings((s) => !!s.settings?.analyticsEnabled);
+  const statsNotice = statsUnseen && analytics;
+  const markStatsNoticeSeen = useApp((s) => s.markStatsNoticeSeen);
 
   return (
     <div className="flex h-full flex-col">
@@ -210,16 +215,42 @@ export function LibraryView() {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {needsModel && (
-          <div className="mx-6 mt-5 flex items-center gap-3 rounded-xl border border-warn/30 bg-warn-soft px-4 py-3">
-            <Boxes className="size-4 shrink-0 text-warn" />
-            <div className="min-w-0 flex-1 text-[13px]">
-              <span className="font-medium">No speech model installed yet.</span>{" "}
-              <span className="text-muted">You can import recordings now; install a model to transcribe them.</span>
-            </div>
-            <Button size="sm" onClick={() => navigate({ name: "models" })}>
-              Set up models
-            </Button>
-          </div>
+          <Banner
+            tone="warn"
+            icon={<Boxes />}
+            title="No speech model installed yet."
+            className="mx-6 mt-5"
+            action={
+              <Button size="sm" onClick={() => navigate({ name: "models" })}>
+                Set up models
+              </Button>
+            }
+          >
+            You can import recordings now; install a model to transcribe them.
+          </Banner>
+        )}
+        {statsNotice && (
+          <Banner
+            icon={<Info />}
+            title="Usage statistics now include this computer's hardware."
+            className="mx-6 mt-5"
+            onDismiss={markStatsNoticeSeen}
+            action={
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  markStatsNoticeSeen();
+                  navigate({ name: "settings" });
+                }}
+              >
+                Privacy settings
+              </Button>
+            }
+          >
+            CPU, memory and GPU, and how fast each speech model runs here, so we know which models people can use. Nothing about
+            your recordings.
+          </Banner>
         )}
 
         {!loaded ? (

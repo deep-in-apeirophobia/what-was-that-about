@@ -34,6 +34,7 @@ const menu = (s: Segment, detect: (() => void) | null = null) =>
     filter: useRecording.getState().speakerFilter,
     handlers,
     edit: vi.fn(),
+    reassign: vi.fn(),
     detect,
   });
 
@@ -64,7 +65,7 @@ describe("right-click menu of a sentence", () => {
 
   it("offers detection when there are no speakers", () => {
     const detect = vi.fn();
-    const items = sentenceMenu({ seg: seg(0, null), speakers: [], filter: null, handlers, edit: vi.fn(), detect });
+    const items = sentenceMenu({ seg: seg(0, null), speakers: [], filter: null, handlers, edit: vi.fn(), reassign: vi.fn(), detect });
     expect(labels(items)).toContain("Detect speakers");
     expect(labels(items)).not.toContain("Hide Reza");
     pick(items, "detect").onSelect();

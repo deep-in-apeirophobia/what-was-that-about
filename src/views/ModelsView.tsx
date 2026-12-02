@@ -164,7 +164,9 @@ export function ModelsView() {
                 {report ? " and by what runs well on this computer" : ""}.{" "}
                 {report &&
                   (realtimeCount > 0
-                    ? `${realtimeCount} of them can transcribe a recording in less time than it lasts here.`
+                    ? realtimeCount === ranked.length
+                      ? `All of them can transcribe a recording in less time than it lasts here.`
+                      : `${realtimeCount} of them can transcribe a recording in less time than it lasts here.`
                     : "None of them can keep up with real time on this computer, so transcriptions will take longer than the recordings.")}{" "}
                 {!report && !hardwareFailed && <Spinner className="inline size-3" />}
                 {!report && hardwareFailed && (

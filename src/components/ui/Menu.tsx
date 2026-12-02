@@ -70,6 +70,14 @@ function MenuEntries({ items, close }: { items: MenuEntry[]; close: () => void }
   );
 }
 
+/** Where a context menu opens: below `y`, or when it doesn't fit there, ending at `flipY`
+ *  (a button's top, so the menu never covers what opened it; the pointer for right-clicks). */
+export interface MenuPoint {
+  x: number;
+  y: number;
+  flipY?: number;
+}
+
 /** A menu at the pointer, for right-clicks. `at` null = closed. */
 export function ContextMenu({
   at,
@@ -77,7 +85,7 @@ export function ContextMenu({
   onClose,
   label,
 }: {
-  at: { x: number; y: number } | null;
+  at: MenuPoint | null;
   items: MenuEntry[];
   onClose: () => void;
   label?: string;
@@ -91,7 +99,7 @@ export function ContextMenu({
     const r = list.current.getBoundingClientRect();
     setPos({
       x: Math.max(4, Math.min(at.x, window.innerWidth - r.width - 4)),
-      y: at.y + r.height + 4 > window.innerHeight ? Math.max(4, at.y - r.height) : at.y,
+      y: at.y + r.height + 4 > window.innerHeight ? Math.max(4, (at.flipY ?? at.y) - r.height) : at.y,
     });
   }, [at]);
 

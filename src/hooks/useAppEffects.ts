@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   api,
@@ -104,41 +104,17 @@ export function useInitialLoad(): void {
 
 /**
  * Share the hardware profile with usage statistics, with consent: statistics are on, and the
- * user either set the switch in Settings themselves or was shown the notice in an earlier
- * session (first-run screen, or a one-time toast for people who set the app up before hardware
- * was part of the statistics), so they had a chance to turn it off. Skipping setup doesn't
- * count. The backend sends it once per app version and computer.
+ * user either set the switch in Settings or onboarding themselves, or dismissed the one-time
+ * notice (a banner on the Library) in an earlier session, so they had a chance to turn it off.
+ * Skipping setup doesn't count. The backend sends it once per app version and computer.
  */
 export function useHardwareProfile(): void {
-  // past the first-run screen: dismissed, or skipped because a model was already installed when
-  // the app started (one installed during setup leaves the screen open until it's closed)
-  const onboardingDismissed = useApp((s) => s.onboardingDismissed);
-  const loaded = useModels((s) => s.loaded);
-  const hasModel = useModels((s) => s.models.some((m) => m.status === "ready"));
-  const [modelAtLaunch, setModelAtLaunch] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (loaded && modelAtLaunch === null) setModelAtLaunch(hasModel);
-  }, [loaded, hasModel, modelAtLaunch]);
-  const dismissed = onboardingDismissed || modelAtLaunch === true;
-  const seen = useApp((s) => s.statsNoticeSeen);
   const seenBefore = useApp((s) => s.statsNoticeSeenBefore);
   const choice = useApp((s) => s.statsChoiceMade);
   const analytics = useSettings((s) => s.settings?.analyticsEnabled);
   useEffect(() => {
-    if (!analytics) return;
-    if (seenBefore || choice) {
-      void api.sendHardwareProfile().catch((e) => console.warn("hardware profile", e));
-    } else if (dismissed && !seen) {
-      toast.info(
-        "Usage statistics now include this computer's hardware",
-        "CPU, memory and GPU, and how fast each speech model runs here, so we know which models people can use. Nothing about your recordings. You can turn statistics off in Settings → Privacy.",
-        { label: "Settings", onClick: () => useApp.getState().navigate({ name: "settings" }) },
-        // a privacy notice is read, not glimpsed: it stays until dismissed
-        { sticky: true },
-      );
-      useApp.getState().markStatsNoticeSeen();
-    }
-  }, [analytics, seenBefore, choice, dismissed, seen]);
+    if (analytics && (seenBefore || choice)) void api.sendHardwareProfile().catch((e) => console.warn("hardware profile", e));
+  }, [analytics, seenBefore, choice]);
 }
 
 /** Apply settings.theme ("system" follows the OS) to <html>. */

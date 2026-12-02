@@ -7,6 +7,7 @@ import { speakerColor, speakerName } from "../../lib/speakers";
 import type { Chapter, Note, Speaker, SpeakerTurn, Waveform as WaveformData } from "../../lib/types";
 import { usePlayer } from "../../store/player";
 import { useApp } from "../../store/app";
+import { useRecording } from "../../store/recording";
 import { goToNote } from "./actions";
 
 const CHAPTER_TINTS = [
@@ -183,7 +184,7 @@ function SpeakerStrip({ turns, speakers, duration }: { turns: readonly SpeakerTu
           tabIndex={-1}
           title={speakerName(speakers, t.speaker)}
           onClick={() => usePlayer.getState().seek(t.start)}
-          className="absolute inset-y-0 opacity-45 hover:opacity-100"
+          className="absolute inset-y-0 opacity-80 hover:opacity-100"
           style={{
             left: `${(t.start / duration) * 100}%`,
             width: `${(Math.max(t.end - t.start, 0.5) / duration) * 100}%`,
@@ -211,6 +212,7 @@ export function Waveform({
   speakers?: Speaker[];
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const showSpeakers = useRecording((s) => s.speakersPanel || s.speakerFilter != null);
   const ws = useRef<WaveSurfer | null>(null);
   const regions = useRef<Regions | null>(null);
   const chapterRegions = useRef<Region[]>([]);
@@ -299,7 +301,9 @@ export function Waveform({
   return (
     <div className="w-full">
       <div ref={container} className="w-full" role="group" aria-label="Waveform: chapters and notes" />
-      <SpeakerStrip turns={turns} speakers={speakers} duration={data.durationSec} />
+      {/* Who-speaks-when only while speakers are in focus (their panel, or a speaker filter): the
+          player already carries chapters and notes, and the names sit above the transcript. */}
+      {showSpeakers && <SpeakerStrip turns={turns} speakers={speakers} duration={data.durationSec} />}
     </div>
   );
 }

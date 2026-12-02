@@ -20,7 +20,7 @@ import { Spinner } from "../ui/misc";
 import { isOverlayOpen } from "../ui/Dialog";
 import { NoteComposer } from "../notes/NoteComposer";
 import { NoteCard } from "../notes/NoteCard";
-import { NO_RANGES, SegmentRow, type SegmentHandlers } from "./SegmentRow";
+import { NO_RANGES, SegmentRow, speakerItems, type SegmentHandlers } from "./SegmentRow";
 import {
   cancelFixTranscript,
   changeSpeakers,
@@ -40,7 +40,7 @@ import {
   useAutoDetectSpeakers,
   useSpeakerModelReady,
 } from "./SpeakersBar";
-import { ContextMenu } from "../ui/Menu";
+import { ContextMenu, type MenuPoint } from "../ui/Menu";
 
 function FindBar({
   query,
@@ -300,7 +300,8 @@ export function Transcript() {
   const activeIndex = usePlayer((s) => findActiveIndex(segments, s.time));
   const scrollRef = useRef<HTMLDivElement>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [rowMenu, setRowMenu] = useState<{ seg: Segment; at: { x: number; y: number }; fromKeyboard: boolean } | null>(null);
+  /** The open sentence menu; `speakers` swaps it for the list of speakers to reassign to. */
+  const [rowMenu, setRowMenu] = useState<{ seg: Segment; at: MenuPoint; fromKeyboard: boolean; speakers?: boolean } | null>(null);
   const rowMenuRef = useRef(rowMenu);
   rowMenuRef.current = rowMenu;
   const [renamingSpeaker, setRenamingSpeaker] = useState<Speaker | null>(null);
@@ -606,7 +607,7 @@ export function Transcript() {
         if (id)
           void changeSpeakers(id, "Couldn't change the speaker", () => api.setSegmentSpeaker(id, seg.id, speaker));
       },
-      contextMenu: (seg: Segment, at: { x: number; y: number }, fromKeyboard = false) => setRowMenu({ seg, at, fromKeyboard }),
+      contextMenu: (seg: Segment, at: MenuPoint, fromKeyboard = false) => setRowMenu({ seg, at, fromKeyboard }),
     }),
     [],
   );
@@ -732,13 +733,17 @@ export function Transcript() {
         onClose={closeRowMenu}
         label="Sentence"
         items={
-          rowMenu
+          rowMenu?.speakers
+            ? speakerItems(rowMenu.seg, speakers.filter((s) => s.segmentCount > 0), handlers)
+            : rowMenu
             ? sentenceMenu({
                 seg: rowMenu.seg,
                 speakers: speakers.filter((s) => s.segmentCount > 0),
                 filter: speakerFilter,
                 handlers,
                 edit: () => setEditingId(rowMenu.seg.id),
+                // a new `at` object re-measures and re-focuses the menu for its new contents
+                reassign: () => setRowMenu({ ...rowMenu, at: { ...rowMenu.at }, speakers: true }),
                 detect:
                   recording.status === "ready" && !useLibrary.getState().speakerProgress[recording.id]
                     ? () => startDetection(recording.id, speakerModelReady)

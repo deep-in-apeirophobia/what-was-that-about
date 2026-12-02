@@ -9,7 +9,7 @@ import { speakerColor, speakerLabel, speakerName } from "../../lib/speakers";
 import { splitByRanges } from "../../lib/text";
 import type { Note, Segment, Speaker } from "../../lib/types";
 import { usePlayer } from "../../store/player";
-import { Menu, type MenuEntry } from "../ui/Menu";
+import { Menu, type MenuEntry, type MenuPoint } from "../ui/Menu";
 import { textareaClass } from "../ui/misc";
 
 export const NO_RANGES: [number, number][] = [];
@@ -31,7 +31,7 @@ export interface SegmentHandlers {
   setSpeaker: (seg: Segment, speaker: number | null) => void;
   /** Open the sentence's menu: right-click, its "⋯" button, or Shift+F10 (`fromKeyboard`
    *  returns focus to the sentence when the menu closes). */
-  contextMenu: (seg: Segment, at: { x: number; y: number }, fromKeyboard?: boolean) => void;
+  contextMenu: (seg: Segment, at: MenuPoint, fromKeyboard?: boolean) => void;
 }
 
 /** Menu items that move a sentence to another speaker. */
@@ -307,7 +307,7 @@ function SegmentRowImpl({
     const r = moreRef.current?.getBoundingClientRect();
     if (!r) return;
     // the menu is at least 220px wide; in a right-to-left row it grows leftward from the button
-    handlers.contextMenu(seg, { x: rtl ? r.right - 220 : r.left, y: r.bottom + 4 }, fromKeyboard);
+    handlers.contextMenu(seg, { x: rtl ? r.right - 220 : r.left, y: r.bottom + 4, flipY: r.top - 4 }, fromKeyboard);
   };
   const hasWords = seg.words.length > 0;
   const fixPieces = useMemo(

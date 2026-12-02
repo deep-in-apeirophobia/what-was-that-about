@@ -186,7 +186,6 @@ export function ModelCard({
   const install = useModels((s) => s.install);
   const cancel = useModels((s) => s.cancel);
   const remove = useModels((s) => s.remove);
-  const [manualOpen, setManualOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const installing = model.status === "downloading" || model.status === "converting" || !!progress;
@@ -212,7 +211,7 @@ export function ModelCard({
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[15px] font-semibold">{model.name}</h3>
             <Badge tone={model.gpu ? "accent" : "ok"}>{model.recommendedFor}</Badge>
-            {recommended && <Badge tone="warn">Recommended for this computer</Badge>}
+            {recommended && <Badge tone="accent">Recommended for this computer</Badge>}
             {isDefault && ready && (
               <Badge tone="accent">
                 <Star className="size-3" /> Default
@@ -281,16 +280,9 @@ export function ModelCard({
 
       {/* Specs and manual install are for the few who need them: folded away. */}
       <div className="mt-4 border-t border-line pt-3">
-        <div className="flex flex-wrap gap-x-5 gap-y-2">
-          <Disclosure open={detailsOpen} onToggle={() => setDetailsOpen((o) => !o)}>
-            Details
-          </Disclosure>
-          {!ready && (
-            <Disclosure open={manualOpen} onToggle={() => setManualOpen((o) => !o)}>
-              Manual install — I downloaded the files myself
-            </Disclosure>
-          )}
-        </div>
+        <Disclosure open={detailsOpen} onToggle={() => setDetailsOpen((o) => !o)}>
+          {ready ? "Details" : "Details and manual install"}
+        </Disclosure>
           {detailsOpen && (
             <div className="mt-3 space-y-2">
               <dl className="flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-faint">
@@ -323,8 +315,9 @@ export function ModelCard({
               {model.licenseNote && <p className="text-[11.5px] leading-relaxed text-faint">{model.licenseNote}</p>}
             </div>
           )}
-        {!ready && manualOpen && (
-          <div className="mt-3">
+        {!ready && detailsOpen && (
+          <div className="mt-4">
+            <div className="eyebrow mb-1.5">Manual install — I downloaded the files myself</div>
             <ManualInstall model={model} />
           </div>
         )}

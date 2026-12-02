@@ -16,6 +16,7 @@ import {
   StickyNote,
   Trash2,
   Undo2,
+  UserRound,
   Users,
   X,
 } from "lucide-react";
@@ -33,7 +34,7 @@ import { Button, IconButton } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { Segmented, Spinner, Switch, inputClass } from "../ui/misc";
-import { speakerItems, type SegmentHandlers } from "./SegmentRow";
+import type { SegmentHandlers } from "./SegmentRow";
 import { cancelSpeakers, changeSpeakers, detectSpeakers } from "./actions";
 
 const STAGE_LABEL: Record<string, string> = {
@@ -493,12 +494,14 @@ interface SentenceMenuArgs {
   filter: SpeakerFilter | null;
   handlers: SegmentHandlers;
   edit: () => void;
+  /** Swap the menu for the list of speakers to give the sentence to. */
+  reassign: () => void;
   detect: (() => void) | null;
 }
 
 /** The menu of a sentence (right-click, "⋯", Shift+F10): its actions, a filter shortcut,
  *  then who said it. */
-export function sentenceMenu({ seg, speakers, filter, handlers, edit, detect }: SentenceMenuArgs): MenuEntry[] {
+export function sentenceMenu({ seg, speakers, filter, handlers, edit, reassign, detect }: SentenceMenuArgs): MenuEntry[] {
   const setFilter = useRecording.getState().setSpeakerFilter;
   const items: MenuEntry[] = [
     { key: "play", label: "Play from here", icon: <Play />, onSelect: () => handlers.play(seg) },
@@ -514,15 +517,14 @@ export function sentenceMenu({ seg, speakers, filter, handlers, edit, detect }: 
     items.push({ key: "restore", label: "Undo the AI fix", icon: <Undo2 />, onSelect: () => handlers.restoreOriginal(seg) });
   // One filter shortcut; hiding and renaming live on the speaker chips and the name above a turn.
   const speaker = seg.speaker != null ? speakers.find((s) => s.id === seg.speaker) : undefined;
-  if (filter) items.push("separator", { key: "everyone", label: "Show everyone", icon: <Users />, onSelect: () => setFilter(null) });
+  const who: MenuEntry[] = [];
+  if (filter) who.push({ key: "everyone", label: "Show everyone", icon: <Users />, onSelect: () => setFilter(null) });
   else if (speaker && speakers.length > 1)
-    items.push("separator", {
-      key: "only",
-      label: `Show only ${speakerLabel(speaker)}`,
-      icon: <Eye />,
-      onSelect: () => setFilter({ mode: "only", ids: [speaker.id] }),
-    });
-  if (speakers.length) items.push("separator", ...speakerItems(seg, speakers, handlers));
+    who.push({ key: "only", label: `Show only ${speakerLabel(speaker)}`, icon: <Eye />, onSelect: () => setFilter({ mode: "only", ids: [speaker.id] }) });
+  // the list of speakers opens in place of this menu, which keeps this one short
+  if (speakers.length)
+    who.push({ key: "speaker", label: "Change speaker…", hint: speaker ? speakerLabel(speaker) : undefined, icon: <UserRound />, onSelect: reassign });
+  if (who.length) items.push("separator", ...who);
   else if (detect) items.push("separator", { key: "detect", label: "Detect speakers", icon: <Users />, onSelect: detect });
   return items;
 }
