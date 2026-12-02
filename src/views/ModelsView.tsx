@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import clsx from "clsx";
-import { ChevronDown, ChevronRight, Cpu, Folder, Gpu, HardDrive, MemoryStick, RefreshCw } from "lucide-react";
+import { DisclosureChevron } from "../components/ui/Disclosure";
+import { ChevronRight, Cpu, Folder, Gpu, HardDrive, MemoryStick, RefreshCw } from "lucide-react";
 import { formatBytes } from "../lib/format";
 import { languageName } from "../lib/languages";
 import { rankModels, resolveDefaultModel } from "../lib/modelRanking";
@@ -197,7 +197,7 @@ export function ModelsView() {
                     aria-expanded={othersOpen}
                     className="flex items-center gap-1.5 py-1 text-[13px] font-medium text-muted hover:text-fg"
                   >
-                    <ChevronDown className={clsx("size-3.5 transition-transform", othersOpen && "rotate-180")} />
+                    <DisclosureChevron open={othersOpen} />
                     Models for other languages ({others.length}
                     {others.some((m) => m.status === "ready") ? `, ${others.filter((m) => m.status === "ready").length} installed` : ""})
                   </button>

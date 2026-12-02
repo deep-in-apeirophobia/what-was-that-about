@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
+import { DisclosureChevron } from "./ui/Disclosure";
 import {
   ArrowUp,
   AudioLines,
   Check,
   ChevronDown,
-  ChevronRight,
   Ellipsis,
   History,
   Mic,
@@ -706,7 +706,7 @@ export function ChatPanel({
             onClick={() => setSuggestionsOpen(true)}
             className="flex items-center gap-1 text-[12px] font-medium text-muted transition-colors hover:text-fg"
           >
-            <ChevronRight className="size-3.5" />
+            <DisclosureChevron open={false} />
             Suggested questions
           </button>
         </div>

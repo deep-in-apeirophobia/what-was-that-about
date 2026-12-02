@@ -34,7 +34,7 @@ export function Banner({
       </div>
       {action}
       {onDismiss && (
-        <button type="button" aria-label="Dismiss" onClick={onDismiss} className="-me-1 rounded-md p-1 text-faint hover:bg-hover hover:text-fg">
+        <button type="button" aria-label="Dismiss" onClick={onDismiss} className="-me-1.5 inline-flex size-7 items-center justify-center rounded-md text-faint hover:bg-hover hover:text-fg">
           <X className="size-3.5" />
         </button>
       )}

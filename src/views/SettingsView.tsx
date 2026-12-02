@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import clsx from "clsx";
-import { AudioLines, Check, ChevronDown, Eye, EyeOff, ImageIcon, Loader2, Pencil, RefreshCw, Search, Trash2 } from "lucide-react";
+import { AudioLines, Check, Eye, EyeOff, ImageIcon, Loader2, Pencil, RefreshCw, Search, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatPrice } from "../lib/format";
@@ -18,6 +18,7 @@ import { attempt, toast } from "../store/toasts";
 import { formatBytes, useUpdates } from "../store/updates";
 import { Button, IconButton } from "../components/ui/Button";
 import { ConfirmDialog } from "../components/ui/Dialog";
+import { DisclosureChevron } from "../components/ui/Disclosure";
 import { Badge, Segmented, Spinner, Switch, inputClass } from "../components/ui/misc";
 
 const QUICK_PICKS = ["deepseek/deepseek-v4-flash", "openai/gpt-6-luna", "anthropic/claude-haiku-5.5"];
@@ -27,12 +28,15 @@ function Section({
   description,
   children,
   collapsible,
+  id,
 }: {
   title: string;
   description?: string;
   children: ReactNode;
   /** Starts closed; the header toggles it. */
   collapsible?: boolean;
+  /** Anchor for links into Settings (`goToSettings`). */
+  id?: string;
 }) {
   const [open, setOpen] = useState(!collapsible);
   const heading = (
@@ -42,7 +46,7 @@ function Section({
     </>
   );
   return (
-    <section className="rounded-xl border border-line bg-surface shadow-card">
+    <section id={id} className="scroll-mt-4 rounded-xl border border-line bg-surface shadow-card">
       {collapsible ? (
         <button
           type="button"
@@ -51,7 +55,7 @@ function Section({
           className={clsx("flex w-full items-center gap-3 px-5 py-3.5 text-left hover:bg-hover/50", open && "border-b border-line")}
         >
           <span className="min-w-0 flex-1">{heading}</span>
-          <ChevronDown className={clsx("size-4 shrink-0 text-muted transition-transform", open && "rotate-180")} />
+          <DisclosureChevron open={open} className="size-4 text-muted" />
         </button>
       ) : (
         <div className="border-b border-line px-5 py-3.5">{heading}</div>
@@ -729,6 +733,7 @@ export function SettingsView() {
           </Section>
 
           <Section
+            id="privacy"
             title="Privacy"
             description="Anonymous and on by default. Never includes recordings, transcripts, notes, titles, file names, search text or keys."
           >

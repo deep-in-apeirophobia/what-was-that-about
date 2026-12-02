@@ -1,19 +1,16 @@
 import { useState } from "react";
 import clsx from "clsx";
+import { DisclosureChevron } from "./ui/Disclosure";
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronDown,
-  Cpu,
   Download,
   ExternalLink,
   FolderInput,
   Gauge,
-  Gpu,
   Star,
   Target,
   Trash2,
-  Users,
   X,
 } from "lucide-react";
 import type { ModelEstimate, ModelInfo, ModelLanguage, ModelProgress } from "../lib/types";
@@ -159,9 +156,9 @@ function Disclosure({ open, onToggle, children }: { open: boolean; onToggle: () 
       type="button"
       onClick={onToggle}
       aria-expanded={open}
-      className="flex items-center gap-1.5 text-[12.5px] font-medium text-muted hover:text-fg"
+      className="flex items-center gap-1 text-[12px] font-medium text-muted hover:text-fg"
     >
-      <ChevronDown className={clsx("size-3.5 transition-transform", open && "rotate-180")} />
+      <DisclosureChevron open={open} />
       {children}
     </button>
   );
@@ -199,14 +196,6 @@ export function ModelCard({
       )}
     >
       <div className="flex items-start gap-4">
-        <div
-          className={clsx(
-            "flex size-10 shrink-0 items-center justify-center rounded-xl",
-            model.gpu ? "bg-accent-soft text-accent" : model.engine === "speakers" ? "bg-sunken text-fg" : "bg-ok-soft text-ok",
-          )}
-        >
-          {model.gpu ? <Gpu className="size-5" /> : model.engine === "speakers" ? <Users className="size-5" /> : <Cpu className="size-5" />}
-        </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[15px] font-semibold">{model.name}</h3>
@@ -225,9 +214,15 @@ export function ModelCard({
               <EstimateLine estimate={ranked?.estimate ?? null} />
             </div>
           )}
-          <div className="mt-2 text-[12px] text-faint">
-            {formatBytes(model.downloadBytes)} download
-            {model.diskBytes !== model.downloadBytes && <> · {formatBytes(model.diskBytes)} on disk</>}
+          {/* Size, then specs and manual install folded away, for the few who need them. */}
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-faint">
+            <span>
+              {formatBytes(model.downloadBytes)} download
+              {model.diskBytes !== model.downloadBytes && <> · {formatBytes(model.diskBytes)} on disk</>}
+            </span>
+            <Disclosure open={detailsOpen} onToggle={() => setDetailsOpen((o) => !o)}>
+              {ready ? "Details" : "Details and manual install"}
+            </Disclosure>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -252,7 +247,8 @@ export function ModelCard({
             </Button>
           )}
           {!ready && !installing && (
-            <Button variant="primary" icon={<Download className="size-3.5" />} onClick={() => void install(model.id)}>
+            // one filled Install on the page: the recommended model's (or a card shown on its own)
+            <Button variant={recommended || !ranked ? "primary" : "secondary"} icon={<Download className="size-3.5" />} onClick={() => void install(model.id)}>
               {model.status === "error" ? "Retry install" : "Install"}
             </Button>
           )}
@@ -278,13 +274,9 @@ export function ModelCard({
         </div>
       )}
 
-      {/* Specs and manual install are for the few who need them: folded away. */}
-      <div className="mt-4 border-t border-line pt-3">
-        <Disclosure open={detailsOpen} onToggle={() => setDetailsOpen((o) => !o)}>
-          {ready ? "Details" : "Details and manual install"}
-        </Disclosure>
+      <div>
           {detailsOpen && (
-            <div className="mt-3 space-y-2">
+            <div className="mt-3 space-y-2 border-t border-line pt-3">
               <dl className="flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-faint">
                 <div>
                   <dt className="inline">Engine: </dt>

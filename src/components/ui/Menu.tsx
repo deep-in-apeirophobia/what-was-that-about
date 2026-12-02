@@ -25,10 +25,12 @@ export interface MenuProps {
   align?: "start" | "end";
   side?: "bottom" | "top";
   className?: string;
+  /** Height limit of the list (it scrolls past it); long lists inside dialogs want less. */
+  maxHeightClass?: string;
 }
 
 /** A small dropdown menu with keyboard navigation and outside-click dismissal. */
-export function Menu({ trigger, items, align = "start", side = "bottom", className }: MenuProps) {
+export function Menu({ trigger, items, align = "start", side = "bottom", className, maxHeightClass = "max-h-[60vh]" }: MenuProps) {
   const list = useRef<HTMLDivElement>(null);
   return (
     <Popover
@@ -37,7 +39,7 @@ export function Menu({ trigger, items, align = "start", side = "bottom", classNa
       align={align}
       side={side}
       className={className}
-      panelClassName="min-w-[200px] max-h-[60vh] overflow-y-auto"
+      panelClassName={clsx("min-w-[200px] overflow-y-auto", maxHeightClass)}
       onKeyDown={(e) => navigateWithArrows(e, list.current, ITEM_SELECTOR)}
     >
       {(close) => (
@@ -83,11 +85,14 @@ export function ContextMenu({
   at,
   items,
   onClose,
+  onBack,
   label,
 }: {
   at: MenuPoint | null;
   items: MenuEntry[];
   onClose: () => void;
+  /** A sub-menu: Left arrow or Backspace goes back to the menu it came from. */
+  onBack?: () => void;
   label?: string;
 }) {
   const list = useRef<HTMLDivElement>(null);
@@ -135,7 +140,12 @@ export function ContextMenu({
       ref={list}
       role="menu"
       aria-label={label}
-      onKeyDown={(e) => navigateWithArrows(e, list.current, ITEM_SELECTOR)}
+      onKeyDown={(e) => {
+        if (onBack && (e.key === "ArrowLeft" || e.key === "Backspace")) {
+          e.preventDefault();
+          onBack();
+        } else navigateWithArrows(e, list.current, ITEM_SELECTOR);
+      }}
       onContextMenu={(e) => e.preventDefault()}
       style={{ left: (pos ?? at).x, top: (pos ?? at).y, visibility: pos ? "visible" : "hidden" }}
       className="fixed z-50 min-w-[220px] max-w-[320px] max-h-[70vh] overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-pop animate-pop-in"
@@ -166,6 +176,8 @@ export function MenuRow({ item, onSelect }: { item: Omit<MenuItem, "key" | "onSe
       type="button"
       role={item.checked !== undefined ? "menuitemcheckbox" : "menuitem"}
       aria-checked={item.checked}
+      // a menu opens on its current choice
+      data-autofocus={item.checked ? "" : undefined}
       disabled={item.disabled}
       onClick={onSelect}
       className={clsx(menuRowClass, item.danger ? "text-danger hover:bg-danger-soft focus:bg-danger-soft" : "text-fg hover:bg-hover focus:bg-hover")}

@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronUp, Crosshair, Highlighter, PanelRight, Search, StickyNote, Tag as TagIcon, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronUp, Crosshair, Highlighter, PanelRight, Search, StickyNote, Tag as TagIcon, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatTime, formatTimeRange, pluralize } from "../../lib/format";
 import { layoutNotes, spanOfSegments } from "../../lib/notes";
@@ -611,6 +611,12 @@ export function Transcript() {
     }),
     [],
   );
+  /** From the speaker list back to the sentence menu (a new `at` re-measures and re-focuses it). */
+  // (read from the ref: choosing "Back" closes the menu first, in the same tick)
+  const rowMenuBack = () => {
+    const m = rowMenuRef.current;
+    if (m) setRowMenu({ ...m, at: { ...m.at }, speakers: false });
+  };
   const closeRowMenu = useCallback(() => {
     const m = rowMenuRef.current;
     setRowMenu(null);
@@ -731,10 +737,15 @@ export function Transcript() {
       <ContextMenu
         at={rowMenu?.at ?? null}
         onClose={closeRowMenu}
+        onBack={rowMenu?.speakers ? rowMenuBack : undefined}
         label="Sentence"
         items={
           rowMenu?.speakers
-            ? speakerItems(rowMenu.seg, speakers.filter((s) => s.segmentCount > 0), handlers)
+            ? [
+                { key: "back", label: "Back", icon: <ChevronLeft />, onSelect: rowMenuBack },
+                "separator" as const,
+                ...speakerItems(rowMenu.seg, speakers.filter((s) => s.segmentCount > 0), handlers),
+              ]
             : rowMenu
             ? sentenceMenu({
                 seg: rowMenu.seg,
@@ -821,6 +832,7 @@ export function Transcript() {
                     highlightFixes={highlightFixes}
                     tabbable={seg.id === tabStopId}
                     rtl={dir === "rtl"}
+                    menuOpen={rowMenu?.seg.id === seg.id}
                   />
                   {noteLayout.after.get(seg.id)?.map(renderNote)}
                   {noteDraft?.anchorSegmentId === seg.id && draftComposer}

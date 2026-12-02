@@ -1,22 +1,10 @@
 import type { ReactNode } from "react";
 import { KeyRound, Sparkles } from "lucide-react";
-import { useApp } from "../../store/app";
+import { goToSettings } from "../../store/app";
 import { Button } from "../ui/Button";
 
 /** Open Settings with the API key field focused. */
-export function goToApiKey(): void {
-  useApp.getState().navigate({ name: "settings" });
-  // Settings may still be loading; try for a moment.
-  let tries = 0;
-  const focus = () => {
-    const el = document.getElementById("api-key");
-    if (el) {
-      el.focus();
-      el.scrollIntoView({ block: "center" });
-    } else if (tries++ < 20) setTimeout(focus, 50);
-  };
-  requestAnimationFrame(focus);
-}
+export const goToApiKey = (): void => goToSettings("api-key", true);
 
 /** Friendly placeholder shown in AI features when no OpenRouter key is configured. */
 export function NoKeyCta({ what, compact }: { what: string; compact?: boolean }) {

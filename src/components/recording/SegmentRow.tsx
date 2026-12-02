@@ -260,6 +260,8 @@ export interface SegmentRowProps {
   tabbable: boolean;
   /** Right-to-left transcript: the row toolbar goes at the line's end (left), off the first words. */
   rtl?: boolean;
+  /** Its menu is open (the menu is portalled, so hover/focus-within can't mark the row). */
+  menuOpen?: boolean;
   /** Who says it (null until speakers are detected). */
   speaker?: Speaker | null;
   /** Name the speaker above the text (it changes here). */
@@ -296,6 +298,7 @@ function SegmentRowImpl({
   highlightFixes,
   tabbable,
   rtl,
+  menuOpen = false,
   speaker = null,
   showSpeaker = false,
   speakers = [],
@@ -332,7 +335,7 @@ function SegmentRowImpl({
       }}
       className={clsx(
         "group relative flex gap-3 rounded-xl px-3 py-1.5 transition-colors duration-200",
-        active ? "bg-active-row" : tagged ? "bg-ok-soft/50 hover:bg-ok-soft/80" : "hover:bg-hover/50",
+        active ? "bg-active-row" : tagged ? "bg-ok-soft/50 hover:bg-ok-soft/80" : menuOpen ? "bg-hover/70" : "hover:bg-hover/50",
         tagged && "shadow-[inset_3px_0_0_var(--ok)] rtl:shadow-[inset_-3px_0_0_var(--ok)]",
         flash && "ring-2 ring-accent/50",
       )}

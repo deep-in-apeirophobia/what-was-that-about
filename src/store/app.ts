@@ -163,3 +163,18 @@ export const useApp = create<AppState>((set, get) => ({
 /** Whether the sidebar is shown collapsed right now. */
 export const selectSidebarCollapsed = (s: Pick<AppState, "narrow" | "narrowSidebarOpen" | "sidebarCollapsed">): boolean =>
   s.narrow ? !s.narrowSidebarOpen : s.sidebarCollapsed;
+
+/** Open Settings at one element (a section or a field, by id), focusing it when asked. */
+export function goToSettings(targetId: string, focus = false): void {
+  useApp.getState().navigate({ name: "settings" });
+  // Settings may still be loading; try for a moment.
+  let tries = 0;
+  const go = () => {
+    const el = document.getElementById(targetId);
+    if (el) {
+      el.scrollIntoView({ block: focus ? "center" : "start" });
+      if (focus) el.focus();
+    } else if (tries++ < 20) setTimeout(go, 50);
+  };
+  requestAnimationFrame(go);
+}

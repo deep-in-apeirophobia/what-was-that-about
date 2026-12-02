@@ -4,7 +4,7 @@ import { ArrowUpDown, Boxes, Clock, FileAudio, Info, LayoutGrid, List, Plus, Sea
 import type { Recording } from "../lib/types";
 import { formatDay, formatDuration, pluralize } from "../lib/format";
 import { mainDirection, normalizeForMatch } from "../lib/text";
-import { useApp } from "../store/app";
+import { goToSettings, useApp } from "../store/app";
 import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
 import { useSettings } from "../store/settings";
@@ -118,7 +118,7 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
           (r.status === "ready"
             ? `${pluralize(r.segmentCount, "sentence")} transcribed.`
             : r.status === "new" || r.status === "needsDecode"
-              ? "Not transcribed yet — open it to start."
+              ? null // the "Not transcribed" badge says it
               : r.status === "error"
                   ? (r.error ?? "Something went wrong.")
                   : "Transcribing…")}
@@ -229,10 +229,11 @@ export function LibraryView() {
             You can import recordings now; install a model to transcribe them.
           </Banner>
         )}
-        {statsNotice && (
+        {/* One notice at a time: the model first. */}
+        {statsNotice && !needsModel && (
           <Banner
             icon={<Info />}
-            title="Usage statistics now include this computer's hardware."
+            title="Usage statistics include this computer's hardware."
             className="mx-6 mt-5"
             onDismiss={markStatsNoticeSeen}
             action={
@@ -241,7 +242,7 @@ export function LibraryView() {
                 variant="ghost"
                 onClick={() => {
                   markStatsNoticeSeen();
-                  navigate({ name: "settings" });
+                  goToSettings("privacy");
                 }}
               >
                 Privacy settings
@@ -249,7 +250,7 @@ export function LibraryView() {
             }
           >
             CPU, memory and GPU, and how fast each speech model runs here, so we know which models people can use. Nothing about
-            your recordings.
+            your recordings. You can turn statistics off in Settings → Privacy.
           </Banner>
         )}
 
