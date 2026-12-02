@@ -51,8 +51,10 @@ import {
   initialModels,
   meetingAnalysis,
   mockDocHtml,
+  mockHardwareReport,
   podcastAnalysis,
 } from "./mockData";
+import { resolveDefaultModel } from "./modelRanking";
 import { containsPersian, findMatches, normalizeForMatch } from "./text";
 import { formatTime } from "./format";
 import { compareNotes } from "./notes";
@@ -209,7 +211,8 @@ let settings: Settings = {
   llmEffort: "default",
   embeddingModel: "baai/bge-m3",
   aiLanguage: "auto",
-  defaultModelId: "taraneh-wlarge",
+  transcriptionLanguage: "en",
+  defaultModelId: "",
   useGpu: true,
   threads: 0,
   copyIntoLibrary: true,
@@ -771,7 +774,7 @@ async function runInstall(model: ModelInfo, files: { name: string; size: number 
       }
       done += f.size;
     }
-    if (model.engine === "whisper") {
+    if (model.id === "taraneh-wlarge") {
       model.status = "converting";
       for (let i = 1; i <= 16; i++) {
         await sleep(150);
@@ -1121,6 +1124,11 @@ export const handlers: Record<string, Handler> = {
     await sleep(120);
     return { ...MOCK_SYSTEM };
   },
+  send_hardware_profile: async () => undefined,
+  get_hardware_report: async () => {
+    await sleep(400);
+    return mockHardwareReport(settings.useGpu);
+  },
   get_settings: async () => ({ ...settings }),
   save_settings: async (args) => {
     const next = args.settings as Settings;
@@ -1276,7 +1284,7 @@ export const handlers: Record<string, Handler> = {
   },
   transcribe: async (args) => {
     const s = getRec(str(args, "id"));
-    const modelId = optStr(args, "modelId") ?? settings.defaultModelId;
+    const modelId = optStr(args, "modelId") ?? resolveDefaultModel(models, settings)?.id ?? "";
     if (!models.some((m) => m.status === "ready")) {
       throw new Error("No speech model is installed yet. Install one from the Models page.");
     }
@@ -1343,6 +1351,12 @@ export const handlers: Record<string, Handler> = {
     if (!s.segments.length) throw new Error("There's no transcript to export yet.");
     if (!EXPORT_FORMATS.includes(format)) throw new Error(`Unknown format ${format}`);
     await sleep(format === "pdf" || format === "docx" ? 600 : 250);
+  },
+  pdf_unsupported: async (args) => {
+    const s = getRec(str(args, "id"));
+    // the mock's transcripts are Persian; flag Chinese/Japanese text like the real check would
+    const cjk = s.segments.filter((x) => /[\u3040-\u30ff\u4e00-\u9fff]/.test(x.text)).length;
+    return cjk * 2 > s.segments.length ? "字" : null;
   },
   preview_export: async (args) => {
     const s = getRec(str(args, "id"));

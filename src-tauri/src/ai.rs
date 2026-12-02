@@ -448,7 +448,7 @@ async fn condense_level(
 ) -> Result<()> {
     let state = ai.app.state::<AppState>();
     let mut todo = Vec::new();
-    {
+    let language = {
         let db = state.db.lock().unwrap();
         for (i, s) in sections.iter_mut().enumerate() {
             let fp = context::fingerprint(&s.input);
@@ -457,7 +457,10 @@ async fn condense_level(
                 None => todo.push((i, fp, s.input.clone(), s.first, s.last)),
             }
         }
-    }
+        db.recording(rid).ok().and_then(|r| r.language)
+    };
+    let language = llm::transcript_language(language.as_deref()).to_string();
+    let language = language.as_str();
     if todo.is_empty() {
         return Ok(());
     }
@@ -474,7 +477,10 @@ async fn condense_level(
     let results: Vec<(usize, String)> = futures_util::stream::iter(todo)
         .map(|(i, fp, input, first, last)| async move {
             let text = ai
-                .complete(&llm::condense_messages(title, &input, level), 3_000)
+                .complete(
+                    &llm::condense_messages(title, &input, level, language),
+                    3_000,
+                )
                 .await?;
             if text.is_empty() {
                 bail!("the model returned empty notes while condensing the transcript");
@@ -830,6 +836,7 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
         &segs,
         &empty,
         &settings.ai_language,
+        llm::transcript_language(rec.language.as_deref()),
         &labels,
     ));
     let room = context::input_budget(caps.context, ANALYSIS_TOKENS)
@@ -841,6 +848,7 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
         &segs,
         &transcript,
         &settings.ai_language,
+        llm::transcript_language(rec.language.as_deref()),
         &labels,
     );
     let model = ai.model.clone();
@@ -938,14 +946,20 @@ async fn name_speakers_inner(ai: &Ai<'_>, id: &str) -> Result<usize> {
         &rec.title,
         &empty,
         &settings.ai_language,
+        llm::transcript_language(rec.language.as_deref()),
         &labels,
     ));
     let room = context::input_budget(caps.context, NAMING_TOKENS)
         .saturating_sub(overhead)
         .max(2_000);
     let transcript = fit_transcript(ai, &caps, id, &rec.title, &segs, &names, room).await?;
-    let messages =
-        llm::speaker_naming_messages(&rec.title, &transcript, &settings.ai_language, &labels);
+    let messages = llm::speaker_naming_messages(
+        &rec.title,
+        &transcript,
+        &settings.ai_language,
+        llm::transcript_language(rec.language.as_deref()),
+        &labels,
+    );
     let mut usage = None;
     let value = complete_json(
         &ai.client,
@@ -1008,7 +1022,13 @@ async fn fix_transcript_inner(ai: &Ai<'_>, id: &str, job: &LlmJob) -> Result<Fix
     }
     let summary = analysis.as_ref().map(|a| a.summary.as_str());
     let mut pending = llm::fix_batches(&segs).into_iter().map(|range| {
-        let messages = llm::fix_messages(&rec.title, summary, &segs, range.clone());
+        let messages = llm::fix_messages(
+            &rec.title,
+            summary,
+            &segs,
+            range.clone(),
+            llm::transcript_language(rec.language.as_deref()),
+        );
         (range, messages)
     });
     let batches = pending.len() as u32;

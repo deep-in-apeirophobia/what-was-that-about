@@ -4,7 +4,7 @@ import type { RecordingDetail } from "../../lib/types";
 
 vi.mock("../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/api")>()),
-  api: { previewExport: vi.fn(() => new Promise(() => {})) },
+  api: { previewExport: vi.fn(() => new Promise(() => {})), pdfUnsupported: vi.fn(() => Promise.resolve(null)) },
 }));
 
 const { ExportDialog } = await import("./ExportDialog");

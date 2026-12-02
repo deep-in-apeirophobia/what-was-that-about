@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "../lib/api";
 import type { ModelInfo, ModelProgress } from "../lib/types";
+import { useHardware } from "./hardware";
 import { attempt, toast } from "./toasts";
 
 interface ModelsState {
@@ -56,6 +57,8 @@ export const useModels = create<ModelsState>((set, get) => ({
       );
     if (p.stage === "error") toast.error(`Couldn't install ${name}`, p.message ?? "Unknown error");
     void get().refresh();
+    // estimates use the installed file's size (an F16 conversion needs more GPU memory)
+    if (p.stage === "done") void useHardware.getState().load();
   },
 
   install: async (id) => {
@@ -79,6 +82,7 @@ export const useModels = create<ModelsState>((set, get) => ({
     });
     if (ok) toast.success(`${nameOf(get(), id)} removed`);
     await get().refresh();
+    if (ok) void useHardware.getState().load();
   },
 
   importFiles: async (id, paths) => {

@@ -1,4 +1,4 @@
-//! Whisper (Taraneh-WLarge) through whisper.cpp. Audio is fed in VAD-aligned chunks of
+//! Whisper models (Taraneh-WLarge, large-v3-turbo and fine-tunes) through whisper.cpp. Audio is fed in VAD-aligned chunks of
 //! up to ~28 s so every timestamp (segments and tokens) maps exactly to the original audio.
 
 use std::path::Path;
@@ -14,6 +14,7 @@ use whisper_rs::{
 use super::{effective_threads, Engine, Progress, TranscribeOptions};
 use crate::audio::TARGET_RATE;
 use crate::chunking::{merge_regions, words_from_byte_tokens};
+use crate::text::{is_prompt_echo, style_prompt};
 use crate::types::{GpuDevice, Segment};
 
 /// Compiled GPU backend.
@@ -136,14 +137,25 @@ pub struct Whisper {
     gpu: bool,
     dtw: bool,
     device: String,
+    /// Detect the spoken language (multilingual models only).
+    detect: bool,
+    detected: Option<String>,
+    /// Prompt with a punctuated sentence in the decode language (stock Whisper models).
+    style_prompt: bool,
 }
 
 impl Whisper {
-    pub fn load(path: &Path, use_gpu: bool, alignment_heads: &[(i32, i32)]) -> Result<Self> {
+    pub fn load(
+        path: &Path,
+        use_gpu: bool,
+        alignment_heads: &[(i32, i32)],
+        multilingual: bool,
+        style_prompt: bool,
+    ) -> Result<Self> {
         if !runtime_available() {
             bail!(
                 "Whisper models need a GPU driver with Vulkan support, which wasn't found on this computer. \
-                 Install or update your graphics driver, or use the Shenava model."
+                 Install or update your graphics driver, or use one of the CPU models on the Models page."
             );
         }
         whisper_rs::install_logging_hooks();
@@ -151,7 +163,21 @@ impl Whisper {
             .to_str()
             .ok_or_else(|| anyhow!("model path is not valid UTF-8"))?;
         let gpus = if use_gpu { ggml_gpus() } else { vec![] };
-        let gpu_index = best_gpu(&gpus);
+        let mut gpu_index = best_gpu(&gpus);
+        // Too little GPU memory: run on the CPU instead of failing to allocate (weights plus
+        // buffers take about 1.5× the file size).
+        let need = std::fs::metadata(path)
+            .map(|m| m.len() * 3 / 2)
+            .unwrap_or(0);
+        let too_small =
+            gpu_index.is_some_and(|i| !crate::hardware::vram_suffices(need, gpus[i].total as u64));
+        if too_small {
+            log::warn!(
+                "{} has too little memory for this model; using the CPU",
+                gpus[gpu_index.unwrap()].description
+            );
+            gpu_index = None;
+        }
         let mut params = WhisperContextParameters::default();
         params.use_gpu(use_gpu && gpu_index.is_some());
         if let Some(i) = gpu_index {
@@ -181,6 +207,7 @@ impl Whisper {
             .map_err(|e| anyhow!("failed to load the Whisper model: {e:?}"))?;
         let device = match gpu_index {
             Some(i) => format!("{} · {}", GPU_BACKEND, gpus[i].description),
+            None if too_small => "CPU (not enough GPU memory)".into(),
             None if use_gpu => "CPU (no GPU found)".into(),
             None => "CPU".into(),
         };
@@ -190,13 +217,34 @@ impl Whisper {
             gpu,
             dtw,
             device,
+            detect: multilingual,
+            detected: None,
+            style_prompt,
         })
+    }
+}
+
+impl Whisper {
+    /// Most likely spoken language of `pcm` (up to 30 s of 16 kHz audio).
+    fn detect_language(
+        &self,
+        state: &mut whisper_rs::WhisperState,
+        pcm: &[f32],
+        threads: usize,
+    ) -> Option<String> {
+        state.pcm_to_mel(pcm, threads).ok()?;
+        let (id, _) = state.lang_detect(0, threads).ok()?;
+        whisper_rs::get_lang_str(id).map(String::from)
     }
 }
 
 impl Engine for Whisper {
     fn device(&self) -> String {
         self.device.clone()
+    }
+
+    fn detected_language(&self) -> Option<String> {
+        self.detected.clone()
     }
 
     fn transcribe(
@@ -217,6 +265,25 @@ impl Engine for Whisper {
             .map_err(|e| anyhow!("failed to create Whisper state: {e:?}"))?;
         let eot = self.ctx.token_eot();
         let threads = effective_threads(opts.threads);
+        // One detection on the first window (where most of it is speech) instead of whisper's
+        // per-window detection, so a recording is decoded in one language throughout.
+        self.detected = None;
+        // Only when asked to ("auto"): detection costs an extra encoder pass.
+        if self.detect && opts.language == "auto" && !cancel.load(Ordering::Relaxed) {
+            let window = chunks
+                .iter()
+                .find(|(a, b)| b - a >= 5 * sr)
+                .or_else(|| chunks.iter().max_by_key(|(a, b)| b - a));
+            if let Some(&(a, b)) = window {
+                let pcm = &samples[a..b.min(a + 30 * sr)];
+                self.detected = self.detect_language(&mut state, pcm, threads as usize);
+            }
+        }
+        let language = match (opts.language.as_str(), &self.detected) {
+            ("auto", Some(d)) => d.clone(),
+            ("auto", None) => "en".to_string(),
+            (l, _) => l.to_string(),
+        };
         let mut out = Vec::new();
         let speech_total: usize = chunks.iter().map(|(a, b)| b - a).sum::<usize>().max(1);
         let mut speech_done = 0usize;
@@ -235,10 +302,13 @@ impl Engine for Whisper {
                 SamplingStrategy::Greedy { best_of: 2 }
             };
             let mut params = FullParams::new(strategy);
-            params.set_language(Some(&opts.language));
+            params.set_language(Some(&language));
             params.set_translate(false);
             params.set_n_threads(threads);
             params.set_no_context(true);
+            if let Some(p) = style_prompt(&language).filter(|_| self.style_prompt) {
+                params.set_initial_prompt(p);
+            }
             // Taraneh was fine-tuned with <|notimestamps|> (see its config.json); decoding with
             // timestamp tokens produces stray tokens like " 1" or "we" at window starts. Timing
             // comes from DTW word alignment instead, and sentences are split afterwards.
@@ -310,7 +380,9 @@ impl Engine for Whisper {
                 // behind it (a fine-tuning artifact also seen in whisper.cpp's CLI). Drop it when
                 // it is glued to the next word or shares its timestamp.
                 let mut text = text;
-                if toks.len() > 1 {
+                // only Taraneh (the fine-tune without a style prompt) has this artifact; real
+                // numbers glued to the next token ("3" + "个人") must survive in other models
+                if !self.style_prompt && toks.len() > 1 {
                     let first = String::from_utf8_lossy(&toks[0].0).to_string();
                     let digits = first.trim();
                     let glued = !toks[1].0.starts_with(b" ");
@@ -341,6 +413,10 @@ impl Engine for Whisper {
                 for w in &mut words {
                     w.start = w.start.clamp(t0, t1);
                     w.end = w.end.clamp(w.start, t1.max(w.start));
+                }
+                // Whisper sometimes echoes its whole prompt on near-silent audio: never keep that.
+                if self.style_prompt && is_prompt_echo(&text, &language) {
+                    continue;
                 }
                 new.push(Segment {
                     id: 0,

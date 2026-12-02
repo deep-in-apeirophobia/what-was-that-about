@@ -47,9 +47,24 @@ pub fn get_system_info(state: State<'_, AppState>) -> SystemInfo {
         data_dir: state.paths.data.to_string_lossy().into_owned(),
         engines: Engines {
             whisper: whisper::runtime_available(),
-            shenava: true,
+            onnx: true,
         },
     }
+}
+
+/// Hardware summary and how fast each model would transcribe here. The first call runs a
+/// short CPU benchmark (cached per app version).
+#[tauri::command]
+pub async fn get_hardware_report(app: AppHandle) -> CmdResult<wwta_core::hardware::HardwareReport> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let hw = crate::sysinfo::hardware(&state.paths.data, || {
+            state.worker.current.lock().unwrap().is_some()
+        });
+        crate::sysinfo::report(&state, &hw, &state.settings())
+    })
+    .await
+    .map_err(err)
 }
 
 #[tauri::command]
@@ -65,6 +80,17 @@ pub fn save_settings(
 ) -> CmdResult<Settings> {
     store_settings(&state.paths.settings, &settings).map_err(anyhow_err)?;
     let old = std::mem::replace(&mut *state.settings.write().unwrap(), settings.clone());
+    // A new default model takes effect for the next transcription (queued ones included) and
+    // voice message; free the old model's memory now if the engine is idle.
+    if old.default_model_id != settings.default_model_id
+        || old.transcription_language != settings.transcription_language
+    {
+        // an engine a running job holds now is stale for voice messages too
+        worker::defaults_changed();
+        if let Ok(mut cache) = state.engine.try_lock() {
+            *cache = None;
+        }
+    }
     state.analytics.set_enabled(settings.analytics_enabled);
     crate::telemetry::set_crash_reports(settings.crash_reports_enabled);
     // With automatic updates off, nothing downloads until the user checks.
@@ -93,6 +119,7 @@ pub fn save_settings(
                 "llm_effort": settings.llm_effort,
                 "embedding_model": settings.embedding_model,
                 "default_model": settings.default_model_id,
+                "transcription_language": settings.transcription_language,
                 "ai_language": settings.ai_language,
                 "use_gpu": settings.use_gpu,
                 "whisper_quant": settings.whisper_quant,
@@ -166,6 +193,74 @@ pub fn track_ui(state: State<'_, AppState>, event: String, props: Option<serde_j
     state
         .analytics
         .capture(&event, serde_json::Value::Object(clean));
+}
+
+/// Share this computer's hardware profile with usage statistics: what people run the app on
+/// and which models are fast enough there. The UI calls it once the user has seen the
+/// statistics switch (after the first-run screen) and when statistics are turned on. Sent
+/// once per app version and computer; a no-op with statistics off.
+#[tauri::command]
+pub async fn send_hardware_profile(app: AppHandle) -> CmdResult<()> {
+    // one at a time, so two calls can't both see no marker and send twice
+    static SENDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = SENDING.lock().unwrap_or_else(|p| p.into_inner());
+        let state = app.state::<AppState>();
+        let s = state.settings();
+        if !s.analytics_enabled || !state.analytics.active() {
+            return;
+        }
+        let hw = crate::sysinfo::hardware(&state.paths.data, || {
+            state.worker.current.lock().unwrap().is_some()
+        });
+        // a score measured during a transcription is skewed: send next launch instead
+        if !crate::sysinfo::score_reliable() {
+            return;
+        }
+        let key = crate::sysinfo::hardware_key(hw.cpu_name.as_deref(), hw.cpu_threads);
+        let marker = state.paths.data.join("hardware-profile.json");
+        let sent = std::fs::read(&marker)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .is_some_and(|v| v["key"].as_str() == Some(key.as_str()));
+        let a = &state.analytics;
+        a.set_base("cpu", serde_json::json!(hw.cpu_name));
+        a.set_base("cpu_score", serde_json::json!(hw.cpu_score.round()));
+        if let Some(vram) = hw.gpus.first().and_then(|g| g.memory_bytes) {
+            a.set_base(
+                "gpu_vram_gb",
+                serde_json::json!((vram as f64 / 1e9).round()),
+            );
+        }
+        if sent {
+            return;
+        }
+        let report = crate::sysinfo::report(&state, &hw, &s);
+        a.capture(
+            "hardware profile",
+            serde_json::json!({
+                "cpu_threads": hw.cpu_threads,
+                "ram_gb": (hw.ram_bytes as f64 / 1e9).round(),
+                "gpus": hw.gpus.iter().map(|g| serde_json::json!({
+                    "name": g.name,
+                    "vram_gb": g.memory_bytes.map(|b| (b as f64 / 1e9 * 10.0).round() / 10.0),
+                    "discrete": g.description.contains("discrete"),
+                })).collect::<Vec<_>>(),
+                "whisper_runtime": hw.whisper_runtime,
+                "use_gpu": s.use_gpu,
+                "transcription_language": s.transcription_language,
+                "model_speeds": report.estimates.iter()
+                    .map(|e| (e.model_id.clone(), serde_json::json!((e.speed * 10.0).round() / 10.0)))
+                    .collect::<serde_json::Map<_, _>>(),
+                "model_fits": report.estimates.iter()
+                    .map(|e| (e.model_id.clone(), serde_json::json!(e.fit)))
+                    .collect::<serde_json::Map<_, _>>(),
+            }),
+        );
+        let _ = std::fs::write(&marker, serde_json::json!({ "key": key }).to_string());
+    })
+    .await
+    .map_err(err)
 }
 
 // ------------------------------------------------------------------ models
@@ -349,6 +444,10 @@ pub fn delete_model(state: State<'_, AppState>, model_id: String) -> CmdResult<(
     if state.model_jobs.lock().unwrap().contains_key(&model_id) {
         return Err("cancel the running install first".into());
     }
+    // free its memory (and, on Windows, its mapped files) first
+    if !worker::unload(&state, &model_id) {
+        return Err("a transcription is running; delete the model when it has finished".into());
+    }
     state.model_status.lock().unwrap().remove(&model_id);
     models::delete(&state.paths.models, &model_id).map_err(anyhow_err)
 }
@@ -385,15 +484,7 @@ pub fn get_recording(state: State<'_, AppState>, id: String) -> CmdResult<Record
 }
 
 fn default_model_ready(state: &AppState) -> Option<String> {
-    let s = state.settings();
-    let ready = |id: &str| models::read_manifest(&state.paths.models, id).is_some();
-    if ready(&s.default_model_id) {
-        return Some(s.default_model_id);
-    }
-    models::catalog()
-        .into_iter()
-        .map(|m| m.id.to_string())
-        .find(|id| ready(id))
+    worker::default_model(state).map(String::from)
 }
 
 fn allow_asset(app: &AppHandle, path: &str) {
@@ -448,6 +539,7 @@ pub async fn import_files(app: AppHandle, paths: Vec<String>) -> CmdResult<Vec<R
             updated_at: now,
             status: RecordingStatus::New,
             model_id: None,
+            language: None,
             error: None,
             segment_count: 0,
             has_analysis: false,
@@ -527,8 +619,8 @@ fn prepare_and_queue(app: &AppHandle, id: String, source: &'static str) {
         match outcome {
             Ok(Ok(worker::Prepared::Samples(_))) => {
                 track_import(&app2, &id, source, false);
-                if let Some(model_id) = default_model_ready(&state) {
-                    let _ = queue_transcription(&app2, &id, model_id);
+                if default_model_ready(&state).is_some() {
+                    let _ = queue_transcription(&app2, &id, None, None);
                 } else {
                     let db = state.db.lock().unwrap();
                     let _ = db.set_status(&id, RecordingStatus::New, None);
@@ -594,6 +686,7 @@ pub async fn import_link(app: AppHandle, url: String) -> CmdResult<Recording> {
         updated_at: now,
         status: RecordingStatus::Transcribing,
         model_id: None,
+        language: None,
         error: None,
         segment_count: 0,
         has_analysis: false,
@@ -675,7 +768,13 @@ pub async fn import_link(app: AppHandle, url: String) -> CmdResult<Recording> {
     Ok(rec)
 }
 
-fn queue_transcription(app: &AppHandle, id: &str, model_id: String) -> anyhow::Result<()> {
+/// Queue a transcription. `model_id`/`language` None: the defaults when the job starts.
+fn queue_transcription(
+    app: &AppHandle,
+    id: &str,
+    model_id: Option<String>,
+    language: Option<String>,
+) -> anyhow::Result<()> {
     let state = app.state::<AppState>();
     // A fix still running would write corrections meant for the old transcript.
     if let Some(c) = state
@@ -695,6 +794,7 @@ fn queue_transcription(app: &AppHandle, id: &str, model_id: String) -> anyhow::R
     state.worker.enqueue(Job {
         recording_id: id.to_string(),
         model_id,
+        language,
         kind: JobKind::Transcribe,
     })
 }
@@ -743,8 +843,8 @@ pub fn submit_decoded_audio(
     }
     allow_asset(&app, &pcm);
     track_import(&app, &id, "file", true);
-    if let Some(model_id) = default_model_ready(&state) {
-        queue_transcription(&app, &id, model_id).map_err(anyhow_err)?;
+    if default_model_ready(&state).is_some() {
+        queue_transcription(&app, &id, None, None).map_err(anyhow_err)?;
     }
     let rec = state.db.lock().unwrap().recording(&id);
     rec.map_err(anyhow_err)
@@ -789,26 +889,47 @@ pub fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) 
 }
 
 #[tauri::command]
-pub fn transcribe(app: AppHandle, id: String, model_id: Option<String>) -> CmdResult<()> {
+pub fn transcribe(
+    app: AppHandle,
+    id: String,
+    model_id: Option<String>,
+    language: Option<String>,
+) -> CmdResult<()> {
     let state = app.state::<AppState>();
     if state.worker.is_active(&id) {
         return Err("this recording is already being transcribed".into());
     }
-    let model_id = model_id.unwrap_or_else(|| state.settings().default_model_id);
-    let spec = models::spec(&model_id).ok_or_else(|| format!("unknown model {model_id}"))?;
-    if spec.engine == EngineKind::Speakers {
-        return Err(format!(
-            "{} detects speakers; pick a speech model",
-            spec.name
-        ));
+    match &model_id {
+        Some(m) => {
+            let spec = models::spec(m).ok_or_else(|| format!("unknown model {m}"))?;
+            if spec.engine == EngineKind::Speakers {
+                return Err(format!(
+                    "{} detects speakers; pick a speech model",
+                    spec.name
+                ));
+            }
+            if models::read_manifest(&state.paths.models, spec.id).is_none() {
+                return Err(format!(
+                    "{} is not installed yet. Install it from the Models page.",
+                    spec.name
+                ));
+            }
+        }
+        None if {
+            let s = state.settings();
+            let lang = language.as_deref().unwrap_or(&s.transcription_language);
+            worker::default_model_for(&state, &s, lang).is_none()
+        } =>
+        {
+            return Err(
+                "None of the installed speech models handles this language. Install one from the \
+                 Models page, or pick a model from the menu next to Transcribe."
+                    .into(),
+            )
+        }
+        None => {}
     }
-    if models::read_manifest(&state.paths.models, spec.id).is_none() {
-        return Err(format!(
-            "{} is not installed yet. Install it from the Models page.",
-            spec.name
-        ));
-    }
-    queue_transcription(&app, &id, model_id).map_err(anyhow_err)
+    queue_transcription(&app, &id, model_id, language).map_err(anyhow_err)
 }
 
 #[tauri::command]
@@ -1027,6 +1148,20 @@ pub fn preview_export(
         total: data.segs.len(),
         preview: export::preview(format, &src, &options.unwrap_or_default()),
     })
+}
+
+/// Why a PDF of this recording with these options can't be made, if it can't (a transcript in
+/// a script the PDF font lacks). The export dialog asks before offering PDF; same check as the
+/// PDF export itself.
+#[tauri::command]
+pub fn pdf_unsupported(
+    state: State<'_, AppState>,
+    id: String,
+    options: Option<export::ExportOptions>,
+) -> CmdResult<Option<String>> {
+    let data = ExportData::load(&state, &id)?;
+    let src = data.source(usize::MAX);
+    Ok(export::pdf_unsupported(&src, &options.unwrap_or_default()).map(String::from))
 }
 
 // ------------------------------------------------------------------ notes
@@ -1486,7 +1621,8 @@ pub fn detect_speakers(app: AppHandle, id: String) -> CmdResult<()> {
         .worker
         .enqueue(Job {
             recording_id: id,
-            model_id: spec.id.into(),
+            model_id: Some(spec.id.into()),
+            language: None,
             kind: JobKind::Speakers,
         })
         .map_err(anyhow_err)

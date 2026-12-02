@@ -1213,6 +1213,7 @@ mod tests {
             updated_at: now_iso(),
             status: RecordingStatus::Ready,
             model_id: None,
+            language: None,
             error: None,
             segment_count: 0,
             has_analysis: false,
@@ -1248,6 +1249,7 @@ mod tests {
         db.replace_segments(
             "uuid-a",
             "m",
+            None,
             &[
                 seg(0, "سلام به جلسه خوش آمدید"),
                 seg(1, "بودجه سال آینده کم است"),
@@ -1255,8 +1257,13 @@ mod tests {
             ],
         )
         .unwrap();
-        db.replace_segments("uuid-b", "m", &[seg(0, "امروز درباره موسیقی حرف می‌زنیم")])
-            .unwrap();
+        db.replace_segments(
+            "uuid-b",
+            "m",
+            None,
+            &[seg(0, "امروز درباره موسیقی حرف می‌زنیم")],
+        )
+        .unwrap();
         db.save_analysis(
             "uuid-a",
             &Analysis {
@@ -1413,7 +1420,7 @@ mod tests {
         db.insert_recording(&rec("x", "long")).unwrap();
         let line = "کلمه ".repeat(400);
         let segs: Vec<Segment> = (0..200).map(|i| seg(i, &line)).collect();
-        db.replace_segments("x", "m", &segs).unwrap();
+        db.replace_segments("x", "m", None, &segs).unwrap();
         let mut t = ToolBox::new(Scope::Recording("x".into()), false);
         let out = t.run(&db, &call("read_transcript", json!({})), vec![]);
         assert!(out.len() <= WINDOW_CHARS + 200);
@@ -1607,7 +1614,7 @@ mod tests {
         let mut db = Db::open_in_memory().unwrap();
         db.insert_recording(&rec("x", "long")).unwrap();
         let segs: Vec<Segment> = (0..200).map(|i| seg(i, &"کلمه ".repeat(400))).collect();
-        db.replace_segments("x", "m", &segs).unwrap();
+        db.replace_segments("x", "m", None, &segs).unwrap();
         let mut t = ToolBox::new(Scope::Recording("x".into()), true);
         t.fit_window(8_000);
         let out = t.run(&db, &call("read_transcript", json!({})), vec![]);
@@ -1649,7 +1656,7 @@ mod tests {
         let mut segs = db.segments("uuid-a").unwrap();
         segs[0].text = "یک\nدو".into();
         let mut db = db;
-        db.replace_segments("uuid-a", "m", &segs).unwrap();
+        db.replace_segments("uuid-a", "m", None, &segs).unwrap();
         let out = t.run(&db, &read, vec![]);
         assert!(out.contains("[0] (0:00) یک دو\n[1]"), "{out}");
     }
@@ -1660,6 +1667,7 @@ mod tests {
         db.replace_segments(
             "uuid-a",
             "m",
+            None,
             &[seg(0, &"ش".repeat(40_000)), seg(1, "next")],
         )
         .unwrap();
@@ -1670,7 +1678,7 @@ mod tests {
         assert!(out.contains("…\n"));
         assert!(!out.contains("……"));
         assert!(out.contains("Continue with read_transcript_section from 1."));
-        db.replace_segments("uuid-a", "m", &[seg(0, &"ش".repeat(40_000))])
+        db.replace_segments("uuid-a", "m", None, &[seg(0, &"ش".repeat(40_000))])
             .unwrap();
         let out = t.run(&db, &call("read_transcript", json!({})), vec![]);
         assert!(out.ends_with("(End of the transcript.)"));

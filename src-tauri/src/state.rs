@@ -104,11 +104,15 @@ pub struct AppState {
     pub llm_models: tokio::sync::Mutex<Option<Vec<wwta_core::types::LlmModelInfo>>>,
 }
 
-pub fn load_settings(path: &Path) -> Settings {
-    std::fs::read(path)
+/// Load settings; `earlier_install` marks an install from a build before languages (see
+/// `Settings::from_stored`).
+pub fn load_settings(path: &Path, earlier_install: bool) -> Settings {
+    let json = std::fs::read(path)
         .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    // A file that exists but can't be read is corrupt: don't guess a Persian-only past from
+    // the library, start from the defaults (only a missing file means an old install).
+    Settings::from_stored(json, earlier_install && !path.exists())
 }
 
 pub fn store_settings(path: &Path, s: &Settings) -> Result<()> {

@@ -1486,7 +1486,7 @@ mod tests {
             let segs: Vec<Segment> = (0..plan.len())
                 .map(|i| seg(i as u32, i as f64 * 4.0, i as f64 * 4.0 + 3.5))
                 .collect();
-            db.replace_segments(rid, "m", &segs).unwrap();
+            db.replace_segments(rid, "m", None, &segs).unwrap();
             let ws: Vec<SpeakerWindow> = plan
                 .iter()
                 .enumerate()
@@ -1633,7 +1633,7 @@ mod tests {
             seg(2, 8.0, 15.4),
             seg(3, 16.0, 19.0),
         ];
-        db.replace_segments("a", "m2", &segs).unwrap();
+        db.replace_segments("a", "m2", None, &segs).unwrap();
         assert_eq!(labels(&db, "a"), [Some(0), Some(1), Some(0), Some(0)]);
         // only the uncovered parts are embedded again
         let stored = db.speaker_windows("a").unwrap();

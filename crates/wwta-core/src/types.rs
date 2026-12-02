@@ -5,8 +5,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EngineKind {
+    /// whisper.cpp (GPU through Vulkan/Metal, or CPU)
     Whisper,
-    Shenava,
+    /// sherpa-onnx (CPU)
+    #[serde(alias = "shenava")]
+    Onnx,
     /// Voice embeddings for speaker detection (not a speech recognizer).
     Speakers,
 }
@@ -38,7 +41,15 @@ pub struct ModelInfo {
     pub engine: EngineKind,
     pub description: String,
     pub license: String,
+    /// Attribution or terms worth knowing (e.g. CC-BY credit).
+    pub license_note: Option<String>,
     pub recommended_for: String,
+    /// Parameter count, e.g. "600M".
+    pub params: String,
+    /// Supported languages; ones with a published error rate first.
+    pub languages: Vec<ModelLanguage>,
+    /// Can run on a GPU (whisper.cpp); otherwise CPU only.
+    pub gpu: bool,
     pub download_bytes: u64,
     pub disk_bytes: u64,
     pub homepage: String,
@@ -47,6 +58,17 @@ pub struct ModelInfo {
     pub install_dir: String,
     pub manual_files: Vec<ManualFile>,
     pub manual_instructions: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelLanguage {
+    /// ISO 639-1 code ("yue" for Cantonese).
+    pub code: String,
+    /// Word error rate in percent (character error rate for Chinese and Japanese).
+    pub error_rate: Option<f32>,
+    /// Test set the error rate comes from, e.g. "FLEURS".
+    pub benchmark: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +141,9 @@ pub struct Recording {
     pub updated_at: String,
     pub status: RecordingStatus,
     pub model_id: Option<String>,
+    /// Language the transcript was made in (ISO 639-1), when known.
+    #[serde(default)]
+    pub language: Option<String>,
     pub error: Option<String>,
     pub segment_count: u32,
     pub has_analysis: bool,
@@ -538,6 +563,9 @@ pub struct Settings {
     pub embedding_model: String,
     /// "auto" | "en" | "fa"
     pub ai_language: String,
+    /// Language the user transcribes in (ISO 639-1, or "auto"); filters and ranks models.
+    pub transcription_language: String,
+    /// Empty: the best installed model for `transcription_language`.
     pub default_model_id: String,
     pub use_gpu: bool,
     pub threads: u32,
@@ -571,7 +599,8 @@ impl Default for Settings {
             llm_effort: "default".into(),
             embedding_model: "baai/bge-m3".into(),
             ai_language: "auto".into(),
-            default_model_id: "shenava-koochik".into(),
+            transcription_language: "en".into(),
+            default_model_id: String::new(),
             use_gpu: true,
             threads: 0,
             copy_into_library: true,
@@ -591,6 +620,32 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// Settings from the stored `settings.json` (None: no file). Builds before languages only
+    /// transcribed Persian, so their users stay on Persian with the model that was the implicit
+    /// default then. That covers files without `transcriptionLanguage`, and installs from those
+    /// builds that never saved settings (`earlier_install`: they have recordings or a Persian
+    /// model installed).
+    pub fn from_stored(json: Option<serde_json::Value>, earlier_install: bool) -> Self {
+        let mut s: Settings = json
+            .clone()
+            .and_then(|j| serde_json::from_value(j).ok())
+            .unwrap_or_default();
+        let has = |key: &str| json.as_ref().is_some_and(|j| j.get(key).is_some());
+        let from_persian_build = match &json {
+            Some(_) => !has("transcriptionLanguage"),
+            None => earlier_install,
+        };
+        if from_persian_build {
+            s.transcription_language = "fa".into();
+            if !has("defaultModelId") {
+                s.default_model_id = "shenava-koochik".into();
+            }
+        }
+        s
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuDevice {
@@ -603,7 +658,7 @@ pub struct GpuDevice {
 #[serde(rename_all = "camelCase")]
 pub struct Engines {
     pub whisper: bool,
-    pub shenava: bool,
+    pub onnx: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -667,4 +722,36 @@ pub struct LlmStreamEvent {
 
 pub fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn new_installs_start_in_english() {
+        let s = Settings::from_stored(None, false);
+        assert_eq!(s.transcription_language, "en");
+        assert_eq!(s.default_model_id, "");
+    }
+
+    #[test]
+    fn persian_builds_stay_persian() {
+        let lang_and_model =
+            |s: &Settings| (s.transcription_language.clone(), s.default_model_id.clone());
+        // a settings file from before languages
+        let s = Settings::from_stored(Some(json!({ "useGpu": false })), false);
+        assert_eq!(lang_and_model(&s), ("fa".into(), "shenava-koochik".into()));
+        assert!(!s.use_gpu);
+        // ...with a default the user picked
+        let s = Settings::from_stored(Some(json!({ "defaultModelId": "taraneh-wlarge" })), true);
+        assert_eq!(lang_and_model(&s), ("fa".into(), "taraneh-wlarge".into()));
+        // an earlier install that never saved settings
+        let s = Settings::from_stored(None, true);
+        assert_eq!(lang_and_model(&s), ("fa".into(), "shenava-koochik".into()));
+        // current settings are taken as they are
+        let s = Settings::from_stored(Some(json!({ "transcriptionLanguage": "de" })), true);
+        assert_eq!(lang_and_model(&s), ("de".into(), String::new()));
+    }
 }

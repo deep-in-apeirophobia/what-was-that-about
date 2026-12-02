@@ -17,6 +17,7 @@ import type {
   ExportPreview,
   FixProgress,
   FixSummary,
+  HardwareReport,
   LlmModelInfo,
   LlmStreamEvent,
   ModelInfo,
@@ -115,6 +116,10 @@ export const api = {
 
   // ---- speech models
   listModels: () => invoke<ModelInfo[]>("list_models"),
+  /** Hardware summary and per-model speed estimates (runs a short CPU benchmark once). */
+  getHardwareReport: () => invoke<HardwareReport>("get_hardware_report"),
+  /** Share the hardware profile with usage statistics (no-op when they're off; once per version). */
+  sendHardwareProfile: () => invoke<void>("send_hardware_profile"),
   /** Starts a background install (download + conversion). Progress via `model://progress`. */
   installModel: (modelId: string) => invoke<void>("install_model", { modelId }),
   cancelModelInstall: (modelId: string) => invoke<void>("cancel_model_install", { modelId }),
@@ -153,6 +158,9 @@ export const api = {
   exportTranscript: (id: string, format: ExportFormat, path: string, options: ExportOptions) =>
     invoke<void>("export_transcript", { id, format, path, options }),
   /** What an export would contain, cut to its first `limit` segments. */
+  /** A character the PDF font can't show, when a PDF with these options would be mostly
+   *  unreadable (the PDF export refuses then); null when PDF works. */
+  pdfUnsupported: (id: string, options: ExportOptions) => invoke<string | null>("pdf_unsupported", { id, options }),
   previewExport: (id: string, format: ExportFormat, options: ExportOptions, limit: number) =>
     invoke<ExportPreview>("preview_export", { id, format, options, limit }),
 

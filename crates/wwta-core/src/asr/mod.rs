@@ -1,7 +1,7 @@
-//! Speech recognition pipeline: Silero VAD -> engine (Shenava via sherpa-onnx, Whisper via
-//! whisper.cpp) -> post-processing (Persian digits, sentence splitting, ids).
+//! Speech recognition pipeline: Silero VAD -> engine (sherpa-onnx models on the CPU, Whisper
+//! models through whisper.cpp) -> post-processing (Persian digits, sentence splitting, ids).
 
-pub mod shenava;
+pub mod sherpa;
 pub mod speaker;
 pub mod vad;
 pub mod whisper;
@@ -20,8 +20,10 @@ pub struct TranscribeOptions {
     /// 0 = automatic
     pub threads: i32,
     pub use_gpu: bool,
+    /// Write spoken Persian numbers as digits (only applies to Persian transcripts).
     pub persian_digits: bool,
     pub precise_word_timings: bool,
+    /// ISO 639-1 code to decode in, or "auto" (multilingual Whisper models detect it).
     pub language: String,
 }
 
@@ -77,26 +79,22 @@ pub trait Engine: Send {
 
     /// Human readable description of where it runs (e.g. "Vulkan: NVIDIA RTX 3070").
     fn device(&self) -> String;
+
+    /// Language the last transcription detected, for engines that detect one.
+    fn detected_language(&self) -> Option<String> {
+        None
+    }
 }
 
+/// Load an installed model. `model_file` is the manifest's main file; `opts.language` is
+/// used by models that take a language when loading (Cohere Transcribe).
 pub fn load_engine(
     spec: &ModelSpec,
     model_file: &Path,
     opts: &TranscribeOptions,
 ) -> Result<Box<dyn Engine>> {
-    match spec.kind {
-        ModelKind::SherpaNemoCtc => {
-            let tokens = model_file.with_file_name("tokens.txt");
-            Ok(Box::new(shenava::Shenava::load(
-                model_file,
-                &tokens,
-                effective_threads(opts.threads),
-            )?))
-        }
-        ModelKind::SpeakerEmbedding => {
-            bail!("{} is a speaker model, not a speech recognizer", spec.name)
-        }
-        ModelKind::WhisperHf => Ok(Box::new(whisper::Whisper::load(
+    if spec.kind.is_whisper() {
+        return Ok(Box::new(whisper::Whisper::load(
             model_file,
             opts.use_gpu,
             if opts.precise_word_timings {
@@ -104,8 +102,25 @@ pub fn load_engine(
             } else {
                 &[]
             },
-        )?)),
+            spec.multilingual(),
+            // Taraneh is fine-tuned without prompts; stock models need one for punctuation
+            spec.kind == ModelKind::WhisperGgml,
+        )?));
     }
+    let dir = model_file
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("invalid model path"))?;
+    Ok(Box::new(sherpa::Sherpa::load(
+        spec,
+        dir,
+        spec.decode_language(&opts.language),
+        effective_threads(opts.threads),
+    )?))
+}
+
+/// Whether the loaded engine depends on the language (it's fixed when the model loads).
+pub fn language_bound(spec: &ModelSpec) -> bool {
+    spec.kind == ModelKind::SherpaCohere
 }
 
 /// Run the full pipeline on 16 kHz mono audio.
@@ -126,7 +141,7 @@ pub fn transcribe(
     if regions.is_empty() {
         return Ok(vec![]);
     }
-    let digits = opts.persian_digits;
+    let digits = opts.persian_digits && opts.language == "fa";
     let post = |mut segs: Vec<Segment>| -> Vec<Segment> {
         if digits {
             for s in &mut segs {

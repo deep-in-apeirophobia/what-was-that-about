@@ -13,6 +13,7 @@ const base: Settings = {
   llmEffort: "default",
   embeddingModel: "baai/bge-m3",
   aiLanguage: "auto",
+  transcriptionLanguage: "en",
   defaultModelId: "taraneh-wlarge",
   useGpu: true,
   threads: 0,

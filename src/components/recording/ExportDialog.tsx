@@ -156,7 +156,24 @@ function runsDir(runs: ExportRun[], fallback: "rtl" | "ltr"): "rtl" | "ltr" {
 
 export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetail; open: boolean; onClose: () => void }) {
   const { recording } = detail;
-  const [{ format, options }, setSaved] = useState<Saved>(loadSaved);
+  const [{ format: savedFormat, options }, setSaved] = useState<Saved>(loadSaved);
+  // Whether PDF works for what a PDF with the chosen options would contain: asked from the
+  // export itself, so the dialog never offers a PDF the export would refuse.
+  const pdfOptionsKey = JSON.stringify(effectiveOptions("pdf", options, detail));
+  const [pdfBlocked, setPdfBlocked] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    api
+      .pdfUnsupported(recording.id, JSON.parse(pdfOptionsKey) as ExportOptions)
+      .then((c) => live && setPdfBlocked(c ? "Not for this script yet; use Word" : null))
+      .catch(() => live && setPdfBlocked(null));
+    return () => {
+      live = false;
+    };
+  }, [open, recording.id, pdfOptionsKey, detail.segments, detail.speakers, detail.notes, detail.analysis]);
+  // a saved PDF choice falls back to Word for a transcript PDF can't show (without changing it)
+  const format: ExportFormat = savedFormat === "pdf" && pdfBlocked ? "docx" : savedFormat;
   const [preview, setPreview] = useState<ExportPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -228,8 +245,9 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
               const step = ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 } as Record<string, number>)[e.key];
               if (!step) return;
               e.preventDefault();
-              const i = FORMATS.findIndex((f) => f.format === format);
-              const next = FORMATS[(i + step + FORMATS.length) % FORMATS.length].format;
+              const usable = FORMATS.filter((f) => !(f.format === "pdf" && pdfBlocked));
+              const i = usable.findIndex((f) => f.format === format);
+              const next = usable[(i + step + usable.length) % usable.length].format;
               update({ format: next });
               e.currentTarget.querySelector<HTMLElement>(`[data-format="${next}"]`)?.focus();
             }}
@@ -248,8 +266,9 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
                       // only the selected format is in the tab order
                       tabIndex={format === f.format ? 0 : -1}
                       onClick={() => update({ format: f.format })}
+                      disabled={f.format === "pdf" && !!pdfBlocked}
                       className={clsx(
-                        "flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors [&_svg]:size-4 [&_svg]:shrink-0",
+                        "flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
                         format === f.format ? "bg-accent/10 text-fg ring-1 ring-accent/40" : "text-muted hover:bg-hover hover:text-fg",
                       )}
                     >
@@ -259,7 +278,9 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
                           <span className="text-[13px] font-medium text-fg">{f.label}</span>
                           <span className="text-[11px] text-faint">.{f.format}</span>
                         </span>
-                        <span className="block truncate text-[11.5px] text-muted">{f.hint}</span>
+                        <span className="block truncate text-[11.5px] text-muted">
+                          {f.format === "pdf" && pdfBlocked ? pdfBlocked : f.hint}
+                        </span>
                       </span>
                     </button>
                   ))}

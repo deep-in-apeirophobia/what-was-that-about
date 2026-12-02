@@ -17,6 +17,7 @@ import {
   useBackendEvents,
   useFileDrop,
   useGlobalShortcuts,
+  useHardwareProfile,
   useInitialLoad,
   useTheme,
 } from "./hooks/useAppEffects";
@@ -43,6 +44,7 @@ function CurrentView() {
 
 export default function App() {
   useInitialLoad();
+  useHardwareProfile();
   useBackendEvents();
   useTheme();
   useFileDrop();
