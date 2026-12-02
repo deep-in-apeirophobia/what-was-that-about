@@ -1298,18 +1298,18 @@ pub fn fix_batches(segs: &[Segment]) -> Vec<std::ops::Range<usize>> {
 /// applied elsewhere they would damage the text (Arabic uses ي ك, which Persian rewrites).
 fn fix_system(language: &str) -> String {
     let specific = match language {
-        "fa" => "    - words wrongly split or joined, missing or wrong half-spaces (ZWNJ, e.g. می\u{200c}شود), spelling mistakes\n\
+        "fa" => "- words wrongly split or joined, missing or wrong half-spaces (ZWNJ, e.g. می\u{200c}شود), spelling mistakes\n\
                  - Arabic letter forms (ي ك) instead of Persian (ی ک)\n\
                  - missing or wrong punctuation (، . ؟ !)\n"
             .to_string(),
-        "zh" | "ja" | "yue" => "    - wrong characters that sound alike, spelling mistakes\n\
+        "zh" | "ja" | "yue" => "- wrong characters that sound alike, spelling mistakes\n\
                  - missing or wrong punctuation (full-width: ，。？！); never add spaces between words\n"
             .to_string(),
-        "ar" => "    - words wrongly split or joined, spelling mistakes; keep Arabic letter forms (ي ك ة) and \
+        "ar" => "- words wrongly split or joined, spelling mistakes; keep Arabic letter forms (ي ك ة) and \
                  don't add diacritics the transcript doesn't have\n\
                  - missing or wrong punctuation (، . ؟ !)\n"
             .to_string(),
-        _ => "    - words wrongly split or joined, spelling mistakes\n\
+        _ => "- words wrongly split or joined, spelling mistakes\n\
                  - missing or wrong punctuation and capitalization\n"
             .to_string(),
     };
@@ -1784,6 +1784,8 @@ mod tests {
         assert!(fix_system("zh").contains("never add spaces"));
         let en = fix_system("en");
         assert!(en.contains("an English audio recording") && !en.contains("ZWNJ"));
+        // rules line up with the shared ones (no stray indentation)
+        assert!(en.contains("one that sounds similar)\n- words wrongly split"));
         // recordings from before languages were Persian
         assert_eq!(transcript_language(None), "fa");
         assert_eq!(transcript_language(Some("de")), "de");

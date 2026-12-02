@@ -146,6 +146,7 @@ pub fn setup(s: &wwta_core::types::Settings) -> wwta_core::hardware::Setup {
     wwta_core::hardware::Setup {
         use_gpu: s.use_gpu,
         threads: s.threads,
+        skip_alignment: !s.precise_word_timings,
     }
 }
 

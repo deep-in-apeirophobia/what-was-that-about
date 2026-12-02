@@ -43,8 +43,8 @@ export const useSettings = create<SettingsState>((set, get) => ({
       if (saved) {
         // Only adopt the server copy if nothing changed locally in the meantime.
         if (get().settings === toSave) set({ settings: saved });
-        // Estimates depend on whether the GPU may be used and on the CPU threads.
-        if ("useGpu" in partial || "threads" in partial) void useHardware.getState().load();
+        // Estimates depend on whether the GPU may be used, the CPU threads and word alignment.
+        if ("useGpu" in partial || "threads" in partial || "preciseWordTimings" in partial) void useHardware.getState().load();
         return true;
       }
       const revert: Partial<Settings> = {};

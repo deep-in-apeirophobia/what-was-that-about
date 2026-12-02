@@ -681,7 +681,7 @@ fn run_job(
             crate::sysinfo::record_speed(
                 &state.paths.data,
                 spec.id,
-                &crate::sysinfo::setup(&settings).speed_key(device_kind(&device)),
+                &crate::sysinfo::setup(&settings).speed_key(&spec, device_kind(&device)),
                 (secs / took) as f32,
             );
         }

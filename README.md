@@ -34,13 +34,14 @@ estimated (see below), then measured from your own transcriptions.
 | [Parakeet Japanese](https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja) (NVIDIA) | Japanese | CPU | 656 MB | CC-BY-4.0 |
 | [Kotoba-Whisper v2.0](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0) | Japanese | GPU (or CPU, slowly) | 538 MB | Apache-2.0 |
 | [Whisper large-v3 turbo](https://huggingface.co/openai/whisper-large-v3-turbo) (OpenAI) | 99 languages | GPU (or CPU, slowly) | 874 MB | MIT |
-| [Whisper large-v3](https://huggingface.co/openai/whisper-large-v3) (OpenAI) | 99 languages | GPU (or CPU, slowly) | 1.1 GB | MIT |
+| [Whisper large-v3](https://huggingface.co/openai/whisper-large-v3) (OpenAI) | 99 languages | GPU (or CPU, slowly) | 1.1 GB | MIT (Apache-2.0 on its HF card) |
 | [Taraneh-WLarge](https://huggingface.co/areffarhadi/Taraneh-WLarge) | Persian | GPU (or CPU, slowly) | 6.2 GB → 1.7 GB on disk | MIT |
 | [Shenava Koochik v1.0](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0) | Persian | CPU | 459 MB | Apache-2.0 |
 
 All of them may be used commercially. CPU models run through
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) as int8 ONNX exports made by the sherpa-onnx
-project (the FastConformer Arabic export is a community one); GPU models run through whisper.cpp
+project (the FastConformer Arabic export is a community one whose repository declares no licence of
+its own; NVIDIA's CC-BY-4.0 still covers the weights); GPU models run through whisper.cpp
 with **Vulkan** (Windows/Linux, any modern GPU) or **Metal** (macOS). CC-BY-4.0 models are
 NVIDIA's (or Moondream's) work, converted to ONNX and quantized; the model cards in the app say
 so, and neither NVIDIA nor Moondream endorses this app. Every file is downloaded from a pinned

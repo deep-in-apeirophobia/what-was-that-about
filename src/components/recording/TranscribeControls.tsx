@@ -89,7 +89,7 @@ export function TranscribeButton({
         title={model ? `Transcribe with ${model.name}` : `None of the installed models handles ${languageName(language)}`}
       >
         {needsModel ? (
-          `Install a ${languageName(language)} model`
+          `Install a model for ${languageName(language)}`
         ) : (
           <>
             {again ? "Re-transcribe" : "Transcribe"}

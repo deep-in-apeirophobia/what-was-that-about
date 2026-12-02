@@ -308,16 +308,24 @@ pub struct Setup {
     pub use_gpu: bool,
     /// CPU threads (0: automatic, which the benchmark measures).
     pub threads: u32,
+    /// "Precise word timings" is off: Whisper models skip DTW alignment (and can use flash
+    /// attention), so they run at a different speed.
+    pub skip_alignment: bool,
 }
 
 impl Setup {
-    /// Key measured speeds are stored under: the device, plus the thread count when it isn't
-    /// automatic (a speed measured with 2 threads says little about 15).
-    pub fn speed_key(&self, device: &str) -> String {
-        match (device, self.threads) {
+    /// Key measured speeds of `spec` are stored under: the device, plus the thread count when
+    /// it isn't automatic (a speed measured with 2 threads says little about 15), plus "-nodtw"
+    /// for a Whisper model with word alignment turned off.
+    pub fn speed_key(&self, spec: &ModelSpec, device: &str) -> String {
+        let mut key = match (device, self.threads) {
             ("cpu", t) if t > 0 => format!("cpu-{t}t"),
             (d, _) => d.to_string(),
+        };
+        if self.skip_alignment && spec.kind.is_whisper() && !spec.alignment_heads.is_empty() {
+            key.push_str("-nodtw");
         }
+        key
     }
 }
 
@@ -373,13 +381,14 @@ pub fn estimate(
         }
         None => ("cpu", cpu_speed),
     };
-    let measured = measured(&setup.speed_key(device));
+    let measured = measured(&setup.speed_key(spec, device));
     let is_measured = measured.is_some();
     if let Some(m) = measured {
         speed = m;
     }
     let ram_needed = perf.mem_bytes + 1_000_000_000;
-    let fit = if device == "cpu" && hw.ram_bytes > 0 && hw.ram_bytes < ram_needed {
+    // a model that has already run here evidently fits
+    let fit = if device == "cpu" && !is_measured && hw.ram_bytes > 0 && hw.ram_bytes < ram_needed {
         note = Some(format!(
             "Needs about {:.0} GB of memory",
             (ram_needed as f64 / GB).ceil()
@@ -488,6 +497,7 @@ mod tests {
             Setup {
                 use_gpu: true,
                 threads: 0,
+                skip_alignment: false,
             },
             None,
             |_| None,
@@ -501,6 +511,7 @@ mod tests {
             Setup {
                 use_gpu: false,
                 threads: 0,
+                skip_alignment: false,
             },
             None,
             |_| None,
@@ -513,6 +524,7 @@ mod tests {
             Setup {
                 use_gpu: false,
                 threads: 0,
+                skip_alignment: false,
             },
             None,
             |d| (d == "cpu").then_some(1.4),
@@ -529,6 +541,7 @@ mod tests {
             Setup {
                 use_gpu: true,
                 threads: 0,
+                skip_alignment: false,
             },
             None,
             |_| None,
@@ -547,7 +560,8 @@ mod tests {
                 &none,
                 Setup {
                     use_gpu: true,
-                    threads: 0
+                    threads: 0,
+                    skip_alignment: false
                 },
                 None,
                 |_| None
@@ -561,13 +575,30 @@ mod tests {
             ..none.clone()
         };
         let shenava = crate::models::spec("shenava-koochik").unwrap();
+        // ...unless it has already run here
         assert_eq!(
             estimate(
                 &shenava,
                 &tiny,
                 Setup {
                     use_gpu: true,
-                    threads: 0
+                    threads: 0,
+                    skip_alignment: false
+                },
+                None,
+                |_| Some(20.0)
+            )
+            .fit,
+            Fit::Fast
+        );
+        assert_eq!(
+            estimate(
+                &shenava,
+                &tiny,
+                Setup {
+                    use_gpu: true,
+                    threads: 0,
+                    skip_alignment: false
                 },
                 None,
                 |_| None
@@ -586,6 +617,7 @@ mod tests {
             Setup {
                 use_gpu: true,
                 threads: 0,
+                skip_alignment: false,
             },
             None,
             |_| None,
@@ -597,6 +629,7 @@ mod tests {
             Setup {
                 use_gpu: true,
                 threads: 0,
+                skip_alignment: false,
             },
             None,
             |_| None,
@@ -608,10 +641,18 @@ mod tests {
         let few = Setup {
             use_gpu: false,
             threads: 5,
+            skip_alignment: false,
         };
         let c = estimate(&shenava, &reference(), few, None, |_| None).speed;
         assert!((a / c - 3.0).abs() < 0.2, "{a} {c}");
-        assert_eq!(few.speed_key("cpu"), "cpu-5t");
+        assert_eq!(few.speed_key(&shenava, "cpu"), "cpu-5t");
+        // word alignment off: Whisper models (with alignment heads) measure separately
+        let fast = Setup {
+            skip_alignment: true,
+            ..few
+        };
+        assert_eq!(fast.speed_key(&taraneh, "cpu"), "cpu-5t-nodtw");
+        assert_eq!(fast.speed_key(&shenava, "cpu"), "cpu-5t");
         let m = estimate(&shenava, &reference(), few, None, |k| {
             (k == "cpu-5t").then_some(4.0)
         });
@@ -624,6 +665,7 @@ mod tests {
         let on = Setup {
             use_gpu: true,
             threads: 0,
+            skip_alignment: false,
         };
         assert_eq!(
             estimate(&taraneh, &gpu4, on, Some(1_660_000_000), |_| None).device,

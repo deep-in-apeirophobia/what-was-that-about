@@ -99,7 +99,10 @@ function ModelStep({ onNext }: { onNext: () => void }) {
 
   const startInstall = async () => {
     if (!selected) return;
-    if (settings && settings.defaultModelId !== selected.id) void patch({ defaultModelId: selected.id });
+    // Picking the recommendation leaves "Automatic" on, so a better model installed later is used;
+    // another pick becomes the default.
+    const defaultModelId = selected.id === recommendedId ? "" : selected.id;
+    if (settings && settings.defaultModelId !== defaultModelId) void patch({ defaultModelId });
     await install(selected.id);
   };
 
@@ -263,8 +266,9 @@ function TelemetryNotice() {
   return (
     <div className="flex items-start gap-3 rounded-lg border border-line bg-sunken/50 p-3 text-left">
       <p className="flex-1 text-[12px] leading-relaxed text-muted">
-        The app sends anonymous usage statistics and crash reports to help improve it — never recordings,
-        transcripts, notes, names or keys. You can change this anytime in Settings → Privacy.
+        The app sends anonymous usage statistics and crash reports to help improve it, including this computer's CPU,
+        memory and GPU and how fast each speech model runs on it — never recordings, transcripts, notes, names or keys.
+        You can change this anytime in Settings → Privacy.
       </p>
       <Switch
         label="Share anonymous usage statistics and crash reports"

@@ -367,7 +367,7 @@ pub fn catalog() -> Vec<ModelSpec> {
                 for German, Dutch, Japanese and Arabic dialects, at about a third of the speed. Needs a \
                 GPU to be practical.",
             license: "MIT",
-            license_note: None,
+            license_note: Some("OpenAI releases Whisper under MIT; the large-v3 card on Hugging Face says Apache-2.0. Both allow commercial use."),
             recommended_for: "99 languages · accuracy · GPU",
             homepage: "https://huggingface.co/openai/whisper-large-v3",
             params: "1.55B",
@@ -440,7 +440,7 @@ pub fn catalog() -> Vec<ModelSpec> {
             description: "NVIDIA's small Modern Standard Arabic model with punctuation. Fast on any \
                 CPU; much weaker on dialects (try Cohere Transcribe or Whisper large-v3 for those).",
             license: "CC-BY-4.0",
-            license_note: Some("By NVIDIA (stt_ar_fastconformer_hybrid_large_pc_v1.0), converted to ONNX and quantized to int8 by a community export (vladadu). NVIDIA does not endorse this app."),
+            license_note: Some("By NVIDIA (stt_ar_fastconformer_hybrid_large_pc_v1.0, CC-BY-4.0), converted to ONNX and quantized to int8 by a community export (vladadu/stt-ar-fastconformer-sherpa-onnx) that declares no licence of its own; the weights remain under NVIDIA's CC-BY-4.0. NVIDIA does not endorse this app."),
             recommended_for: "Arabic (MSA) · CPU · fast",
             homepage: "https://huggingface.co/nvidia/stt_ar_fastconformer_hybrid_large_pc_v1.0",
             params: "115M",
