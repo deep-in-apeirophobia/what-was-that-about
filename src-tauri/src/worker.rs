@@ -387,9 +387,14 @@ pub fn default_model(state: &AppState) -> Option<&'static str> {
     )
 }
 
-fn load(spec: &ModelSpec, file: &Path, opts: &TranscribeOptions) -> Result<LoadedEngine> {
-    // before loading: a default change while it loads must leave this engine stale
-    let defaults_rev = DEFAULTS_REV.load(Ordering::Relaxed);
+/// `defaults_rev`: `DEFAULTS_REV` read before the model was chosen, so a default change while
+/// the audio decodes or the model loads leaves this engine stale.
+fn load(
+    spec: &ModelSpec,
+    file: &Path,
+    opts: &TranscribeOptions,
+    defaults_rev: u64,
+) -> Result<LoadedEngine> {
     let engine = asr::load_engine(spec, file, opts)?;
     log::info!("loaded {} on {}", spec.name, engine.device());
     Ok(LoadedEngine {
@@ -429,6 +434,8 @@ pub fn transcribe_clip(
     cancel: &Arc<AtomicBool>,
 ) -> Result<(String, &'static str)> {
     let state = app.state::<AppState>();
+    // before reading the settings the model is chosen from
+    let defaults_rev = DEFAULTS_REV.load(Ordering::Relaxed);
     let settings = state.settings();
     let language = settings.transcription_language.clone();
     let installed: Vec<(ModelSpec, std::path::PathBuf)> = models::catalog()
@@ -477,7 +484,7 @@ pub fn transcribe_clip(
         Err(TryLockError::WouldBlock) => {
             let (spec, file) = pick(true).ok_or_else(no_model)?;
             let opts = transcribe_options(&settings, spec, &language);
-            return run(&mut load(spec, file, &opts)?, &opts);
+            return run(&mut load(spec, file, &opts, defaults_rev)?, &opts);
         }
     };
     // A loaded model that handles the language is reused (it may be one picked from the
@@ -499,7 +506,7 @@ pub fn transcribe_clip(
     let key = engine_key(spec, file, &opts);
     if cache.as_ref().map(|c| c.key != key).unwrap_or(true) {
         *cache = None;
-        *cache = Some(load(spec, file, &opts)?);
+        *cache = Some(load(spec, file, &opts, defaults_rev)?);
     }
     run(cache.as_mut().unwrap(), &opts)
 }
@@ -535,6 +542,8 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                     speakers_finished(&app, &job.recording_id, &cancel, result);
                     continue;
                 }
+                // before choosing: a default change from here on makes this job's engine stale
+                let defaults_rev = DEFAULTS_REV.load(Ordering::Relaxed);
                 let model_id = job
                     .model_id
                     .clone()
@@ -545,7 +554,7 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                         Ok(g) => g,
                         Err(p) => p.into_inner(),
                     };
-                    run_job(&app, &job, &model_id, &cancel, &mut cache)
+                    run_job(&app, &job, &model_id, defaults_rev, &cancel, &mut cache)
                 };
                 *state.worker.current.lock().unwrap() = None;
                 let id = &job.recording_id;
@@ -614,6 +623,7 @@ fn run_job(
     app: &AppHandle,
     job: &Job,
     model_id: &str,
+    defaults_rev: u64,
     cancel: &Arc<AtomicBool>,
     cache: &mut CachedEngine,
 ) -> Result<()> {
@@ -661,12 +671,12 @@ fn run_job(
             Some(format!("Loading {}…", spec.name)),
             vec![],
         );
-        *cache = Some(load(&spec, &model_file, &opts)?);
+        *cache = Some(load(&spec, &model_file, &opts, defaults_rev)?);
         model_load_ms = Some(load_started.elapsed().as_millis() as u64);
     } else if let Some(c) = cache.as_mut() {
         // reused for this job, which chose it under the current defaults (as the default or a
         // pick from the Transcribe menu), so it's current for voice messages again
-        c.defaults_rev = DEFAULTS_REV.load(Ordering::Relaxed);
+        c.defaults_rev = defaults_rev;
     }
     let engine = &mut cache.as_mut().unwrap().engine;
     let device = engine.device();

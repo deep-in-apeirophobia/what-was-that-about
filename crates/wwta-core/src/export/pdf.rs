@@ -508,8 +508,7 @@ fn doc_texts(doc: &Doc) -> impl Iterator<Item = &str> {
 }
 
 /// Scripts the bundled font (Vazirmatn: Persian, Arabic, Latin) lacks entirely: a transcript
-/// in one of them would be unreadable as a PDF. Keep in sync with `PDF_UNSUPPORTED` in
-/// src/components/recording/ExportDialog.tsx. Stray symbols and emoji the font lacks don't
+/// in one of them would be unreadable as a PDF. Stray symbols and emoji the font lacks don't
 /// count; they show as boxes, as before.
 fn unsupported_script(c: char) -> bool {
     matches!(c as u32,
@@ -534,8 +533,8 @@ fn unsupported_script(c: char) -> bool {
 
 /// A character of a script the bundled font can't draw (see `unsupported_script`), when such
 /// letters make up more than 5% of the document's letters: a transcript in that script. A
-/// stray "π" or foreign name shows as boxes, as before. Same rule as `formatBlocker` in
-/// src/components/recording/ExportDialog.tsx.
+/// stray "π" or foreign name shows as boxes, as before. The export dialog asks the same
+/// check through the `pdf_unsupported` command.
 pub fn unsupported_char(doc: &Doc) -> Option<char> {
     unsupported_in(doc_texts(doc))
 }
