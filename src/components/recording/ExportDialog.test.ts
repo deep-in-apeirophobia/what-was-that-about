@@ -53,9 +53,13 @@ describe("textDir", () => {
 
 describe("formatBlocker", () => {
   it("keeps PDF for scripts its font has and blocks the others", () => {
-    expect(formatBlocker("pdf", [{ text: "سلام دنیا" }, { text: "Hello, world." }])).toBeNull();
-    expect(formatBlocker("pdf", [{ text: "今天天气很好。" }])).toMatch(/Word/);
-    expect(formatBlocker("pdf", [{ text: "こんにちは" }])).toMatch(/Word/);
-    expect(formatBlocker("docx", [{ text: "今天天气很好。" }])).toBeNull();
+    expect(formatBlocker("pdf", ["سلام دنیا", "Hello, world."])).toBeNull();
+    // symbols and emoji (e.g. in AI summaries) don't block it
+    expect(formatBlocker("pdf", ["خلاصه → نکته ✓ ✅"])).toBeNull();
+    expect(formatBlocker("pdf", ["今天天气很好。"])).toMatch(/Word/);
+    expect(formatBlocker("pdf", ["こんにちは"])).toMatch(/Word/);
+    expect(formatBlocker("pdf", ["שלום"])).toMatch(/Word/);
+    expect(formatBlocker("pdf", ["नमस्ते"])).toMatch(/Word/);
+    expect(formatBlocker("docx", ["今天天气很好。"])).toBeNull();
   });
 });

@@ -41,8 +41,9 @@ const realtime = (e: ModelEstimate | null) => (e ? usable(e) && e.speed >= (e.me
  * Models for `lang`, ranked: the recommended one first, then the rest by accuracy (models
  * without a comparable score after scored ones), and models that can't run here last.
  *
- * Recommended: the most accurate model that transcribes at least as fast as real time on this
- * computer; when none does, the fastest usable one.
+ * Recommended: among scored models that keep up with real time on this computer (an estimate
+ * needs `ESTIMATE_MARGIN`), the most accurate, or the fastest of those within `ACCURACY_TIE`
+ * points of it; else the first that keeps up; when none does, the fastest usable one.
  */
 export function rankModels(models: readonly ModelInfo[], lang: string, estimates: readonly ModelEstimate[] | null): RankedModel[] {
   const est = new Map((estimates ?? []).map((e) => [e.modelId, e]));

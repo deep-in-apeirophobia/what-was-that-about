@@ -205,7 +205,7 @@ pub fn style_prompt(lang: &str) -> Option<&'static str> {
     })
 }
 
-/// Whether `text` is (part of) the style prompt for `lang`, echoed back by the model.
+/// Whether `text` is the whole style prompt for `lang`, echoed back by the model.
 pub fn is_prompt_echo(text: &str, lang: &str) -> bool {
     let Some(prompt) = style_prompt(lang) else {
         return false;
@@ -216,8 +216,8 @@ pub fn is_prompt_echo(text: &str, lang: &str) -> bool {
             .flat_map(char::to_lowercase)
             .collect()
     };
-    let t = norm(text);
-    !t.is_empty() && norm(prompt).contains(&t) && t.chars().count() >= 4
+    // Only the whole prompt counts: its parts ("Welcome", "Let's begin") are real speech too.
+    norm(text) == norm(prompt)
 }
 
 // ---- Persian inverse text normalization (port of Shenava's persian_itn.py)
@@ -623,14 +623,17 @@ mod tests {
     #[test]
     fn recognizes_an_echoed_prompt() {
         assert!(is_prompt_echo("Hello, and welcome. Let's begin.", "en"));
-        assert!(is_prompt_echo("Let's begin.", "en"));
-        assert!(is_prompt_echo("你好，欢迎大家。", "zh"));
+        assert!(is_prompt_echo("hello and welcome lets begin", "en"));
+        assert!(is_prompt_echo("你好，欢迎大家。我们开始吧。", "zh"));
+        // parts of it are ordinary speech and stay
+        assert!(!is_prompt_echo("Let's begin.", "en"));
+        assert!(!is_prompt_echo("Welcome", "en"));
+        assert!(!is_prompt_echo("こんにちは。", "ja"));
         assert!(!is_prompt_echo(
             "Hello everyone, today we talk about trains.",
             "en"
         ));
-        assert!(!is_prompt_echo("OK.", "en"));
-        assert!(!is_prompt_echo("Hello, and welcome.", "xx"));
+        assert!(!is_prompt_echo("Hello, and welcome. Let's begin.", "xx"));
     }
 
     #[test]

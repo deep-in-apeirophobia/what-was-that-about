@@ -121,12 +121,13 @@ export function effectiveOptions(
   return out;
 }
 
-/** Scripts the PDF's font (Vazirmatn: Persian, Arabic, Latin) can't draw; the export refuses them too. */
-const PDF_UNSUPPORTED = /[\u0370-\u03ff\u0400-\u04ff\u0e00-\u0eff\u1100-\u11ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
+/** Scripts the PDF's font (Vazirmatn: Persian, Arabic, Latin) lacks entirely; the export refuses
+ *  them too. Keep in sync with `unsupported_script` in crates/wwta-core/src/export/pdf.rs. */
+const PDF_UNSUPPORTED = /[\u0370-\u03ff\u0400-\u04ff\u0530-\u05ff\u0900-\u0dff\u10a0-\u10ff\u0e00-\u0eff\u1100-\u11ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
 
-/** Why `format` can't be used for this transcript, if it can't. */
-export function formatBlocker(format: ExportFormat, segments: readonly { text: string }[]): string | null {
-  if (format === "pdf" && segments.some((s) => PDF_UNSUPPORTED.test(s.text))) {
+/** Why `format` can't be used for a document with these `texts`, if it can't. */
+export function formatBlocker(format: ExportFormat, texts: readonly string[]): string | null {
+  if (format === "pdf" && texts.some((t) => PDF_UNSUPPORTED.test(t))) {
     return "Not for this script yet; use Word";
   }
   return null;
@@ -168,7 +169,18 @@ function runsDir(runs: ExportRun[], fallback: "rtl" | "ltr"): "rtl" | "ltr" {
 export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetail; open: boolean; onClose: () => void }) {
   const { recording } = detail;
   const [{ format: savedFormat, options }, setSaved] = useState<Saved>(loadSaved);
-  const pdfBlocked = useMemo(() => formatBlocker("pdf", detail.segments), [detail.segments]);
+  // everything the PDF may contain: title, transcript, speaker names, notes, AI analysis
+  const pdfBlocked = useMemo(
+    () =>
+      formatBlocker("pdf", [
+        recording.title,
+        ...detail.segments.map((s) => s.text),
+        JSON.stringify(detail.speakers),
+        JSON.stringify(detail.notes),
+        JSON.stringify(detail.analysis),
+      ]),
+    [recording.title, detail.segments, detail.speakers, detail.notes, detail.analysis],
+  );
   // a saved PDF choice falls back to Word for a transcript PDF can't show (without changing it)
   const format: ExportFormat = savedFormat === "pdf" && pdfBlocked ? "docx" : savedFormat;
   const [preview, setPreview] = useState<ExportPreview | null>(null);

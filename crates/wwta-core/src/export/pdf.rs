@@ -507,18 +507,33 @@ fn doc_texts(doc: &Doc) -> impl Iterator<Item = &str> {
         }))
 }
 
-/// A character the bundled font can't draw (Vazirmatn covers Persian, Arabic and Latin; not
-/// Chinese, Japanese, Korean, Cyrillic…), so the PDF would show empty boxes.
-pub fn unsupported_char(doc: &Doc) -> Option<char> {
-    let face = Face::from_slice(REGULAR, 0)?;
-    doc_texts(doc).flat_map(str::chars).find(|&c| {
-        !c.is_whitespace() && !c.is_control() && !is_invisible(c) && face.glyph_index(c).is_none()
-    })
+/// Scripts the bundled font (Vazirmatn: Persian, Arabic, Latin) lacks entirely: a transcript
+/// in one of them would be unreadable as a PDF. Keep in sync with `PDF_UNSUPPORTED` in
+/// src/components/recording/ExportDialog.tsx. Stray symbols and emoji the font lacks don't
+/// count; they show as boxes, as before.
+fn unsupported_script(c: char) -> bool {
+    matches!(c as u32,
+        0x0370..=0x03FF // Greek
+        | 0x0400..=0x04FF // Cyrillic
+        | 0x0530..=0x05FF // Armenian, Hebrew
+        | 0x0900..=0x0DFF // Indic scripts
+        | 0x10A0..=0x10FF // Georgian
+        | 0x0E00..=0x0EFF // Thai, Lao
+        | 0x1100..=0x11FF // Hangul jamo
+        | 0x3040..=0x30FF // kana
+        | 0x3400..=0x4DBF // Han extension A
+        | 0x4E00..=0x9FFF // Han
+        | 0xAC00..=0xD7AF // Hangul
+        | 0xF900..=0xFAFF // Han compatibility
+    )
 }
 
-/// Format characters the layout handles without a glyph (ZWNJ, direction marks…).
-fn is_invisible(c: char) -> bool {
-    matches!(c as u32, 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2069 | 0xFEFF)
+/// A character of a script the bundled font can't draw (see `unsupported_script`).
+pub fn unsupported_char(doc: &Doc) -> Option<char> {
+    let face = Face::from_slice(REGULAR, 0)?;
+    doc_texts(doc)
+        .flat_map(str::chars)
+        .find(|&c| unsupported_script(c) && face.glyph_index(c).is_none())
 }
 
 pub fn write(doc: &Doc) -> anyhow::Result<Vec<u8>> {
@@ -606,7 +621,10 @@ mod tests {
         assert_eq!(unsupported_char(&doc("سلام دنیا، hello world 123.")), None);
         assert_eq!(unsupported_char(&doc("می\u{200c}شود")), None);
         assert_eq!(unsupported_char(&doc("Hello 你好")), Some('你'));
+        // stray symbols and emoji (e.g. in AI summaries) don't block a Persian PDF
+        assert_eq!(unsupported_char(&doc("خلاصه → نکته ✓ ✅")), None);
         assert_eq!(unsupported_char(&doc("こんにちは")), Some('こ'));
+        assert_eq!(unsupported_char(&doc("שלום")), Some('ש'));
         let err = write(&doc("你好")).unwrap_err().to_string();
         assert!(err.contains("Word or Markdown"), "{err}");
     }

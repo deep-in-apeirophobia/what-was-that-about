@@ -84,6 +84,8 @@ pub fn save_settings(
     if old.default_model_id != settings.default_model_id
         || old.transcription_language != settings.transcription_language
     {
+        // an engine a running job holds now is stale for voice messages too
+        worker::defaults_changed();
         if let Ok(mut cache) = state.engine.try_lock() {
             *cache = None;
         }

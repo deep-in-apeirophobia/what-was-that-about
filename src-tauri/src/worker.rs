@@ -293,9 +293,19 @@ pub fn store_pcm(app: &AppHandle, id: &str, samples: &[f32]) -> Result<()> {
 }
 
 /// A speech engine kept loaded between jobs (large models take seconds to load).
+/// Bumped whenever the default model or transcription language changes, so an engine loaded
+/// before (e.g. by a transcription that was running then) isn't reused as if it were current.
+static DEFAULTS_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn defaults_changed() {
+    DEFAULTS_REV.fetch_add(1, Ordering::Relaxed);
+}
+
 pub struct LoadedEngine {
     /// Model and the options it was loaded with; a different key means reload.
     key: String,
+    /// `DEFAULTS_REV` when it was loaded.
+    defaults_rev: u64,
     model_id: &'static str,
     kind: EngineKind,
     engine: Box<dyn Engine>,
@@ -361,6 +371,7 @@ fn load(spec: &ModelSpec, file: &Path, opts: &TranscribeOptions) -> Result<Loade
     log::info!("loaded {} on {}", spec.name, engine.device());
     Ok(LoadedEngine {
         key: engine_key(spec, file, opts),
+        defaults_rev: DEFAULTS_REV.load(Ordering::Relaxed),
         model_id: spec.id,
         kind: spec.engine,
         engine,
@@ -447,8 +458,11 @@ pub fn transcribe_clip(
         }
     };
     // A loaded model that handles the language is reused (it may be one picked from the
-    // Transcribe menu; changing the default unloads the old one, see save_settings).
+    // Transcribe menu), unless the default changed since it was loaded.
     let loaded = cache.as_ref().and_then(|c| {
+        if c.defaults_rev != DEFAULTS_REV.load(Ordering::Relaxed) {
+            return None;
+        }
         let (spec, file) = installed.iter().find(|(m, _)| m.id == c.model_id)?;
         let opts = transcribe_options(&settings, spec, &language);
         (spec.supports(&language) && c.key == engine_key(spec, file, &opts)).then_some(opts)

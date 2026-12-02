@@ -414,7 +414,7 @@ impl Engine for Whisper {
                     w.start = w.start.clamp(t0, t1);
                     w.end = w.end.clamp(w.start, t1.max(w.start));
                 }
-                // Whisper sometimes echoes its prompt on near-silent audio: never keep that.
+                // Whisper sometimes echoes its whole prompt on near-silent audio: never keep that.
                 if self.style_prompt && is_prompt_echo(&text, &language) {
                     continue;
                 }

@@ -586,9 +586,10 @@ pub const ACCURACY_TIE: f32 = 0.5;
 /// and `rankModels` in src/lib/modelRanking.ts exactly, so the UI shows the model that runs.
 ///
 /// Only installed models that handle the language qualify: `preferred` when it is one of them;
-/// else, in accuracy order, the first with a published score that keeps up with real time, then
-/// the first that keeps up at all, then the fastest (ties go to the more accurate), and without
-/// any estimates the most accurate. `speed` gives a usable model's speed and whether it was
+/// else, among scored models that keep up with real time, the most accurate or the fastest of
+/// those within `ACCURACY_TIE` points of it; then the first that keeps up at all (accuracy
+/// order); then the fastest (ties go to the more accurate); without any estimates the most
+/// accurate. `speed` gives a usable model's speed and whether it was
 /// measured (None: unknown, or the model can't run here); an estimate must reach
 /// `hardware::ESTIMATE_MARGIN` to count as real time. None when no installed model handles
 /// the language.

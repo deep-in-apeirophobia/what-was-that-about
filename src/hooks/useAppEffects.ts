@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   api,
@@ -108,10 +108,16 @@ export function useInitialLoad(): void {
  * count. The backend sends it once per app version and computer.
  */
 export function useHardwareProfile(): void {
-  // past the first-run screen: dismissed, or skipped because a model is installed
+  // past the first-run screen: dismissed, or skipped because a model was already installed when
+  // the app started (one installed during setup leaves the screen open until it's closed)
   const onboardingDismissed = useApp((s) => s.onboardingDismissed);
+  const loaded = useModels((s) => s.loaded);
   const hasModel = useModels((s) => s.models.some((m) => m.status === "ready"));
-  const dismissed = onboardingDismissed || hasModel;
+  const [modelAtLaunch, setModelAtLaunch] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (loaded && modelAtLaunch === null) setModelAtLaunch(hasModel);
+  }, [loaded, hasModel, modelAtLaunch]);
+  const dismissed = onboardingDismissed || modelAtLaunch === true;
   const seen = useApp((s) => s.statsNoticeSeen);
   const seenBefore = useApp((s) => s.statsNoticeSeenBefore);
   const choice = useApp((s) => s.statsChoiceMade);
