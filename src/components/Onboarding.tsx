@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { ArrowRight, AudioLines, CheckCircle2, Cpu, Download, Gpu, KeyRound, Sparkles } from "lucide-react";
 import type { RankedModel } from "../lib/modelRanking";
-import { rankModels } from "../lib/modelRanking";
+import { rankModels, supports } from "../lib/modelRanking";
 import { languageName } from "../lib/languages";
 import { useHardware } from "../store/hardware";
 import { LanguageSelect } from "./LanguageSelect";
@@ -95,7 +95,10 @@ function ModelStep({ onNext }: { onNext: () => void }) {
   const visible = showAll ? ranked : ranked.slice(0, 4);
   const selProgress = selected ? progress[selected.id] : undefined;
   const installing = !!selected && (selected.status === "downloading" || selected.status === "converting" || !!selProgress);
-  const anyReady = hasReadyModel(models);
+  // ready for the chosen language (a model for another language doesn't help here)
+  const anyReady = models.some((m) => m.status === "ready" && supports(m, language));
+  // wait for the hardware check before offering a download, so the recommendation counts
+  const hardwarePending = !report && !hardwareFailed;
 
   const startInstall = async () => {
     if (!selected) return;
@@ -156,7 +159,7 @@ function ModelStep({ onNext }: { onNext: () => void }) {
               Cancel
             </Button>
           )}
-          {selected && selected.status !== "ready" && !installing && (
+          {selected && selected.status !== "ready" && !installing && !hardwarePending && (
             <Button variant="primary" icon={<Download className="size-3.5" />} onClick={() => void startInstall()}>
               Install {selected.name}
             </Button>
@@ -281,7 +284,8 @@ function TelemetryNotice() {
 
 function DoneStep({ onClose }: { onClose: () => void }) {
   const models = useModels((s) => s.models);
-  const ready = hasReadyModel(models);
+  const language = useSettings((s) => s.settings?.transcriptionLanguage ?? "en");
+  const ready = models.some((m) => m.status === "ready" && supports(m, language));
   return (
     <div className="space-y-4 text-center">
       <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-ok-soft text-ok">

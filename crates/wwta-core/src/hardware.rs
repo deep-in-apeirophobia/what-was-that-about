@@ -354,7 +354,13 @@ pub fn estimate(
     let perf = &spec.perf;
     // the same rule as the Whisper loader: weights plus buffers take ~1.5× the file
     // the Whisper loader's rule for an installed file; the catalog figure before install
-    let gpu_need = installed_bytes.map(|b| b * 3 / 2).unwrap_or(perf.mem_bytes);
+    // (before install, a ready-made Whisper file's catalog size: the same rule)
+    let gpu_need = installed_bytes
+        .or_else(|| {
+            (spec.kind == crate::models::ModelKind::WhisperGgml).then(|| spec.files[0].size)
+        })
+        .map(|b| b * 3 / 2)
+        .unwrap_or(perf.mem_bytes);
     // fewer threads than the benchmark used: proportionally slower (more: no faster)
     let cpu_speed = perf.cpu_speed
         * hw.cpu_factor()

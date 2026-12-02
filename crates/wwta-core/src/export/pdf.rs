@@ -528,6 +528,8 @@ fn unsupported_script(c: char) -> bool {
         | 0x4E00..=0x9FFF // Han
         | 0xAC00..=0xD7AF // Hangul
         | 0xF900..=0xFAFF // Han compatibility
+        | 0xFF61..=0xFF9F // half-width katakana
+        | 0x20000..=0x3134F // Han extensions B–G
     )
 }
 

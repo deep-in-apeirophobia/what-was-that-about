@@ -61,7 +61,7 @@ pub async fn get_hardware_report(app: AppHandle) -> CmdResult<wwta_core::hardwar
         let hw = crate::sysinfo::hardware(&state.paths.data, || {
             state.worker.current.lock().unwrap().is_some()
         });
-        crate::sysinfo::report(&state, &hw)
+        crate::sysinfo::report(&state, &hw, &state.settings())
     })
     .await
     .map_err(err)
@@ -201,7 +201,10 @@ pub fn track_ui(state: State<'_, AppState>, event: String, props: Option<serde_j
 /// once per app version and computer; a no-op with statistics off.
 #[tauri::command]
 pub async fn send_hardware_profile(app: AppHandle) -> CmdResult<()> {
+    // one at a time, so two calls can't both see no marker and send twice
+    static SENDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     tauri::async_runtime::spawn_blocking(move || {
+        let _one = SENDING.lock().unwrap_or_else(|p| p.into_inner());
         let state = app.state::<AppState>();
         let s = state.settings();
         if !s.analytics_enabled || !state.analytics.active() {
@@ -232,7 +235,7 @@ pub async fn send_hardware_profile(app: AppHandle) -> CmdResult<()> {
         if sent {
             return;
         }
-        let report = crate::sysinfo::report(&state, &hw);
+        let report = crate::sysinfo::report(&state, &hw, &s);
         a.capture(
             "hardware profile",
             serde_json::json!({
@@ -912,11 +915,18 @@ pub fn transcribe(
                 ));
             }
         }
-        None if default_model_ready(&state).is_none() => return Err(
-            "None of the installed speech models handles the language set in Settings. Install \
-                 one from the Models page, or pick a model from the menu next to Transcribe."
-                .into(),
-        ),
+        None if {
+            let s = state.settings();
+            let lang = language.as_deref().unwrap_or(&s.transcription_language);
+            worker::default_model_for(&state, &s, lang).is_none()
+        } =>
+        {
+            return Err(
+                "None of the installed speech models handles this language. Install one from the \
+                 Models page, or pick a model from the menu next to Transcribe."
+                    .into(),
+            )
+        }
         None => {}
     }
     queue_transcription(&app, &id, model_id, language).map_err(anyhow_err)

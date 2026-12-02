@@ -142,7 +142,8 @@ pub fn words_from_byte_tokens(tokens: &[(Vec<u8>, f64, f64)]) -> Vec<Word> {
     // 2) group into words
     let mut acc: Vec<(String, f64, f64)> = Vec::new();
     for (text, s, e) in units {
-        let spaced = text.starts_with(' ');
+        // a newline token separates words like a space
+        let spaced = text.starts_with(char::is_whitespace);
         let piece = text.trim_start();
         let new_word = match acc.last() {
             None => true,

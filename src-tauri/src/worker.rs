@@ -367,10 +367,16 @@ fn engine_key(spec: &ModelSpec, file: &Path, opts: &TranscribeOptions) -> String
 /// hardware has been analyzed.
 pub fn default_model(state: &AppState) -> Option<&'static str> {
     let s = state.settings();
+    default_model_for(state, &s, &s.transcription_language)
+}
+
+/// `default_model` for a settings snapshot and a language (a request may name its own), so
+/// one decision never mixes two versions of the settings.
+pub fn default_model_for(state: &AppState, s: &Settings, language: &str) -> Option<&'static str> {
     let hw = crate::sysinfo::hardware_if_ready();
     models::resolve_default(
         &s.default_model_id,
-        &s.transcription_language,
+        language,
         |id| models::read_manifest(&state.paths.models, id).is_some(),
         |id| {
             let hw = hw.as_ref()?;
@@ -378,7 +384,7 @@ pub fn default_model(state: &AppState) -> Option<&'static str> {
             let e = wwta_core::hardware::estimate(
                 &spec,
                 hw,
-                crate::sysinfo::setup(&s),
+                crate::sysinfo::setup(s),
                 crate::sysinfo::installed_size(&state.paths.models, id),
                 |key| crate::sysinfo::measured_speed(&state.paths.data, id, key),
             );
@@ -442,7 +448,7 @@ pub fn transcribe_clip(
         .into_iter()
         .filter_map(|m| models::model_file(&state.paths.models, m.id).map(|f| (m, f)))
         .collect();
-    let default_id = default_model(&state);
+    let default_id = default_model_for(&state, &settings, &language);
     // While a recording is being transcribed, a separate engine is loaded for the clip:
     // prefer a small CPU model for the language then.
     let pick = |prefer_light: bool| -> Option<&(ModelSpec, std::path::PathBuf)> {
@@ -544,10 +550,16 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                 }
                 // before choosing: a default change from here on makes this job's engine stale
                 let defaults_rev = DEFAULTS_REV.load(Ordering::Relaxed);
+                // the default for the language this job asked for (or the settings' language)
+                let settings = state.settings();
+                let language = job
+                    .language
+                    .clone()
+                    .unwrap_or_else(|| settings.transcription_language.clone());
                 let model_id = job
                     .model_id
                     .clone()
-                    .or_else(|| default_model(&state).map(String::from))
+                    .or_else(|| default_model_for(&state, &settings, &language).map(String::from))
                     .unwrap_or_default();
                 let result = {
                     let mut cache = match state.engine.lock() {

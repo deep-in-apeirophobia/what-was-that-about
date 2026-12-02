@@ -269,7 +269,7 @@ impl Engine for Whisper {
         // per-window detection, so a recording is decoded in one language throughout.
         self.detected = None;
         // Only when asked to ("auto"): detection costs an extra encoder pass.
-        if self.detect && opts.language == "auto" {
+        if self.detect && opts.language == "auto" && !cancel.load(Ordering::Relaxed) {
             let window = chunks
                 .iter()
                 .find(|(a, b)| b - a >= 5 * sr)

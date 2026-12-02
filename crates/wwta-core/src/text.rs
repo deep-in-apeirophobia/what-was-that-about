@@ -113,8 +113,27 @@ pub fn is_unspaced(c: char) -> bool {
         | 0x3400..=0x4DBF // Han extension A
         | 0x4E00..=0x9FFF // Han
         | 0xF900..=0xFAFF // Han compatibility
-        | 0xFF00..=0xFFEF // full-width and half-width forms
+        // full-width punctuation and half-width katakana; full-width Latin letters and digits
+        // are words like any other
+        | 0xFF01..=0xFF0F
+        | 0xFF1A..=0xFF20
+        | 0xFF3B..=0xFF40
+        | 0xFF5B..=0xFF9F
         | 0x20000..=0x3134F // Han extensions B–G
+    )
+}
+
+/// Combining marks (Thai and Lao vowel and tone marks, Latin diacritics) belong to the
+/// character before them.
+fn is_combining(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036F
+        | 0x0E31
+        | 0x0E34..=0x0E3A
+        | 0x0E47..=0x0E4E
+        | 0x0EB1
+        | 0x0EB4..=0x0EBC
+        | 0x0EC8..=0x0ECD
     )
 }
 
@@ -151,7 +170,7 @@ pub fn starts_new_word(prev: &str, piece: &str) -> bool {
     let Some(first) = piece.chars().next() else {
         return false;
     };
-    if is_attached_punct(first) {
+    if is_attached_punct(first) || is_combining(first) {
         return false;
     }
     is_unspaced(first) || prev.chars().last().is_some_and(is_unspaced)
@@ -596,6 +615,12 @@ mod tests {
         assert!(starts_new_word("用", "iPhone"));
         assert!(!starts_new_word("天", "。"));
         assert!(!starts_new_word("hel", "lo"));
+        // a Thai vowel mark stays with its letter; full-width Latin words keep their space
+        assert!(!starts_new_word("ก", "\u{0E34}"));
+        assert_eq!(
+            join_words(["Ｈｅｌｌｏ", "ｗｏｒｌｄ"]),
+            "Ｈｅｌｌｏ ｗｏｒｌｄ"
+        );
     }
 
     #[test]

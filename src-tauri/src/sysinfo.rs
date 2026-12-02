@@ -172,11 +172,11 @@ pub fn installed_size(models_root: &std::path::Path, id: &str) -> Option<u64> {
 pub fn report(
     state: &crate::state::AppState,
     hw: &wwta_core::hardware::Hardware,
+    s: &wwta_core::types::Settings,
 ) -> wwta_core::hardware::HardwareReport {
-    let s = state.settings();
     wwta_core::hardware::report(
         hw,
-        setup(&s),
+        setup(s),
         |id| installed_size(&state.paths.models, id),
         |model, key| measured_speed(&state.paths.data, model, key),
     )
