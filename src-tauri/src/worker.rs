@@ -711,7 +711,7 @@ fn run_job(
                 "language": opts.language,
                 "requested_language": requested,
                 "detected_language": detected,
-                "estimated_realtime_factor": estimate.as_ref().map(|e| e.speed),
+                "estimated_realtime_factor": estimate.as_ref().map(|e| (e.speed * 10.0).round() / 10.0),
                 "estimate_was_measured": estimate.as_ref().map(|e| e.measured),
             }),
         );

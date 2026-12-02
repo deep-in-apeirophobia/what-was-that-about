@@ -1492,6 +1492,24 @@ mod tests {
             resolve_default("", "fa", installed, mixed),
             Some("shenava-koochik")
         );
+        // thresholds are exact: measured 0.96× isn't real time, an estimated 1.26× is under
+        // the 1.3× margin
+        let under = |id: &str| {
+            Some(if id == "taraneh-wlarge" {
+                (0.96, true)
+            } else {
+                (30.0, false)
+            })
+        };
+        assert_eq!(
+            resolve_default("", "fa", installed, under),
+            Some("shenava-koochik")
+        );
+        let short = |id: &str| Some((if id == "taraneh-wlarge" { 1.26 } else { 30.0 }, false));
+        assert_eq!(
+            resolve_default("", "fa", installed, short),
+            Some("shenava-koochik")
+        );
         // no installed model handles the language: none (never a wrong-language model)
         assert_eq!(resolve_default("", "ja", installed, unknown), None);
         assert_eq!(resolve_default("", "fa", |_| false, unknown), None);

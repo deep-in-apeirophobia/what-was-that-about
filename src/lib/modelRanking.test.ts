@@ -96,6 +96,14 @@ describe("default model", () => {
     expect(resolveDefaultModel(installed, { defaultModelId: "", transcriptionLanguage: "en" }, [est("en-a", 20), measured])?.id).toBe("en-b");
   });
 
+  it("compares exact speeds with the thresholds", () => {
+    const s = { defaultModelId: "", transcriptionLanguage: "en" };
+    // measured 0.96× doesn't keep up; the fast model wins
+    expect(resolveDefaultModel(installed, s, [est("en-a", 20), { ...est("en-b", 0.96), measured: true }])?.id).toBe("en-a");
+    // an estimated 1.26× is under the 1.3× margin
+    expect(resolveDefaultModel(installed, s, [est("en-a", 20), est("en-b", 1.26)])?.id).toBe("en-a");
+  });
+
   it("breaks ties like the backend: fastest by raw speed, ties to the more accurate", () => {
     const s = { defaultModelId: "", transcriptionLanguage: "en" };
     expect(resolveDefaultModel(installed, s, [est("en-a", 0.5), est("en-b", 0.5)])?.id).toBe("en-b");

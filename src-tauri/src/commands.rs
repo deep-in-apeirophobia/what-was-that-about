@@ -240,7 +240,7 @@ pub async fn send_hardware_profile(app: AppHandle) -> CmdResult<()> {
                 "use_gpu": s.use_gpu,
                 "transcription_language": s.transcription_language,
                 "model_speeds": report.estimates.iter()
-                    .map(|e| (e.model_id.clone(), serde_json::json!(e.speed)))
+                    .map(|e| (e.model_id.clone(), serde_json::json!((e.speed * 10.0).round() / 10.0)))
                     .collect::<serde_json::Map<_, _>>(),
                 "model_fits": report.estimates.iter()
                     .map(|e| (e.model_id.clone(), serde_json::json!(e.fit)))

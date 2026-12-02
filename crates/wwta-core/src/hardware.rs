@@ -403,7 +403,8 @@ pub fn estimate(
     };
     Estimate {
         model_id: spec.id.into(),
-        speed: (speed * 10.0).round() / 10.0,
+        // full precision: selection compares it with thresholds; the UI rounds for display
+        speed,
         device: device.into(),
         measured: is_measured,
         fit,
@@ -636,6 +637,11 @@ mod tests {
         )
         .speed;
         assert!((a / b - 2.0).abs() < 0.1, "{a} {b}");
+        // not rounded: 0.96× must not pass for real time
+        let e = estimate(&shenava, &reference(), Setup::default(), None, |_| {
+            Some(0.96)
+        });
+        assert_eq!((e.speed, e.fit), (0.96, Fit::Slow));
         // a third of the threads the benchmark used: a third of the speed; measured speeds are
         // kept per thread count
         let few = Setup {
