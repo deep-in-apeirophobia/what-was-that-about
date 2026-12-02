@@ -635,10 +635,10 @@ export function SettingsView() {
 
           <Section title="Transcription" description="Speech models run on this computer, so recordings never leave it to be transcribed.">
             <Row label="Language" htmlFor="settings-language" description="The language your recordings are in. Models are ranked for it.">
-              <LanguageSelect id="settings-language" />
+              <LanguageSelect id="settings-language" align="end" />
             </Row>
             <Row label="Speech models" description={speechModelsSummary(models)}>
-              <Button onClick={() => navigate({ name: "models" })}>Manage models</Button>
+              <Button onClick={() => navigate({ name: "models" })}>Open speech models</Button>
             </Row>
             <Row
               label="Default speech model"

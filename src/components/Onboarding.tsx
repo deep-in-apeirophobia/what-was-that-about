@@ -56,8 +56,8 @@ function ModelChoice({
           <div className="text-[14px] font-semibold">{model.name}</div>
           <div className="text-[12px] text-muted">{model.recommendedFor}</div>
         </div>
-        {ranked.recommended && <Badge tone="accent">Recommended</Badge>}
       </div>
+      {ranked.recommended && <Badge tone="accent" className="mt-2 self-start">Recommended</Badge>}
       <div className="mt-2.5 space-y-1">
         <AccuracyLine score={ranked.score} language={language} />
         <EstimateLine estimate={ranked.estimate} />
@@ -80,7 +80,6 @@ function ModelStep({ onNext }: { onNext: () => void }) {
   const progress = useModels((s) => s.progress);
   const install = useModels((s) => s.install);
   const cancel = useModels((s) => s.cancel);
-  const system = useSettings((s) => s.system);
   const settings = useSettings((s) => s.settings);
   const patch = useSettings((s) => s.patch);
   const report = useHardware((s) => s.report);
@@ -115,11 +114,11 @@ function ModelStep({ onNext }: { onNext: () => void }) {
         <label htmlFor="onboarding-language" className="text-[13px] font-medium">
           Which language are your recordings in?
         </label>
-        <LanguageSelect id="onboarding-language" />
+        <LanguageSelect id="onboarding-language" inDialog />
       </div>
       <p className="text-[13px] leading-relaxed text-muted">
         Transcription runs entirely on this computer. These models handle {languageName(language)}, ranked by accuracy and by what
-        runs well here{system?.gpuAvailable && system.gpuDevices[0] ? ` (we found a GPU: ${system.gpuDevices[0].name})` : system ? " (no usable GPU was found, so CPU models fit best)" : ""}. You can add others later from{" "}
+        runs well here. You can add others later from{" "}
         <b className="font-medium text-fg">Settings → Speech models</b>.
       </p>
       {!models.length || (!report && !hardwareFailed) ? (

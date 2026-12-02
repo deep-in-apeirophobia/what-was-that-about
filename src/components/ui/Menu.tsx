@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import clsx from "clsx";
 import { Check } from "lucide-react";
-import { Popover, focusFirst, navigateWithArrows, type PopoverTriggerProps } from "./Popover";
+import { Popover, focusFirst, navigateWithArrows, typeAhead, type PopoverTriggerProps } from "./Popover";
 
 export interface MenuItem {
   key: string;
@@ -10,6 +10,8 @@ export interface MenuItem {
   icon?: ReactNode;
   hint?: ReactNode;
   checked?: boolean;
+  /** One choice among the group (announced as a radio) rather than an independent toggle. */
+  radio?: boolean;
   disabled?: boolean;
   danger?: boolean;
   /** Leave the menu open after selecting (multi-select lists). */
@@ -40,7 +42,10 @@ export function Menu({ trigger, items, align = "start", side = "bottom", classNa
       side={side}
       className={className}
       panelClassName={clsx("min-w-[200px] overflow-y-auto", maxHeightClass)}
-      onKeyDown={(e) => navigateWithArrows(e, list.current, ITEM_SELECTOR)}
+      onKeyDown={(e) => {
+        navigateWithArrows(e, list.current, ITEM_SELECTOR);
+        typeAhead(e, list.current, ITEM_SELECTOR);
+      }}
     >
       {(close) => (
         <div ref={list} className="contents">
@@ -144,7 +149,10 @@ export function ContextMenu({
         if (onBack && (e.key === "ArrowLeft" || e.key === "Backspace")) {
           e.preventDefault();
           onBack();
-        } else navigateWithArrows(e, list.current, ITEM_SELECTOR);
+        } else {
+          navigateWithArrows(e, list.current, ITEM_SELECTOR);
+          typeAhead(e, list.current, ITEM_SELECTOR);
+        }
       }}
       onContextMenu={(e) => e.preventDefault()}
       style={{ left: (pos ?? at).x, top: (pos ?? at).y, visibility: pos ? "visible" : "hidden" }}
@@ -157,7 +165,7 @@ export function ContextMenu({
 }
 
 /** Menu items that arrow keys move between. */
-export const ITEM_SELECTOR = "[role=menuitem]:not([disabled]), [role=menuitemcheckbox]:not([disabled])";
+export const ITEM_SELECTOR = "[role=menuitem]:not([disabled]), [role=menuitemcheckbox]:not([disabled]), [role=menuitemradio]:not([disabled])";
 
 export function MenuSeparator() {
   return <div className="my-1 h-px bg-line" role="separator" />;
@@ -167,6 +175,12 @@ export function MenuHeading({ children }: { children: ReactNode }) {
   return <div className="px-2.5 pt-2 pb-1 eyebrow">{children}</div>;
 }
 
+/** The pointer moves focus, as in native menus, so the pointer and the keys share one
+ *  highlight (rows mark focus only; there is no separate hover tint). */
+export const focusOnPointer = (e: React.MouseEvent<HTMLElement>): void => {
+  if (document.activeElement !== e.currentTarget) e.currentTarget.focus({ preventScroll: true });
+};
+
 /** Layout of a menu row; menus built by hand (e.g. inside a popover) use it too. */
 export const menuRowClass = "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none disabled:opacity-40";
 
@@ -174,13 +188,14 @@ export function MenuRow({ item, onSelect }: { item: Omit<MenuItem, "key" | "onSe
   return (
     <button
       type="button"
-      role={item.checked !== undefined ? "menuitemcheckbox" : "menuitem"}
+      role={item.checked === undefined ? "menuitem" : item.radio ? "menuitemradio" : "menuitemcheckbox"}
       aria-checked={item.checked}
       // a menu opens on its current choice
       data-autofocus={item.checked ? "" : undefined}
       disabled={item.disabled}
       onClick={onSelect}
-      className={clsx(menuRowClass, item.danger ? "text-danger hover:bg-danger-soft focus:bg-danger-soft" : "text-fg hover:bg-hover focus:bg-hover")}
+      onMouseMove={focusOnPointer}
+      className={clsx(menuRowClass, item.danger ? "text-danger focus:bg-danger-soft" : "text-fg focus:bg-hover")}
     >
       {item.checked !== undefined ? (
         <Check className={clsx("size-3.5 shrink-0", !item.checked && "invisible")} />

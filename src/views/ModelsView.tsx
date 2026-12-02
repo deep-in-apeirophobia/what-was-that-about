@@ -148,7 +148,7 @@ export function ModelsView() {
           <label htmlFor="models-language" className="text-[12.5px] text-muted">
             I transcribe in
           </label>
-          <LanguageSelect id="models-language" />
+          <LanguageSelect id="models-language" align="end" />
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">

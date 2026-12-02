@@ -8,7 +8,7 @@ import { EFFORTS, llmModelName, useLlmModels } from "../../store/llmModels";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { LlmModelSearch } from "../LlmModelSearch";
 import { Button } from "../ui/Button";
-import { ITEM_SELECTOR, MenuHeading, MenuRow, MenuSeparator, menuRowClass } from "../ui/Menu";
+import { ITEM_SELECTOR, MenuHeading, MenuRow, MenuSeparator, focusOnPointer, menuRowClass } from "../ui/Menu";
 import { Segmented } from "../ui/misc";
 import { Popover, navigateWithArrows } from "../ui/Popover";
 import { analyzeRecording, fixTranscript } from "./actions";
@@ -160,7 +160,8 @@ function MainView({
         aria-haspopup="listbox"
         onClick={onModels}
         title={`${settings.llmModel} — used by every AI feature. Click to change.`}
-        className={clsx(menuRowClass, "text-fg hover:bg-hover focus:bg-hover")}
+        onMouseMove={focusOnPointer}
+        className={clsx(menuRowClass, "text-fg focus:bg-hover")}
       >
         <Cpu className="size-4 shrink-0 text-muted" />
         <span className="min-w-0 flex-1 truncate font-medium">{llmModelName(models, settings.llmModel)}</span>

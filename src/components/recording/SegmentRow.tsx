@@ -309,8 +309,10 @@ function SegmentRowImpl({
   const openMenu = (fromKeyboard: boolean) => {
     const r = moreRef.current?.getBoundingClientRect();
     if (!r) return;
+    // flipped up, it ends above the whole row, so the speaker name and text stay visible
+    const row = moreRef.current?.closest("[data-seg-id]")?.getBoundingClientRect();
     // the menu is at least 220px wide; in a right-to-left row it grows leftward from the button
-    handlers.contextMenu(seg, { x: rtl ? r.right - 220 : r.left, y: r.bottom + 4, flipY: r.top - 4 }, fromKeyboard);
+    handlers.contextMenu(seg, { x: rtl ? r.right - 220 : r.left, y: r.bottom + 4, flipY: (row?.top ?? r.top) - 4 }, fromKeyboard);
   };
   const hasWords = seg.words.length > 0;
   const fixPieces = useMemo(

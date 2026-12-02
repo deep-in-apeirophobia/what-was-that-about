@@ -222,7 +222,7 @@ export function LibraryView() {
             className="mx-6 mt-5"
             action={
               <Button size="sm" onClick={() => navigate({ name: "models" })}>
-                Set up models
+                Open speech models
               </Button>
             }
           >
@@ -245,12 +245,12 @@ export function LibraryView() {
                   goToSettings("privacy");
                 }}
               >
-                Privacy settings
+                Turn off in Settings
               </Button>
             }
           >
             CPU, memory and GPU, and how fast each speech model runs here, so we know which models people can use. Nothing about
-            your recordings. You can turn statistics off in Settings → Privacy.
+            your recordings.
           </Banner>
         )}
 

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 
 export interface PopoverTriggerProps {
@@ -45,6 +45,29 @@ export function navigateWithArrows(e: React.KeyboardEvent, root: HTMLElement | n
   els[next].focus();
 }
 
+/** Type-ahead: a printable key moves focus to the next match of `selector` whose text starts
+ *  with the letters typed in the last half second (like a native select). */
+let typed = "";
+let typedAt = 0;
+export function typeAhead(e: React.KeyboardEvent, root: HTMLElement | null, selector: string): void {
+  if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || e.key === " ") return;
+  const now = Date.now();
+  typed = now - typedAt > 500 ? e.key.toLowerCase() : typed + e.key.toLowerCase();
+  typedAt = now;
+  const els = Array.from(root?.querySelectorAll<HTMLElement>(selector) ?? []);
+  const start = els.indexOf(document.activeElement as HTMLElement);
+  // a repeated single letter cycles through its matches
+  const from = typed.length === 1 ? start + 1 : Math.max(start, 0);
+  for (let k = 0; k < els.length; k++) {
+    const el = els[(from + k) % els.length];
+    if ((el.textContent ?? "").trim().toLowerCase().startsWith(typed)) {
+      e.preventDefault();
+      el.focus();
+      return;
+    }
+  }
+}
+
 /** A panel anchored to a trigger button, closed by Escape and outside clicks. */
 export function Popover({
   trigger,
@@ -60,6 +83,8 @@ export function Popover({
   onKeyDown,
 }: PopoverProps) {
   const [open, setOpenState] = useState(false);
+  // the side the panel opens toward: as asked, unless the window has no room there
+  const [side_, setSide] = useState(align);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -102,6 +127,15 @@ export function Popover({
     };
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (!open || !panel.current || !root.current) return setSide(align);
+    const w = panel.current.offsetWidth;
+    const r = root.current.getBoundingClientRect();
+    const fitsStart = r.left + w <= window.innerWidth - 8;
+    const fitsEnd = r.right - w >= 8;
+    setSide(align === "start" ? (fitsStart || !fitsEnd ? "start" : "end") : fitsEnd || !fitsStart ? "end" : "start");
+  }, [open, align]);
+
   return (
     <div ref={root} className={clsx("relative inline-flex", className)}>
       {trigger({
@@ -122,7 +156,7 @@ export function Popover({
           onKeyDown={onKeyDown}
           className={clsx(
             "absolute z-40 rounded-lg border border-line bg-surface p-1 shadow-pop animate-pop-in",
-            align === "end" ? "right-0" : "left-0",
+            side_ === "end" ? "right-0" : "left-0",
             side === "bottom" ? "top-full mt-1" : "bottom-full mb-1",
             panelClassName,
           )}

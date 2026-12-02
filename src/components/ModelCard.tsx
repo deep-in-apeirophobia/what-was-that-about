@@ -199,7 +199,7 @@ export function ModelCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[15px] font-semibold">{model.name}</h3>
-            <Badge tone={model.gpu ? "accent" : "ok"}>{model.recommendedFor}</Badge>
+            <Badge>{model.recommendedFor}</Badge>
             {recommended && <Badge tone="accent">Recommended for this computer</Badge>}
             {isDefault && ready && (
               <Badge tone="accent">
