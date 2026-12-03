@@ -140,12 +140,6 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
             <span className="tabular-nums">{formatDuration(recording.durationSec)}</span>
             <span className="text-faint">·</span>
             <span>{formatDate(recording.createdAt)}</span>
-            {modelName && (
-              <>
-                <span className="text-faint">·</span>
-                <span title="Speech model used">{modelName}</span>
-              </>
-            )}
             <StatusBadge recording={recording} progress={progress} />
           </div>
         </div>
@@ -167,7 +161,10 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
           <Menu
             align="end"
             items={[
-              ...(recording.status === "ready" ? [...retranscribeItems, "separator" as const] : []),
+              // which speech model made the transcript matters only when choosing another
+              ...(recording.status === "ready"
+                ? [...(modelName ? [{ heading: `Transcribed with ${modelName}` }] : []), ...retranscribeItems, "separator" as const]
+                : []),
               {
                 key: "semantic",
                 label: detail.embeddingsIndexed ? "Semantic search enabled" : "Enable semantic search",

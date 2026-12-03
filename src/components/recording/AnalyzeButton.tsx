@@ -40,6 +40,8 @@ export function AnalyzeButton({
   const canRun = keyOk && recording.status === "ready" && segments.length > 0;
   const busy = analyzing || !!fixing;
   const fixFirst = shouldFixFirst(detail);
+  // Only the first analysis fixes the transcript as well; after that the button does just what it says.
+  const fixOnRun = fixFirst && !analysis;
   const v = variant ?? (analysis ? "secondary" : "primary");
   const [view, setView] = useState<"main" | "models">("main");
 
@@ -48,13 +50,11 @@ export function AnalyzeButton({
       ? `Fixing transcript${fixing.total ? ` ${fixing.done}/${fixing.total}` : "…"}`
       : analyzing
         ? "Analyzing…"
-        : // Fixing rewrites the transcript (it can be undone), so the button says so.
-          analysis
-          ? fixFirst
-            ? "Fix & re-analyze"
-            : "Re-analyze"
-          : fixFirst
-            ? "Fix & analyze"
+        : analysis
+          ? "Re-analyze"
+          : // Fixing rewrites the transcript (it can be undone), so the button says so.
+            fixOnRun
+            ? "Fix transcript & analyze"
             : "Analyze with AI";
 
   return (
@@ -69,11 +69,11 @@ export function AnalyzeButton({
         title={
           !keyOk
             ? "Add an OpenRouter key in Settings first"
-            : fixFirst
+            : fixOnRun
               ? "Correct speech recognition errors, then get a summary, chapters and topics"
               : "Summary, chapters and topics"
         }
-        onClick={() => void analyzeRecording(id, { fixFirst })}
+        onClick={() => void analyzeRecording(id, { fixFirst: fixOnRun })}
       >
         {label}
       </Button>
@@ -114,6 +114,7 @@ export function AnalyzeButton({
             <MainView
               busy={busy}
               fixFirst={fixFirst}
+              fixOnRun={fixOnRun}
               onModels={() => setView("models")}
               onFix={() => {
                 close();
@@ -134,12 +135,16 @@ export function AnalyzeButton({
 function MainView({
   busy,
   fixFirst,
+  fixOnRun,
   onModels,
   onFix,
   onAnalyze,
 }: {
   busy: boolean;
+  /** the transcript has no AI fixes yet */
   fixFirst: boolean;
+  /** the main button fixes too */
+  fixOnRun: boolean;
   onModels: () => void;
   onFix: () => void;
   onAnalyze: () => void;
@@ -190,8 +195,8 @@ function MainView({
       {/* these are app settings, not options of this one run */}
       <p className="px-2.5 pb-1.5 text-[11.5px] text-faint">Model and effort apply to every AI feature.</p>
       <MenuSeparator />
-      <MenuRow item={{ label: fixFirst ? "Fix transcript only" : "Fix transcript again", icon: <WandSparkles />, disabled: busy }} onSelect={onFix} />
-      {fixFirst && <MenuRow item={{ label: "Analyze without fixing", icon: <Sparkles />, disabled: busy }} onSelect={onAnalyze} />}
+      <MenuRow item={{ label: fixOnRun ? "Fix transcript only" : fixFirst ? "Fix transcript" : "Fix transcript again", icon: <WandSparkles />, disabled: busy }} onSelect={onFix} />
+      {fixOnRun && <MenuRow item={{ label: "Analyze without fixing", icon: <Sparkles />, disabled: busy }} onSelect={onAnalyze} />}
     </>
   );
 }

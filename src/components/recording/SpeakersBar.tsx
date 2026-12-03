@@ -315,8 +315,30 @@ function SpeakerChip({
 }
 
 /** The speakers panel (opened from the toolbar): chips, count, detect again, AI names. */
-/** Speaker counts chosen per recording; the backend reclusters but doesn't keep the choice. */
-const chosenCounts = new Map<string, number | null>();
+/** Speaker counts chosen per recording (saved on this computer); the backend reclusters but doesn't keep the choice. */
+const COUNTS_KEY = "wwta.speakerCounts";
+const chosenCounts = {
+  all(): Record<string, number> {
+    try {
+      return JSON.parse(localStorage.getItem(COUNTS_KEY) ?? "{}") as Record<string, number>;
+    } catch {
+      return {};
+    }
+  },
+  get(id: string): number | null {
+    return chosenCounts.all()[id] ?? null;
+  },
+  set(id: string, n: number | null): void {
+    const all = chosenCounts.all();
+    if (n == null) delete all[id];
+    else all[id] = n;
+    try {
+      localStorage.setItem(COUNTS_KEY, JSON.stringify(all));
+    } catch {
+      /* storage unavailable: the choice lasts until the panel closes */
+    }
+  },
+};
 
 export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; speakers: Speaker[] }) {
   const filter = useRecording((s) => s.speakerFilter);
@@ -334,9 +356,9 @@ export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; 
     const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
     setFilter({ mode: filter?.mode ?? "only", ids: next });
   };
-  // the count the user picked for this recording (kept while the app runs); null = found automatically
-  const [countChoice, setCountChoice] = useState<number | null>(() => chosenCounts.get(recordingId) ?? null);
-  useEffect(() => setCountChoice(chosenCounts.get(recordingId) ?? null), [recordingId]);
+  // the count the user picked for this recording; null = found automatically
+  const [countChoice, setCountChoice] = useState<number | null>(() => chosenCounts.get(recordingId));
+  useEffect(() => setCountChoice(chosenCounts.get(recordingId)), [recordingId]);
   const setChosenCount = ({ id, n }: { id: string; n: number | null }) => {
     chosenCounts.set(id, n);
     if (id === recordingId) setCountChoice(n);
@@ -351,7 +373,7 @@ export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; 
     void changeSpeakers(recordingId, "Couldn't remove the speakers", () => api.clearSpeakers(recordingId)).then(
       (ok) => {
         if (!ok) return;
-        chosenCounts.delete(recordingId);
+        chosenCounts.set(recordingId, null);
         setCountChoice(null);
         markRemoved(recordingId, true);
       },
@@ -453,7 +475,11 @@ export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; 
                 hint: "keeps names",
                 icon: <RefreshCw />,
                 disabled: running,
-                onSelect: () => startDetection(recordingId, modelReady),
+                onSelect: () => {
+                  // detection finds the count again
+                  setChosenCount({ id: recordingId, n: null });
+                  startDetection(recordingId, modelReady);
+                },
               },
               {
                 key: "clear",

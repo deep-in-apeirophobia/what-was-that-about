@@ -71,6 +71,11 @@ export function typeAhead(e: React.KeyboardEvent, root: HTMLElement | null, sele
   }
 }
 
+const FADE_BOTTOM = {
+  maskImage: "linear-gradient(to bottom, #000 calc(100% - 32px), transparent)",
+  WebkitMaskImage: "linear-gradient(to bottom, #000 calc(100% - 32px), transparent)",
+};
+
 /** A panel anchored to a trigger button, closed by Escape and outside clicks. */
 export function Popover({
   trigger,
@@ -92,6 +97,12 @@ export function Popover({
   const [vside, setVside] = useState(side);
   // a panel is never narrower than its button
   const [minWidth, setMinWidth] = useState<number>();
+  // more below: the bottom edge fades, so a long list shows it scrolls at any window height
+  const [moreBelow, setMoreBelow] = useState(false);
+  const checkMore = () => {
+    const el = panel.current;
+    setMoreBelow(!!el && el.scrollHeight - el.scrollTop - el.clientHeight > 2);
+  };
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -137,6 +148,7 @@ export function Popover({
       return;
     }
     setMinWidth(root.current.offsetWidth);
+    checkMore();
     const w = Math.max(panel.current.offsetWidth, root.current.offsetWidth);
     const h = panel.current.offsetHeight;
     const r = root.current.getBoundingClientRect();
@@ -165,7 +177,8 @@ export function Popover({
           aria-label={label}
           // English chrome, even when opened from a right-to-left transcript row
           dir="ltr"
-          style={{ minWidth }}
+          style={{ minWidth, ...(moreBelow ? FADE_BOTTOM : null) }}
+          onScroll={checkMore}
           onKeyDown={(e) => {
             // a menu is one tab stop: Tab closes it and moves on from its button
             if (role === "menu" && e.key === "Tab") {
