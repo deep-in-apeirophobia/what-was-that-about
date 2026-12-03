@@ -10,13 +10,9 @@ import { useApp } from "../../store/app";
 import { useRecording } from "../../store/recording";
 import { goToNote } from "./actions";
 
-const CHAPTER_TINTS = [
-  "rgba(91, 91, 214, 0.10)",
-  "rgba(36, 133, 90, 0.10)",
-  "rgba(178, 107, 0, 0.10)",
-  "rgba(14, 116, 144, 0.11)",
-  "rgba(204, 61, 51, 0.08)",
-];
+// Chapters alternate two neutral shades: color on the waveform belongs to notes and speakers.
+// (Custom properties inherit into wavesurfer's shadow root.)
+const CHAPTER_TINTS = ["color-mix(in srgb, var(--fg) 7%, transparent)", "color-mix(in srgb, var(--fg) 2.5%, transparent)"];
 
 const LABEL_STYLE = [
   'font: 500 10.5px/1.5 "Inter Variable", "Vazirmatn", system-ui, sans-serif',

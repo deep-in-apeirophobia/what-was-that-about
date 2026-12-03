@@ -58,6 +58,7 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
   const progress = useLibrary((s) => s.progress[r.id]);
   const pct = overallProgress(progress);
   const running = isRunning(r);
+  const modelReady = useModels((s) => !s.loaded || hasReadyModel(s.models));
 
   if (layout === "list") {
     return (
@@ -118,7 +119,10 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
           (r.status === "ready"
             ? `${pluralize(r.segmentCount, "sentence")} transcribed.`
             : r.status === "new" || r.status === "needsDecode"
-              ? null // the "Not transcribed" badge says it
+              ? // the badge says what it is; this says what to do
+                modelReady
+                ? "Open it to transcribe."
+                : "Install a speech model to transcribe it."
               : r.status === "error"
                   ? (r.error ?? "Something went wrong.")
                   : "Transcribing…")}

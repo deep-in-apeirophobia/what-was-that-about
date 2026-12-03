@@ -9,7 +9,7 @@ import { nextAllowedTime, otherSpeakersIn, passesFilter } from "../../lib/speake
 import { segmentIdsInRange } from "../../lib/selection";
 import { detectDirection, findMatches } from "../../lib/text";
 import type { Chapter, Note, Segment, Speaker } from "../../lib/types";
-import { MOD, isTypingTarget } from "../../lib/platform";
+import { isTypingTarget, shortcut } from "../../lib/platform";
 import { useApp } from "../../store/app";
 import { useLibrary } from "../../store/library";
 import { usePlayer } from "../../store/player";
@@ -617,11 +617,11 @@ export function Transcript() {
     const m = rowMenuRef.current;
     if (m) setRowMenu({ ...m, at: { ...m.at }, speakers: false });
   };
-  const closeRowMenu = useCallback(() => {
+  const closeRowMenu = useCallback((reason?: "tab") => {
     const m = rowMenuRef.current;
     setRowMenu(null);
-    // Opened from the keyboard: give focus back to the sentence (an action may move it on).
-    if (m?.fromKeyboard) document.querySelector<HTMLElement>(`[data-seg-id="${m.seg.id}"] [data-seg-text]`)?.focus();
+    // Opened from the keyboard, or left with Tab: give focus back to the sentence (an action may move it on).
+    if (m && (m.fromKeyboard || reason === "tab")) document.querySelector<HTMLElement>(`[data-seg-id="${m.seg.id}"] [data-seg-text]`)?.focus();
   }, []);
 
   const renderNote = (note: Note) => {
@@ -700,7 +700,7 @@ export function Transcript() {
           )}
           {hasText && <div className="mx-1 h-4 w-px bg-line" />}
           <IconButton
-            label={`Find in transcript (${MOD}+F)`}
+            label={`Find in transcript (${shortcut("F")})`}
             size="sm"
             active={findOpen}
             onClick={() => setFindOpen(!findOpen)}

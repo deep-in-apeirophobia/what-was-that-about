@@ -97,13 +97,16 @@ export function ContextMenu({
 }: {
   at: MenuPoint | null;
   items: MenuEntry[];
-  onClose: () => void;
+  /** `"tab"`: closed by Tab, so the caller should put focus back where Tab continues from. */
+  onClose: (reason?: "tab") => void;
   /** A sub-menu: Left arrow or Backspace goes back to the menu it came from. */
   onBack?: () => void;
   label?: string;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  // what had focus when the menu opened, for Tab to continue from
+  const opener = useRef<HTMLElement | null>(null);
 
   // keep it inside the window: open up and/or left of the pointer near the edges
   useLayoutEffect(() => {
@@ -117,10 +120,11 @@ export function ContextMenu({
 
   useEffect(() => {
     if (!at) return;
+    if (!list.current?.contains(document.activeElement)) opener.current = document.activeElement as HTMLElement | null;
     const onDown = (e: MouseEvent) => {
       if (!list.current?.contains(e.target as Node)) onClose();
     };
-    const popEscape = pushEscape(onClose);
+    const popEscape = pushEscape(() => onClose());
     // not closed on scroll: the transcript scrolls by itself while it plays
     const close = () => onClose();
     document.addEventListener("mousedown", onDown);
@@ -142,7 +146,11 @@ export function ContextMenu({
       role="menu"
       aria-label={label}
       onKeyDown={(e) => {
-        if (e.key === "Tab") onClose();
+        if (e.key === "Tab") {
+          onClose("tab");
+          // the caller didn't place focus: go back to the opener, and Tab moves on from there
+          if (list.current?.contains(document.activeElement) || document.activeElement === document.body) opener.current?.focus();
+        }
         else if (onBack && (e.key === "ArrowLeft" || e.key === "Backspace")) {
           e.preventDefault();
           onBack();

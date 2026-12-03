@@ -95,7 +95,8 @@ const FIT_TONE = { fast: "ok", good: "ok", slow: "warn", tooBig: "danger", unava
 const borderline = (e: ModelEstimate) => !e.measured && e.fit === "good" && e.speed < ESTIMATE_MARGIN;
 
 /** How fast the model runs on this computer, in words. */
-export function estimateText(e: ModelEstimate): string {
+/** `plain`: just the time it takes, for first-run choices; the full line adds where it runs and the speed factor. */
+export function estimateText(e: ModelEstimate, plain = false): string {
   switch (e.fit) {
     case "unavailable":
       return e.note ?? "Can't run on this computer";
@@ -111,12 +112,16 @@ export function estimateText(e: ModelEstimate): string {
             : e.fit === "fast"
               ? "Fast"
               : "Faster than real time";
+      if (plain) {
+        const time = formatPerHour(e.speed);
+        return e.fit === "slow" || borderline(e) ? `${verdict}: ${time}` : time[0].toUpperCase() + time.slice(1);
+      }
       return `${verdict} ${where}: ${formatPerHour(e.speed)} (${formatSpeed(e.speed)})`;
     }
   }
 }
 
-export function EstimateLine({ estimate }: { estimate: ModelEstimate | null }) {
+export function EstimateLine({ estimate, plain = false }: { estimate: ModelEstimate | null; plain?: boolean }) {
   if (!estimate) return null;
   const tone = borderline(estimate) ? "warn" : FIT_TONE[estimate.fit];
   // only a speed that's a problem gets a color; "fast" is the normal case
@@ -124,12 +129,12 @@ export function EstimateLine({ estimate }: { estimate: ModelEstimate | null }) {
     <div className={clsx("flex items-start gap-1.5 text-[12.5px]", { ok: "text-muted", warn: "text-warn", danger: "text-danger" }[tone])}>
       <Gauge className="mt-0.5 size-3.5 shrink-0" />
       <span>
-        {estimateText(estimate)}
+        {estimateText(estimate, plain)}
         {/* estimates are explained once, in the page intro; a measurement is worth saying */}
-        {estimate.measured && estimate.fit !== "unavailable" && estimate.fit !== "tooBig" && (
+        {!plain && estimate.measured && estimate.fit !== "unavailable" && estimate.fit !== "tooBig" && (
           <span className="text-faint"> · measured on this computer</span>
         )}
-        {estimate.note && estimate.fit !== "unavailable" && estimate.fit !== "tooBig" && <span className="text-faint"> · {estimate.note}</span>}
+        {!plain && estimate.note && estimate.fit !== "unavailable" && estimate.fit !== "tooBig" && <span className="text-faint"> · {estimate.note}</span>}
       </span>
     </div>
   );

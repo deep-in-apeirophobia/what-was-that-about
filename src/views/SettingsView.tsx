@@ -572,6 +572,63 @@ export function SettingsView() {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-5 p-6">
+          <Section id="transcription" title="Transcription" description="Speech models run on this computer, so recordings never leave it to be transcribed.">
+            <Row label="Language" htmlFor="settings-language" description="The language your recordings are in. Models are ranked for it.">
+              <LanguageSelect id="settings-language" align="end" />
+            </Row>
+            <Row label="Speech models" description={speechModelsSummary(models)}>
+              <Button onClick={() => navigate({ name: "models" })}>Open speech models</Button>
+            </Row>
+            <Row
+              label="Default speech model"
+              htmlFor="default-model"
+              description="Used for new transcriptions and voice messages in this language. “Automatic” picks the most accurate installed model that runs faster than real time here."
+            >
+              <SelectMenu
+                id="default-model"
+                align="end"
+                ariaLabel="Default speech model"
+                value={installedForLanguage.some((m) => m.id === settings.defaultModelId) ? settings.defaultModelId : ""}
+                onChange={(defaultModelId) => void update({ defaultModelId })}
+                options={[
+                  {
+                    value: "",
+                    label: `Automatic${autoModel ? ` (${autoModel.name})` : ` (no ${languageName(settings.transcriptionLanguage)} model installed)`}`,
+                  },
+                  ...installedForLanguage.map((m) => ({
+                    value: m.id,
+                    label: m.name,
+                    group: `Installed · ${languageName(settings.transcriptionLanguage)}`,
+                  })),
+                ]}
+              />
+            </Row>
+            <Row
+              label="Use GPU"
+              description={
+                gpuUsable ? (
+                  "Much faster for Whisper models (Taraneh, large-v3, turbo, kotoba)."
+                ) : (
+                  <span className="flex items-center gap-1.5">
+                    <Badge tone="warn">No usable GPU</Badge> Transcription runs on the CPU.
+                  </span>
+                )
+              }
+            >
+              <Switch label="Use GPU" checked={settings.useGpu && gpuUsable} disabled={!gpuUsable} onChange={(useGpu) => void update({ useGpu })} />
+            </Row>
+            <Row label="Persian digits" description="Write spoken numbers as digits in Persian transcripts.">
+              <Switch label="Persian digits" checked={settings.persianDigits} onChange={(persianDigits) => void update({ persianDigits })} />
+            </Row>
+            <Row label="Precise word timings" description="More accurate karaoke highlighting with Whisper; transcription is slower.">
+              <Switch
+                label="Precise word timings"
+                checked={settings.preciseWordTimings}
+                onChange={(preciseWordTimings) => void update({ preciseWordTimings })}
+              />
+            </Row>
+          </Section>
+
           <Section title="AI features" description="Summaries, chapters, topics, Ask and Docs use OpenRouter. It receives transcript text, plus any images or voice messages you attach in Ask.">
             <Row
               label="OpenRouter API key"
@@ -634,63 +691,6 @@ export function SettingsView() {
                 label="Analyze automatically"
                 checked={settings.autoAnalyze}
                 onChange={(autoAnalyze) => void update({ autoAnalyze })}
-              />
-            </Row>
-          </Section>
-
-          <Section title="Transcription" description="Speech models run on this computer, so recordings never leave it to be transcribed.">
-            <Row label="Language" htmlFor="settings-language" description="The language your recordings are in. Models are ranked for it.">
-              <LanguageSelect id="settings-language" align="end" />
-            </Row>
-            <Row label="Speech models" description={speechModelsSummary(models)}>
-              <Button onClick={() => navigate({ name: "models" })}>Open speech models</Button>
-            </Row>
-            <Row
-              label="Default speech model"
-              htmlFor="default-model"
-              description="Used for new transcriptions and voice messages in this language. “Automatic” picks the most accurate installed model that runs faster than real time here."
-            >
-              <SelectMenu
-                id="default-model"
-                align="end"
-                ariaLabel="Default speech model"
-                value={installedForLanguage.some((m) => m.id === settings.defaultModelId) ? settings.defaultModelId : ""}
-                onChange={(defaultModelId) => void update({ defaultModelId })}
-                options={[
-                  {
-                    value: "",
-                    label: `Automatic${autoModel ? ` (${autoModel.name})` : ` (no ${languageName(settings.transcriptionLanguage)} model installed)`}`,
-                  },
-                  ...installedForLanguage.map((m) => ({
-                    value: m.id,
-                    label: m.name,
-                    group: `Installed · ${languageName(settings.transcriptionLanguage)}`,
-                  })),
-                ]}
-              />
-            </Row>
-            <Row
-              label="Use GPU"
-              description={
-                gpuUsable ? (
-                  "Much faster for Whisper models (Taraneh, large-v3, turbo, kotoba)."
-                ) : (
-                  <span className="flex items-center gap-1.5">
-                    <Badge tone="warn">No usable GPU</Badge> Transcription runs on the CPU.
-                  </span>
-                )
-              }
-            >
-              <Switch label="Use GPU" checked={settings.useGpu && gpuUsable} disabled={!gpuUsable} onChange={(useGpu) => void update({ useGpu })} />
-            </Row>
-            <Row label="Persian digits" description="Write spoken numbers as digits in Persian transcripts.">
-              <Switch label="Persian digits" checked={settings.persianDigits} onChange={(persianDigits) => void update({ persianDigits })} />
-            </Row>
-            <Row label="Precise word timings" description="More accurate karaoke highlighting with Whisper; transcription is slower.">
-              <Switch
-                label="Precise word timings"
-                checked={settings.preciseWordTimings}
-                onChange={(preciseWordTimings) => void update({ preciseWordTimings })}
               />
             </Row>
           </Section>

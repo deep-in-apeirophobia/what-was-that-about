@@ -6,7 +6,7 @@ import { rankModels, supports } from "../lib/modelRanking";
 import { languageName } from "../lib/languages";
 import { useHardware } from "../store/hardware";
 import { LanguageSelect } from "./LanguageSelect";
-import { AccuracyLine, EstimateLine } from "./ModelCard";
+import { EstimateLine } from "./ModelCard";
 import { formatBytes } from "../lib/format";
 import { api } from "../lib/api";
 import { openExternal } from "../lib/platform";
@@ -42,6 +42,7 @@ function ModelChoice({
       type="button"
       role="radio"
       aria-checked={selected}
+      title={ranked.score?.errorRate != null ? `${ranked.score.errorRate.toFixed(1)}% error rate in ${languageName(language)} (${ranked.score.benchmark})` : undefined}
       onClick={onSelect}
       className={clsx(
         "relative flex w-full flex-col rounded-xl border p-4 text-left transition-[border-color,box-shadow]",
@@ -58,9 +59,9 @@ function ModelChoice({
         </div>
       </div>
       {ranked.recommended && <Badge tone="accent" className="mt-2 self-start">Recommended for this computer</Badge>}
+      {/* first run: how long it takes and how big it is; accuracy figures are on Speech models */}
       <div className="mt-2.5 space-y-1">
-        <AccuracyLine score={ranked.score} language={language} />
-        <EstimateLine estimate={ranked.estimate} />
+        <EstimateLine estimate={ranked.estimate} plain />
       </div>
       <div className="mt-3 flex items-center gap-3 text-[12px] text-faint">
         <span>{formatBytes(model.downloadBytes)} download</span>

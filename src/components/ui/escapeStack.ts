@@ -8,7 +8,8 @@ const stack: Entry[] = [];
 let listening = false;
 
 function onKey(e: KeyboardEvent): void {
-  if (e.key !== "Escape" || !stack.length) return;
+  // Escape while an input method is composing cancels the composition, not the overlay
+  if (e.key !== "Escape" || e.isComposing || !stack.length) return;
   e.stopPropagation();
   e.preventDefault();
   stack[stack.length - 1].handle();

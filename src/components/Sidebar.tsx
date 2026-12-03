@@ -3,7 +3,7 @@ import clsx from "clsx";
 import { ArrowDownToLine, AudioLines, CircleHelp, History, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDay, formatDuration } from "../lib/format";
 import { isTauri } from "../lib/api";
-import { MOD } from "../lib/platform";
+import { shortcut } from "../lib/platform";
 import { selectSidebarCollapsed, useApp, type Route } from "../store/app";
 import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
@@ -78,8 +78,9 @@ function MainAction({
       className={clsx(
         "flex h-[60px] flex-1 flex-col items-center justify-center gap-1 rounded-xl border text-[13px] font-semibold transition-colors [&_svg]:size-[18px] [&_svg]:shrink-0",
         active
-          ? "border-accent/40 bg-accent-soft text-accent"
-          : "border-line bg-surface text-fg shadow-card hover:border-line-strong [&_svg]:text-muted",
+          ? // the current place is the one that stands out
+            "border-accent/50 bg-accent-soft text-accent shadow-card"
+          : "border-line bg-surface text-fg hover:border-line-strong hover:bg-hover [&_svg]:text-muted",
       )}
     >
       {icon}
@@ -101,7 +102,7 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
       <button
         type="button"
         onClick={openSearch}
-        title={collapsed ? `Search recordings (${MOD}+K)` : undefined}
+        title={collapsed ? `Search recordings (${shortcut("K")})` : undefined}
         aria-label={collapsed ? "Search recordings" : undefined}
         aria-keyshortcuts="Control+K Meta+K"
         className={item}
@@ -110,7 +111,7 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
         {!collapsed && (
           <>
             <span className="flex-1 text-left">Search recordings</span>
-            <Kbd>{MOD}K</Kbd>
+            <Kbd>{shortcut("K")}</Kbd>
           </>
         )}
       </button>

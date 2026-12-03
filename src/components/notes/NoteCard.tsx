@@ -69,7 +69,8 @@ function NoteMeta({ note }: { note: Note }) {
   return (
     <span dir="ltr" title={title} className="truncate">
       {formatDate(note.createdAt)}
-      {edited && ` · edited ${formatDate(note.updatedAt)}`}
+      {/* when it was edited is in the tooltip; the narrow panel has room only for the fact */}
+      {edited && " · edited"}
     </span>
   );
 }

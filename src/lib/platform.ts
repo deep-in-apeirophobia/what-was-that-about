@@ -230,3 +230,8 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   }
   return false;
 }
+
+/** A shortcut as the platform writes it: "⌘K" on macOS, "Ctrl+K" elsewhere. */
+export function shortcut(key: string): string {
+  return isMac ? `${MOD}${key}` : `${MOD}+${key}`;
+}
