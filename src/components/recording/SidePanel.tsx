@@ -1,54 +1,76 @@
 import clsx from "clsx";
-import { scopeKey, useChats } from "../../store/chat";
+import { ArrowLeft } from "lucide-react";
 import { useRecording, type PanelTab } from "../../store/recording";
 import { AskTab } from "./AskTab";
 import { DocsTab } from "./DocsTab";
 import { NotesTab } from "./NotesTab";
 import { OverviewTab } from "./OverviewTab";
 import { RelatedTab } from "./RelatedTab";
-import { TopicsTab } from "./TopicsTab";
 
 const TABS: { id: PanelTab; label: string }[] = [
-  { id: "overview", label: "Overview" },
+  { id: "ask", label: "Ask AI" },
   { id: "notes", label: "Notes" },
-  { id: "topics", label: "Topics" },
-  { id: "ask", label: "Ask" },
+  { id: "overview", label: "Summary" },
   { id: "docs", label: "Docs" },
-  { id: "related", label: "Related" },
 ];
+
+const ASIDE = "flex w-[340px] shrink-0 flex-col border-l border-line bg-surface/60 xl:w-[400px] 2xl:w-[440px]";
+
+/** "Find related" takes over the panel until the user goes back; it is not a tab. */
+function RelatedView() {
+  const closeRelated = useRecording((s) => s.closeRelated);
+  const back = useRecording((s) => TABS.find((t) => t.id === s.relatedReturnTab)?.label ?? "Ask AI");
+  return (
+    <aside className={ASIDE} aria-label="Related moments">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-2">
+        <button
+          type="button"
+          onClick={closeRelated}
+          className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg"
+        >
+          <ArrowLeft className="size-3.5" />
+          Back to {back}
+        </button>
+        <span className="ml-auto pr-2 text-[12.5px] font-semibold">Related moments</span>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <RelatedTab />
+      </div>
+    </aside>
+  );
+}
 
 export function SidePanel() {
   const tab = useRecording((s) => s.tab);
   const setTab = useRecording((s) => s.setTab);
-  const docCount = useRecording((s) => s.detail?.docs.length ?? 0);
-  const recordingId = useRecording((s) => s.id);
-  const loadedThreads = useChats((s) => (recordingId ? s.scopes[scopeKey(recordingId)]?.threads.length : undefined));
-  const detailThreads = useRecording((s) => s.detail?.threads.length ?? 0);
-  const threadCount = loadedThreads ?? detailThreads;
   const noteCount = useRecording((s) => s.detail?.notes.length ?? 0);
   const hasRelated = useRecording((s) => !!s.related);
+
+  if (tab === "related" && hasRelated) return <RelatedView />;
+  const current = tab === "related" ? "ask" : tab;
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     e.preventDefault();
     e.stopPropagation();
-    const i = TABS.findIndex((t) => t.id === tab);
+    const i = TABS.findIndex((t) => t.id === current);
     const next = TABS[(i + (e.key === "ArrowRight" ? 1 : -1) + TABS.length) % TABS.length];
     setTab(next.id);
     document.getElementById(`panel-tab-${next.id}`)?.focus();
   };
 
   return (
-    <aside className="flex w-[400px] shrink-0 flex-col border-l border-line bg-surface/60 xl:w-[440px]" aria-label="Recording details">
+    <aside className={ASIDE} aria-label="Recording details">
       <div
         role="tablist"
         aria-label="Panels"
-        className="flex h-10 shrink-0 items-stretch overflow-x-auto border-b border-line px-2 [scrollbar-width:none] xl:gap-0.5"
+        className="flex h-10 shrink-0 items-stretch border-b border-line px-2 xl:gap-0.5"
         onKeyDown={onKeyDown}
       >
         {TABS.map((t) => {
-          const selected = t.id === tab;
-          const count = t.id === "docs" ? docCount : t.id === "ask" ? threadCount : t.id === "notes" ? noteCount : 0;
+          const selected = t.id === current;
+          // Only the notes count means something at a glance.
+          const count = t.id === "notes" ? noteCount : 0;
           return (
             <button
               key={t.id}
@@ -66,24 +88,21 @@ export function SidePanel() {
             >
               {t.label}
               {count > 0 && <span className="rounded bg-sunken px-1 text-[10.5px] text-faint tabular-nums">{count}</span>}
-              {t.id === "related" && hasRelated && !selected && <span className="size-1.5 rounded-full bg-accent" />}
               {selected && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent" />}
             </button>
           );
         })}
       </div>
       <div
-        id={`panel-${tab}`}
+        id={`panel-${current}`}
         role="tabpanel"
-        aria-labelledby={`panel-tab-${tab}`}
-        className={clsx("min-h-0 flex-1", tab === "ask" ? "flex flex-col" : "overflow-y-auto")}
+        aria-labelledby={`panel-tab-${current}`}
+        className={clsx("min-h-0 flex-1", current === "ask" ? "flex flex-col" : "overflow-y-auto")}
       >
-        {tab === "overview" && <OverviewTab />}
-        {tab === "notes" && <NotesTab />}
-        {tab === "topics" && <TopicsTab />}
-        {tab === "ask" && <AskTab />}
-        {tab === "docs" && <DocsTab />}
-        {tab === "related" && <RelatedTab />}
+        {current === "overview" && <OverviewTab />}
+        {current === "notes" && <NotesTab />}
+        {current === "ask" && <AskTab />}
+        {current === "docs" && <DocsTab />}
       </div>
     </aside>
   );

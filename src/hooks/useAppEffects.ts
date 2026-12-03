@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   api,
@@ -18,6 +18,7 @@ import { useHardware } from "../store/hardware";
 import { useLibrary } from "../store/library";
 import { useModels } from "../store/models";
 import { useRecording } from "../store/recording";
+import { invalidateSegmentTimes } from "../store/segmentTimes";
 import { useSettings } from "../store/settings";
 import { useStreams } from "../store/streams";
 import { toast } from "../store/toasts";
@@ -49,6 +50,7 @@ export function useBackendEvents(): void {
       const prev = useLibrary.getState().recordings.find((x) => x.id === r.id);
       useLibrary.getState().upsert(r);
       useRecording.getState().applyRecording(r);
+      if (prev && (prev.segmentCount !== r.segmentCount || prev.status !== r.status)) invalidateSegmentTimes(r.id);
       const route = useApp.getState().route;
       const viewing = route.name === "recording" && route.id === r.id;
       if (prev && prev.status !== "ready" && r.status === "ready" && (prev.status === "transcribing" || prev.status === "queued") && !viewing) {
@@ -102,39 +104,17 @@ export function useInitialLoad(): void {
 
 /**
  * Share the hardware profile with usage statistics, with consent: statistics are on, and the
- * user either set the switch in Settings themselves or was shown the notice in an earlier
- * session (first-run screen, or a one-time toast for people who set the app up before hardware
- * was part of the statistics), so they had a chance to turn it off. Skipping setup doesn't
- * count. The backend sends it once per app version and computer.
+ * user either set the switch in Settings or onboarding themselves, or dismissed the one-time
+ * notice (a banner on the Library) in an earlier session, so they had a chance to turn it off.
+ * Skipping setup doesn't count. The backend sends it once per app version and computer.
  */
 export function useHardwareProfile(): void {
-  // past the first-run screen: dismissed, or skipped because a model was already installed when
-  // the app started (one installed during setup leaves the screen open until it's closed)
-  const onboardingDismissed = useApp((s) => s.onboardingDismissed);
-  const loaded = useModels((s) => s.loaded);
-  const hasModel = useModels((s) => s.models.some((m) => m.status === "ready"));
-  const [modelAtLaunch, setModelAtLaunch] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (loaded && modelAtLaunch === null) setModelAtLaunch(hasModel);
-  }, [loaded, hasModel, modelAtLaunch]);
-  const dismissed = onboardingDismissed || modelAtLaunch === true;
-  const seen = useApp((s) => s.statsNoticeSeen);
   const seenBefore = useApp((s) => s.statsNoticeSeenBefore);
   const choice = useApp((s) => s.statsChoiceMade);
   const analytics = useSettings((s) => s.settings?.analyticsEnabled);
   useEffect(() => {
-    if (!analytics) return;
-    if (seenBefore || choice) {
-      void api.sendHardwareProfile().catch((e) => console.warn("hardware profile", e));
-    } else if (dismissed && !seen) {
-      toast.info(
-        "Usage statistics now include this computer's hardware",
-        "CPU, memory and GPU, and how fast each speech model runs here, so we know which models people can use. Nothing about your recordings. You can turn statistics off in Settings → Privacy.",
-        { label: "Settings", onClick: () => useApp.getState().navigate({ name: "settings" }) },
-      );
-      useApp.getState().markStatsNoticeSeen();
-    }
-  }, [analytics, seenBefore, choice, dismissed, seen]);
+    if (analytics && (seenBefore || choice)) void api.sendHardwareProfile().catch((e) => console.warn("hardware profile", e));
+  }, [analytics, seenBefore, choice]);
 }
 
 /** Apply settings.theme ("system" follows the OS) to <html>. */
@@ -151,6 +131,19 @@ export function useTheme(): void {
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
   }, [theme]);
+}
+
+/** Below this width the sidebar collapses on its own, to leave room for the transcript. */
+const NARROW_QUERY = "(max-width: 1279px)";
+
+export function useNarrowWindow(): void {
+  useEffect(() => {
+    const mq = window.matchMedia(NARROW_QUERY);
+    const apply = () => useApp.getState().setNarrow(mq.matches);
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, []);
 }
 
 /** Whole-window file drag & drop → import, or attach when dropped on an Ask chat. */
@@ -178,8 +171,10 @@ export function useGlobalShortcuts(): void {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
         const app = useApp.getState();
+        // Never stack search on top of another dialog (onboarding, confirmations…).
+        if (!app.searchOpen && isOverlayOpen()) return;
+        e.preventDefault();
         app.setSearchOpen(!app.searchOpen);
         return;
       }

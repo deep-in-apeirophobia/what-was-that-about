@@ -6,7 +6,7 @@ type Variant = "primary" | "secondary" | "ghost" | "danger" | "danger-ghost" | "
 type Size = "sm" | "md" | "lg";
 
 const VARIANTS: Record<Variant, string> = {
-  primary: "bg-accent text-accent-fg hover:bg-accent-hover shadow-sm",
+  primary: "bg-accent-solid text-accent-fg hover:bg-accent-solid-hover shadow-sm",
   secondary: "bg-surface text-fg border border-line hover:bg-hover hover:border-line-strong",
   ghost: "text-muted hover:text-fg hover:bg-hover",
   danger: "bg-danger text-white hover:brightness-110 shadow-sm",
@@ -61,7 +61,7 @@ const ICON_SIZES = { xs: "size-6 rounded-md", sm: "size-7 rounded-md", md: "size
 const ICON_VARIANTS = {
   ghost: "text-muted hover:text-fg hover:bg-hover",
   secondary: "text-fg bg-surface border border-line hover:bg-hover",
-  primary: "bg-accent text-accent-fg hover:bg-accent-hover shadow-sm",
+  primary: "bg-accent-solid text-accent-fg hover:bg-accent-solid-hover shadow-sm",
   "danger-ghost": "text-muted hover:text-danger hover:bg-danger-soft",
 };
 

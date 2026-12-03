@@ -158,7 +158,7 @@ pub fn detect_speakers(
 ) -> Result<()> {
     let state = app.state::<AppState>();
     let (spec, file) = speaker_model(app).ok_or_else(|| {
-        anyhow!("Install a speaker model from the Models page to detect speakers.")
+        anyhow!("Install a speaker model from Settings → Speech models to detect speakers.")
     })?;
     let samples = match samples {
         Some(s) => s,
@@ -480,8 +480,8 @@ pub fn transcribe_clip(
         };
     let no_model = || {
         anyhow!(
-            "To send voice messages to this AI model, install a speech model for your language on \
-             the Models page (or choose an AI model that accepts audio)."
+            "To send voice messages to this AI model, install a speech model for your language from \
+             Settings → Speech models (or choose an AI model that accepts audio)."
         )
     };
     let mut cache = match state.engine.try_lock() {
@@ -654,13 +654,13 @@ fn run_job(
     if model_id.is_empty() {
         bail!(
             "None of the installed speech models handles the language set in Settings. Install \
-             one from the Models page, or pick a model from the menu next to Transcribe."
+             one from Settings → Speech models, or pick a model from the menu next to Transcribe."
         );
     }
     let spec = models::spec(model_id).ok_or_else(|| anyhow!("unknown model {model_id}"))?;
     let model_file = models::model_file(&state.paths.models, spec.id).ok_or_else(|| {
         anyhow!(
-            "{} is not installed. Install it from the Models page.",
+            "{} is not installed. Install it from Settings → Speech models.",
             spec.name
         )
     })?;

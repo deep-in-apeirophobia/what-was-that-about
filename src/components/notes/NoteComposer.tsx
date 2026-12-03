@@ -3,7 +3,7 @@ import clsx from "clsx";
 import { Ban, StickyNote } from "lucide-react";
 import { formatTimeRange } from "../../lib/format";
 import { NOTE_COLOR_LABELS, noteColor, noteTint } from "../../lib/notes";
-import { MOD } from "../../lib/platform";
+import { shortcut } from "../../lib/platform";
 import { NOTE_COLORS, type NoteColor } from "../../lib/types";
 import { Button } from "../ui/Button";
 import { textareaClass } from "../ui/misc";
@@ -157,7 +157,7 @@ export function NoteComposer({
         <NoteColorPicker value={color} onChange={setColor} />
         <div className="ms-auto flex items-center gap-1.5">
           <span className="me-1 text-[11px] text-faint" dir="ltr">
-            {MOD}+Enter to save · Esc to cancel
+            {shortcut("Enter")} to save · Esc to cancel
           </span>
           <Button size="sm" variant="ghost" onClick={onCancel}>
             Cancel

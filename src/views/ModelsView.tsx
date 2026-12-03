@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import clsx from "clsx";
-import { ChevronDown, Cpu, Folder, Gpu, HardDrive, MemoryStick, RefreshCw } from "lucide-react";
+import { DisclosureChevron } from "../components/ui/Disclosure";
+import { ChevronRight, Cpu, Folder, Gpu, HardDrive, MemoryStick, RefreshCw } from "lucide-react";
 import { formatBytes } from "../lib/format";
 import { languageName } from "../lib/languages";
 import { rankModels, resolveDefaultModel } from "../lib/modelRanking";
 import { useHardware } from "../store/hardware";
 import { useModels } from "../store/models";
+import { useApp } from "../store/app";
 import { useSettings } from "../store/settings";
 import { Button } from "../components/ui/Button";
 import { Badge, Spinner } from "../components/ui/misc";
@@ -107,6 +108,7 @@ function SystemPanel() {
 }
 
 export function ModelsView() {
+  const navigate = useApp((s) => s.navigate);
   const models = useModels((s) => s.models);
   const speakerModels = useModels((s) => s.speakerModels);
   const loaded = useModels((s) => s.loaded);
@@ -131,15 +133,23 @@ export function ModelsView() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-3.5">
+      <header className="flex flex-wrap items-end gap-3 border-b border-line px-6 py-3.5">
         <div className="mr-auto">
+          <nav aria-label="Breadcrumb" className="mb-0.5 flex items-center gap-1 text-[12px] text-faint">
+            <button type="button" onClick={() => navigate({ name: "settings" })} className="hover:text-fg">
+              Settings
+            </button>
+            <ChevronRight className="size-3" />
+          </nav>
           <h1 className="text-[17px] font-semibold">Speech models</h1>
-          <p className="text-[12.5px] text-muted">Models run locally — audio never leaves this computer.</p>
+          <p className="text-[12.5px] text-muted">Models run on this computer, so recordings never leave it to be transcribed.</p>
         </div>
-        <label htmlFor="models-language" className="text-[12.5px] text-muted">
-          I transcribe in
-        </label>
-        <LanguageSelect id="models-language" />
+        <div className="flex items-center gap-2">
+          <label htmlFor="models-language" className="text-[12.5px] text-muted">
+            I transcribe in
+          </label>
+          <LanguageSelect id="models-language" align="end" />
+        </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-4 p-6">
@@ -154,7 +164,9 @@ export function ModelsView() {
                 {report ? " and by what runs well on this computer" : ""}.{" "}
                 {report &&
                   (realtimeCount > 0
-                    ? `${realtimeCount} of them can transcribe a recording in less time than it lasts here.`
+                    ? realtimeCount === ranked.length
+                      ? `All of them can transcribe a recording in less time than it lasts here.`
+                      : `${realtimeCount} of them can transcribe a recording in less time than it lasts here.`
                     : "None of them can keep up with real time on this computer, so transcriptions will take longer than the recordings.")}{" "}
                 {!report && !hardwareFailed && <Spinner className="inline size-3" />}
                 {!report && hardwareFailed && (
@@ -185,7 +197,7 @@ export function ModelsView() {
                     aria-expanded={othersOpen}
                     className="flex items-center gap-1.5 py-1 text-[13px] font-medium text-muted hover:text-fg"
                   >
-                    <ChevronDown className={clsx("size-3.5 transition-transform", othersOpen && "rotate-180")} />
+                    <DisclosureChevron open={othersOpen} />
                     Models for other languages ({others.length}
                     {others.some((m) => m.status === "ready") ? `, ${others.filter((m) => m.status === "ready").length} installed` : ""})
                   </button>

@@ -4,9 +4,9 @@ import {
   ChevronDown,
   Copy,
   Eye,
-  EyeOff,
   Link,
   Merge,
+  Network,
   MoreHorizontal,
   Pencil,
   Play,
@@ -15,6 +15,8 @@ import {
   Split,
   StickyNote,
   Trash2,
+  Undo2,
+  UserRound,
   Users,
   X,
 } from "lucide-react";
@@ -29,10 +31,10 @@ import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
-import { Dialog } from "../ui/Dialog";
+import { ConfirmDialog, Dialog } from "../ui/Dialog";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { Segmented, Spinner, Switch, inputClass } from "../ui/misc";
-import { speakerItems, type SegmentHandlers } from "./SegmentRow";
+import type { SegmentHandlers } from "./SegmentRow";
 import { cancelSpeakers, changeSpeakers, detectSpeakers } from "./actions";
 
 const STAGE_LABEL: Record<string, string> = {
@@ -117,7 +119,7 @@ export function startDetection(recordingId: string, ready: boolean) {
     markRemoved(recordingId, false);
     void detectSpeakers(recordingId);
   } else
-    toast.info("Speaker detection needs a speaker model", "Install it from the Models page (about 30 MB, works offline).", {
+    toast.info("Speaker detection needs a speaker model", "Install it from Settings → Speech models (about 30 MB, works offline).", {
       label: "Open Models",
       onClick: () => useApp.getState().navigate({ name: "models" }),
     });
@@ -150,7 +152,7 @@ export async function nameSpeakersWithAi(recordingId: string): Promise<void> {
   if (!ok) return;
   const after = useRecording.getState().detail?.speakers ?? before;
   const named = after.filter((s) => s.aiNamed).length;
-  if (named) toast.success(`Named ${pluralize(named, "speaker")}`, "From what's said in the recording. Right-click a sentence to rename.");
+  if (named) toast.success(`Named ${pluralize(named, "speaker")}`, "From what's said in the recording. Click a name above the transcript to rename it.");
   else toast.info("No names found", "Nobody is clearly named in the recording.");
 }
 
@@ -313,6 +315,31 @@ function SpeakerChip({
 }
 
 /** The speakers panel (opened from the toolbar): chips, count, detect again, AI names. */
+/** Speaker counts chosen per recording (saved on this computer); the backend reclusters but doesn't keep the choice. */
+const COUNTS_KEY = "wwta.speakerCounts";
+const chosenCounts = {
+  all(): Record<string, number> {
+    try {
+      return JSON.parse(localStorage.getItem(COUNTS_KEY) ?? "{}") as Record<string, number>;
+    } catch {
+      return {};
+    }
+  },
+  get(id: string): number | null {
+    return chosenCounts.all()[id] ?? null;
+  },
+  set(id: string, n: number | null): void {
+    const all = chosenCounts.all();
+    if (n == null) delete all[id];
+    else all[id] = n;
+    try {
+      localStorage.setItem(COUNTS_KEY, JSON.stringify(all));
+    } catch {
+      /* storage unavailable: the choice lasts until the panel closes */
+    }
+  },
+};
+
 export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; speakers: Speaker[] }) {
   const filter = useRecording((s) => s.speakerFilter);
   const setFilter = useRecording((s) => s.setSpeakerFilter);
@@ -329,8 +356,29 @@ export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; 
     const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
     setFilter({ mode: filter?.mode ?? "only", ids: next });
   };
+  // the count the user picked for this recording; null = found automatically
+  const [countChoice, setCountChoice] = useState<number | null>(() => chosenCounts.get(recordingId));
+  useEffect(() => setCountChoice(chosenCounts.get(recordingId)), [recordingId]);
+  const setChosenCount = ({ id, n }: { id: string; n: number | null }) => {
+    chosenCounts.set(id, n);
+    if (id === recordingId) setCountChoice(n);
+  };
+  const [confirmClear, setConfirmClear] = useState(false);
   const setCount = (count: number | null) =>
-    void changeSpeakers(recordingId, "Couldn't change the number of speakers", () => api.setSpeakerCount(recordingId, count));
+    void changeSpeakers(recordingId, "Couldn't change the number of speakers", () => api.setSpeakerCount(recordingId, count)).then(
+      (ok) => ok && setChosenCount({ id: recordingId, n: count }),
+    );
+  const clearSpeakers = () => {
+    setConfirmClear(false);
+    void changeSpeakers(recordingId, "Couldn't remove the speakers", () => api.clearSpeakers(recordingId)).then(
+      (ok) => {
+        if (!ok) return;
+        chosenCounts.set(recordingId, null);
+        setCountChoice(null);
+        markRemoved(recordingId, true);
+      },
+    );
+  };
   const nameWithAi = async () => {
     setNaming(true);
     await nameSpeakersWithAi(recordingId);
@@ -389,11 +437,17 @@ export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; 
               )}
               items={[
                 { heading: "Number of speakers" },
-                { key: "auto", label: "Find automatically", onSelect: () => setCount(null) },
+                {
+                  key: "auto",
+                  label: "Find automatically",
+                  hint: countChoice == null ? `found ${visible.length}` : undefined,
+                  checked: countChoice == null,
+                  onSelect: () => setCount(null),
+                },
                 ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
                   key: `n${n}`,
                   label: pluralize(n, "speaker"),
-                  checked: visible.length === n,
+                  checked: countChoice === n,
                   onSelect: () => setCount(n),
                 })),
               ]}
@@ -421,24 +475,34 @@ export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; 
                 hint: "keeps names",
                 icon: <RefreshCw />,
                 disabled: running,
-                onSelect: () => startDetection(recordingId, modelReady),
+                onSelect: () => {
+                  // detection finds the count again
+                  setChosenCount({ id: recordingId, n: null });
+                  startDetection(recordingId, modelReady);
+                },
               },
               {
                 key: "clear",
-                label: "Remove speakers",
+                label: "Remove speakers…",
                 icon: <Trash2 />,
                 danger: true,
                 disabled: running,
-                onSelect: () =>
-                  void changeSpeakers(recordingId, "Couldn't remove the speakers", () => api.clearSpeakers(recordingId)).then(
-                    (ok) => ok && markRemoved(recordingId, true),
-                  ),
+                onSelect: () => setConfirmClear(true),
               },
             ]}
           />
         </div>
       </div>
       <RenameSpeakerDialog recordingId={recordingId} speaker={renaming} onClose={() => setRenaming(null)} />
+      <ConfirmDialog
+        open={confirmClear}
+        title="Remove the speakers?"
+        message="The transcript keeps its text but loses who said what, including the names you gave. You can detect speakers again later."
+        confirmLabel="Remove speakers"
+        danger
+        onConfirm={clearSpeakers}
+        onCancel={() => setConfirmClear(false)}
+      />
     </div>
   );
 }
@@ -492,48 +556,37 @@ interface SentenceMenuArgs {
   filter: SpeakerFilter | null;
   handlers: SegmentHandlers;
   edit: () => void;
-  rename: (s: Speaker) => void;
+  /** Swap the menu for the list of speakers to give the sentence to. */
+  reassign: () => void;
   detect: (() => void) | null;
 }
 
-/** The menu of a right-clicked sentence: its actions, then who said it (filter, rename,
- *  reassign). */
-export function sentenceMenu({ seg, speakers, filter, handlers, edit, rename, detect }: SentenceMenuArgs): MenuEntry[] {
+/** The menu of a sentence (right-click, "⋯", Shift+F10): its actions, a filter shortcut,
+ *  then who said it. */
+export function sentenceMenu({ seg, speakers, filter, handlers, edit, reassign, detect }: SentenceMenuArgs): MenuEntry[] {
   const setFilter = useRecording.getState().setSpeakerFilter;
   const items: MenuEntry[] = [
     { key: "play", label: "Play from here", icon: <Play />, onSelect: () => handlers.play(seg) },
-    { key: "copy", label: "Copy", icon: <Copy />, onSelect: () => handlers.copy(seg) },
+    { key: "note", label: "Add note", icon: <StickyNote />, hint: "N", onSelect: () => handlers.addNote(seg) },
+    { key: "related", label: "Find related moments", icon: <Network />, onSelect: () => handlers.related(seg) },
+    "separator",
+    { key: "copy", label: "Copy sentence", icon: <Copy />, onSelect: () => handlers.copy(seg) },
     { key: "link", label: "Copy link to this moment", icon: <Link />, onSelect: () => handlers.copyLink(seg) },
-    { key: "note", label: "Add note", icon: <StickyNote />, onSelect: () => handlers.addNote(seg) },
+    "separator",
     { key: "edit", label: "Edit text", icon: <Pencil />, onSelect: edit },
   ];
+  if (seg.originalText != null)
+    items.push({ key: "restore", label: "Undo the AI fix", icon: <Undo2 />, onSelect: () => handlers.restoreOriginal(seg) });
+  // One filter shortcut; hiding and renaming live on the speaker chips and the name above a turn.
   const speaker = seg.speaker != null ? speakers.find((s) => s.id === seg.speaker) : undefined;
-  if (speaker) {
-    const label = speakerLabel(speaker);
-    const onlyThis = filter?.mode === "only" && filter.ids.length === 1 && filter.ids[0] === speaker.id;
-    items.push("separator", { heading: label });
-    if (!onlyThis)
-      items.push({
-        key: "only",
-        label: `Show only ${label}`,
-        icon: <Eye />,
-        onSelect: () => setFilter({ mode: "only", ids: [speaker.id] }),
-      });
-    items.push({
-      key: "hide",
-      label: `Hide ${label}`,
-      icon: <EyeOff />,
-      onSelect: () =>
-        setFilter(
-          filter?.mode === "hide"
-            ? { mode: "hide", ids: [...new Set([...filter.ids, speaker.id])] }
-            : { mode: "hide", ids: [speaker.id] },
-        ),
-    });
-    if (filter) items.push({ key: "everyone", label: "Show everyone", icon: <Users />, onSelect: () => setFilter(null) });
-    items.push({ key: "rename", label: `Rename ${label}…`, icon: <Pencil />, onSelect: () => rename(speaker) });
-  }
-  if (speakers.length) items.push("separator", ...speakerItems(seg, speakers, handlers));
+  const who: MenuEntry[] = [];
+  if (filter) who.push({ key: "everyone", label: "Show everyone", icon: <Users />, onSelect: () => setFilter(null) });
+  else if (speaker && speakers.length > 1)
+    who.push({ key: "only", label: `Show only ${speakerLabel(speaker)}`, icon: <Eye />, onSelect: () => setFilter({ mode: "only", ids: [speaker.id] }) });
+  // the list of speakers opens in place of this menu, which keeps this one short
+  if (speakers.length)
+    who.push({ key: "speaker", label: "Change speaker…", hint: speaker ? speakerLabel(speaker) : undefined, icon: <UserRound />, onSelect: reassign });
+  if (who.length) items.push("separator", ...who);
   else if (detect) items.push("separator", { key: "detect", label: "Detect speakers", icon: <Users />, onSelect: detect });
   return items;
 }

@@ -1,16 +1,13 @@
 import clsx from "clsx";
-import { CheckSquare, RefreshCw, Sparkles } from "lucide-react";
+import { CheckSquare, Sparkles } from "lucide-react";
 import { formatTime } from "../../lib/format";
 import { findActiveIndex } from "../../lib/segments";
-import type { Chapter } from "../../lib/types";
+import type { Chapter, Tag } from "../../lib/types";
 import { usePlayer } from "../../store/player";
-import { useLibrary } from "../../store/library";
 import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
-import { Button } from "../ui/Button";
 import { Markdown } from "../ui/Markdown";
 import { NoKeyCta, PanelSection } from "./AiCta";
-import { analyzeRecording } from "./actions";
 import { AnalyzeButton, shouldFixFirst } from "./AnalyzeButton";
 
 function ChapterList({ chapters }: { chapters: Chapter[] }) {
@@ -23,7 +20,7 @@ function ChapterList({ chapters }: { chapters: Chapter[] }) {
             type="button"
             onClick={() => usePlayer.getState().seek(c.start, true)}
             className={clsx(
-              "flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors",
+              "flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors",
               i === active ? "bg-active-row" : "hover:bg-hover",
             )}
           >
@@ -47,16 +44,45 @@ function ChapterList({ chapters }: { chapters: Chapter[] }) {
   );
 }
 
+function TopicChips({ tags }: { tags: Tag[] }) {
+  const selectedTag = useRecording((s) => s.selectedTag);
+  const selectTag = useRecording((s) => s.selectTag);
+  const sorted = [...tags].sort((a, b) => b.segments.length - a.segments.length);
+  return (
+    <>
+      <div className="flex flex-wrap gap-1.5">
+        {sorted.map((t) => {
+          const on = t.name === selectedTag;
+          return (
+            <button
+              key={t.name}
+              type="button"
+              aria-pressed={on}
+              onClick={() => selectTag(on ? null : t.name)}
+              title={t.description}
+              className={clsx(
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px] transition-colors",
+                on ? "border-ok bg-ok-soft text-ok" : "border-line bg-surface text-muted hover:border-line-strong hover:text-fg",
+              )}
+            >
+              <span dir="auto">{t.name}</span>
+              <span className={clsx("text-[11px] tabular-nums", on ? "text-ok" : "text-faint")}>{t.segments.length}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-2.5 text-[12px] text-faint">Pick a topic to highlight where it comes up in the transcript.</p>
+    </>
+  );
+}
+
 export function OverviewTab() {
   const detail = useRecording((s) => s.detail)!;
   const settings = useSettings((s) => s.settings);
-  const busy = useLibrary((s) => !!s.analyzing[detail.recording.id]);
-  const fixing = useLibrary((s) => !!s.fixing[detail.recording.id]);
   const { analysis, recording, segments } = detail;
   const keyOk = hasApiKey(settings);
   const canAnalyze = recording.status === "ready" && segments.length > 0;
 
-  const run = () => void analyzeRecording(recording.id, { fixFirst: shouldFixFirst(detail) });
 
   if (!analysis) {
     if (!keyOk) return <NoKeyCta what="get a summary, chapters and topics" />;
@@ -68,7 +94,9 @@ export function OverviewTab() {
         <div className="mt-3 text-[13.5px] font-semibold">No AI overview yet</div>
         <p className="mx-auto mt-1 max-w-xs text-[12.5px] text-muted">
           {canAnalyze
-            ? "Get a summary, key points, action items, chapters and topics for this recording."
+            ? `Get a summary, key points, action items, chapters and topics for this recording.${
+                shouldFixFirst(detail) ? " Speech recognition errors in the transcript are corrected first; you can undo that." : ""
+              }`
             : "Once the transcript is ready you can get a summary, chapters and topics."}
         </p>
         <div className="mt-4">
@@ -83,11 +111,7 @@ export function OverviewTab() {
       <PanelSection
         title="Summary"
         action={
-          keyOk && canAnalyze ? (
-            <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3" />} loading={busy} disabled={fixing} onClick={run}>
-              Refresh
-            </Button>
-          ) : undefined
+          keyOk && canAnalyze ? <AnalyzeButton detail={detail} size="sm" variant="secondary" /> : undefined
         }
       >
         {analysis.title && (
@@ -127,6 +151,12 @@ export function OverviewTab() {
       {analysis.chapters.length > 0 && (
         <PanelSection title="Chapters">
           <ChapterList chapters={analysis.chapters} />
+        </PanelSection>
+      )}
+
+      {analysis.tags.length > 0 && (
+        <PanelSection title="Topics">
+          <TopicChips tags={analysis.tags} />
         </PanelSection>
       )}
 

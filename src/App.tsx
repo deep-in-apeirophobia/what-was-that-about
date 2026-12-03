@@ -19,6 +19,7 @@ import {
   useGlobalShortcuts,
   useHardwareProfile,
   useInitialLoad,
+  useNarrowWindow,
   useTheme,
 } from "./hooks/useAppEffects";
 
@@ -47,6 +48,7 @@ export default function App() {
   useHardwareProfile();
   useBackendEvents();
   useTheme();
+  useNarrowWindow();
   useFileDrop();
   useGlobalShortcuts();
 

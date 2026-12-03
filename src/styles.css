@@ -18,9 +18,12 @@
   --line-strong: #d4d2cc;
   --fg: #1d1d1b;
   --muted: #65645f;
-  --faint: #9b9993;
+  --faint: #6c6a63;
   --accent: #5b5bd6;
   --accent-hover: #4b4bc4;
+  /* Fill behind white text (primary buttons); 4.5:1 or better in both themes. */
+  --accent-solid: #5b5bd6;
+  --accent-solid-hover: #4b4bc4;
   --accent-soft: #ededfc;
   --accent-fg: #ffffff;
   --ok: #24855a;
@@ -56,9 +59,11 @@
   --line-strong: #3a3a42;
   --fg: #ececee;
   --muted: #a3a3ad;
-  --faint: #6e6e78;
+  --faint: #878791;
   --accent: #8080f2;
   --accent-hover: #9393f5;
+  --accent-solid: #5f5fdc;
+  --accent-solid-hover: #5353cc;
   --accent-soft: #24244a;
   --accent-fg: #ffffff;
   --ok: #4cc38a;
@@ -98,6 +103,8 @@
   --color-faint: var(--faint);
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
+  --color-accent-solid: var(--accent-solid);
+  --color-accent-solid-hover: var(--accent-solid-hover);
   --color-accent-soft: var(--accent-soft);
   --color-accent-fg: var(--accent-fg);
   --color-ok: var(--ok);
@@ -260,4 +267,13 @@ mark.fix-removed.fix-minor {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Small all-caps label above a group (menus, lists, panel sections). One style everywhere. */
+@utility eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.025em;
+  color: var(--faint);
 }

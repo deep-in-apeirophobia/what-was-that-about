@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import clsx from "clsx";
 import { X } from "lucide-react";
 import { Button, IconButton } from "./Button";
+import { pushEscape } from "./escapeStack";
 
 let openCount = 0;
 /** True while any modal overlay is open (global shortcuts back off). */
@@ -24,6 +25,8 @@ export interface DialogProps {
   /** Position near the top (command palette style) instead of centred. */
   top?: boolean;
   initialFocus?: React.RefObject<HTMLElement | null>;
+  /** Id of the element that names the dialog, for bare dialogs with their own heading. */
+  labelledBy?: string;
 }
 
 const SIZES = {
@@ -46,6 +49,7 @@ export function Dialog({
   className,
   top,
   initialFocus,
+  labelledBy,
 }: DialogProps) {
   const panel = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -61,13 +65,8 @@ export function Dialog({
       panel.current;
     requestAnimationFrame(() => focusTarget?.focus());
 
+    const popEscape = pushEscape(() => onCloseRef.current());
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        e.preventDefault();
-        onCloseRef.current();
-        return;
-      }
       if (e.key === "Tab" && panel.current) {
         const items = Array.from(panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
           (el) => el.offsetParent !== null,
@@ -75,10 +74,16 @@ export function Dialog({
         if (!items.length) return;
         const first = items[0];
         const last = items[items.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        const active = document.activeElement;
+        // Focus on the panel itself (dialogs without a text field start there) or anywhere
+        // outside it must not let Tab escape behind the modal.
+        if (active === panel.current || !panel.current.contains(active)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && active === first) {
           e.preventDefault();
           last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && active === last) {
           e.preventDefault();
           first.focus();
         }
@@ -87,6 +92,7 @@ export function Dialog({
     window.addEventListener("keydown", onKey, true);
     return () => {
       openCount--;
+      popEscape();
       window.removeEventListener("keydown", onKey, true);
       previouslyFocused?.focus?.();
     };
@@ -108,7 +114,8 @@ export function Dialog({
         ref={panel}
         role="dialog"
         aria-modal="true"
-        aria-label={typeof title === "string" ? title : undefined}
+        aria-label={!labelledBy && typeof title === "string" ? title : undefined}
+        aria-labelledby={labelledBy}
         tabIndex={-1}
         className={clsx(
           "relative flex w-full flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop animate-pop-in outline-none",
@@ -158,16 +165,20 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   return (
     <Dialog
       open={open}
       onClose={onCancel}
       title={title}
       size="sm"
-      initialFocus={confirmRef}
+      // a destructive action is never one Enter away
+      initialFocus={danger ? cancelRef : confirmRef}
       footer={
         <>
-          <Button onClick={onCancel}>Cancel</Button>
+          <Button ref={cancelRef} onClick={onCancel}>
+            Cancel
+          </Button>
           <Button ref={confirmRef} variant={danger ? "danger" : "primary"} loading={busy} onClick={onConfirm}>
             {confirmLabel}
           </Button>

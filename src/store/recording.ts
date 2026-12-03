@@ -16,9 +16,10 @@ import type {
   SpeakerUpdate,
   Waveform,
 } from "../lib/types";
+import { useApp } from "./app";
 import { attempt, toast } from "./toasts";
 
-export type PanelTab = "overview" | "notes" | "topics" | "ask" | "docs" | "related";
+export type PanelTab = "ask" | "notes" | "overview" | "docs" | "related";
 
 const LS_FONT = "wwta.transcriptFontSize";
 const LS_HIGHLIGHT_FIXES = "wwta.highlightFixes";
@@ -90,6 +91,8 @@ interface RecordingState {
   tab: PanelTab;
   selectedTag: string | null;
   related: RelatedState | null;
+  /** Tab to go back to when the Related view is closed. */
+  relatedReturnTab: PanelTab;
   findOpen: boolean;
   fontSize: number;
   /** Mark the words an AI fix changed in the transcript. */
@@ -132,6 +135,7 @@ interface RecordingState {
   setTab: (tab: PanelTab) => void;
   selectTag: (tag: string | null) => void;
   findRelated: (seg: Segment) => Promise<void>;
+  closeRelated: () => void;
   setFindOpen: (open: boolean) => void;
   setFontSize: (size: number) => void;
   setHighlightFixes: (on: boolean) => void;
@@ -166,9 +170,10 @@ export const useRecording = create<RecordingState>((set, get) => ({
   error: null,
   waveform: null,
   waveformError: null,
-  tab: "overview",
+  tab: "ask",
   selectedTag: null,
   related: null,
+  relatedReturnTab: "ask",
   findOpen: false,
   fontSize: readFont(),
   highlightFixes: readHighlightFixes(),
@@ -200,7 +205,7 @@ export const useRecording = create<RecordingState>((set, get) => ({
       noteDraft: null,
       noteEditor: null,
       noteReveal: null,
-      tab: get().tab === "related" ? "overview" : get().tab,
+      tab: get().tab === "related" ? "ask" : get().tab,
     });
     await get().reload();
     void get().loadWaveform();
@@ -325,10 +330,21 @@ export const useRecording = create<RecordingState>((set, get) => ({
   setTab: (tab) => set({ tab }),
   selectTag: (selectedTag) => set({ selectedTag }),
 
+  closeRelated: () => {
+    const { tab, relatedReturnTab } = get();
+    set({ related: null, tab: tab === "related" ? relatedReturnTab : tab });
+  },
+
   findRelated: async (seg) => {
     const id = get().id;
     if (!id) return;
-    set({ related: { segmentId: seg.id, text: seg.text, hits: null, error: null }, tab: "related" });
+    const tab = get().tab;
+    useApp.getState().showPanel();
+    set({
+      related: { segmentId: seg.id, text: seg.text, hits: null, error: null },
+      tab: "related",
+      relatedReturnTab: tab === "related" ? get().relatedReturnTab : tab,
+    });
     try {
       const hits = await api.relatedSegments(id, seg.id, 12);
       if (get().related?.segmentId === seg.id) set({ related: { segmentId: seg.id, text: seg.text, hits, error: null } });

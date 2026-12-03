@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Download, Ellipsis, Sparkles, Trash2, Undo2, X } from "lucide-react";
+import { ChevronLeft, Download, Ellipsis, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatDate, formatDuration, pluralize } from "../../lib/format";
 import { fileName } from "../../lib/platform";
@@ -12,12 +12,12 @@ import { hasApiKey, useSettings } from "../../store/settings";
 import { attempt, toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
 import { ConfirmDialog } from "../ui/Dialog";
-import { Menu } from "../ui/Menu";
+import { Menu, type MenuItem } from "../ui/Menu";
 import { StatusBadge, isRunning } from "../RecordingStatus";
-import { cancelTranscription, enableSemanticSearch, revertTranscriptFixes } from "./actions";
+import { cancelTranscription, enableSemanticSearch, revertTranscriptFixes, startTranscription } from "./actions";
 import { AnalyzeButton } from "./AnalyzeButton";
 import { ExportDialog } from "./ExportDialog";
-import { TranscribeButton } from "./TranscribeControls";
+import { TranscribeButton, readyModels } from "./TranscribeControls";
 
 function EditableTitle({ id, title }: { id: string; title: string }) {
   const [editing, setEditing] = useState(false);
@@ -82,7 +82,7 @@ function EditableTitle({ id, title }: { id: string; title: string }) {
 }
 
 export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
-  const { recording, analysis } = detail;
+  const { recording } = detail;
   const navigate = useApp((s) => s.navigate);
   const progress = useLibrary((s) => s.progress[recording.id]);
   const fixing = useLibrary((s) => !!s.fixing[recording.id]);
@@ -98,6 +98,16 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
   const ready = recording.status === "ready" && detail.segments.length > 0;
   const keyOk = hasApiKey(settings);
   const modelName = recording.modelId ? (models.find((m) => m.id === recording.modelId)?.name ?? recording.modelId) : null;
+
+  const installed = readyModels(models);
+  const retranscribeItems: MenuItem[] = installed.length
+    ? installed.map((m) => ({
+        key: `retranscribe-${m.id}`,
+        label: installed.length > 1 ? `Re-transcribe with ${m.name}` : "Re-transcribe",
+        icon: <RefreshCw />,
+        onSelect: () => void startTranscription(recording.id, m.id),
+      }))
+    : [{ key: "retranscribe", label: "Re-transcribe (install a speech model)…", icon: <RefreshCw />, onSelect: () => navigate({ name: "models" }) }];
 
   const onDelete = async () => {
     setDeleting(true);
@@ -116,37 +126,20 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
 
   return (
     <header className="shrink-0 border-b border-line px-5 pt-3 pb-3">
-      <nav aria-label="Breadcrumb" className="mb-1 flex items-center gap-1 text-[12px] text-faint">
-        <button type="button" onClick={() => navigate({ name: "library" })} className="hover:text-fg">
+      {/* The recording has one name (its title); the source file is in the title's tooltip. */}
+      <nav aria-label="Breadcrumb" className="mb-1 flex items-center text-[12px] text-faint">
+        <button type="button" onClick={() => navigate({ name: "library" })} className="flex items-center gap-1 hover:text-fg">
+          <ChevronLeft className="size-3" />
           Library
         </button>
-        <ChevronRight className="size-3" />
-        <span className="truncate" title={recording.sourcePath}>
-          {fileName(recording.sourcePath)}
-        </span>
       </nav>
       <div className="flex items-center gap-3">
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col" title={`File: ${fileName(recording.sourcePath)}`}>
           <EditableTitle id={recording.id} title={recording.title} />
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
             <span className="tabular-nums">{formatDuration(recording.durationSec)}</span>
             <span className="text-faint">·</span>
             <span>{formatDate(recording.createdAt)}</span>
-            {modelName && (
-              <>
-                <span className="text-faint">·</span>
-                <span title="Speech model used">{modelName}</span>
-              </>
-            )}
-            {analysis && (
-              <>
-                <span className="text-faint">·</span>
-                <span className="flex items-center gap-1" title="AI analysis">
-                  <Sparkles className="size-3 text-accent" />
-                  {analysis.model.split("/").pop()}
-                </span>
-              </>
-            )}
             <StatusBadge recording={recording} progress={progress} />
           </div>
         </div>
@@ -156,16 +149,22 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
             <Button icon={<X className="size-3.5" />} onClick={() => void cancelTranscription(recording.id)}>
               Cancel transcription
             </Button>
-          ) : recording.status !== "needsDecode" && recording.status !== "new" ? (
+          ) : recording.status === "error" ? (
+            // Re-transcribing a finished recording lives in the "⋯" menu; a failed one gets a retry here.
             <TranscribeButton recording={recording} />
           ) : null}
-          {ready && <AnalyzeButton detail={detail} />}
+          {/* Once analyzed, "Re-analyze" lives on the Summary tab. */}
+          {ready && keyOk && !detail.analysis && <AnalyzeButton detail={detail} />}
           <Button icon={<Download className="size-3.5" />} disabled={!ready} onClick={() => setExporting(true)}>
             Export
           </Button>
           <Menu
             align="end"
             items={[
+              // which speech model made the transcript matters only when choosing another
+              ...(recording.status === "ready"
+                ? [...(modelName ? [{ heading: `Transcribed with ${modelName}` }] : []), ...retranscribeItems, "separator" as const]
+                : []),
               {
                 key: "semantic",
                 label: detail.embeddingsIndexed ? "Semantic search enabled" : "Enable semantic search",

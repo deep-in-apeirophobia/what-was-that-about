@@ -1,3 +1,4 @@
+import clsx from "clsx";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Cpu, Sparkles, WandSparkles } from "lucide-react";
 import { formatPrice } from "../../lib/format";
@@ -7,7 +8,7 @@ import { EFFORTS, llmModelName, useLlmModels } from "../../store/llmModels";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { LlmModelSearch } from "../LlmModelSearch";
 import { Button } from "../ui/Button";
-import { ITEM_SELECTOR, MenuHeading, MenuRow, MenuSeparator } from "../ui/Menu";
+import { ITEM_SELECTOR, MenuHeading, MenuRow, MenuSeparator, focusOnPointer, menuRowClass } from "../ui/Menu";
 import { Segmented } from "../ui/misc";
 import { Popover, navigateWithArrows } from "../ui/Popover";
 import { analyzeRecording, fixTranscript } from "./actions";
@@ -39,6 +40,8 @@ export function AnalyzeButton({
   const canRun = keyOk && recording.status === "ready" && segments.length > 0;
   const busy = analyzing || !!fixing;
   const fixFirst = shouldFixFirst(detail);
+  // Only the first analysis fixes the transcript as well; after that the button does just what it says.
+  const fixOnRun = fixFirst && !analysis;
   const v = variant ?? (analysis ? "secondary" : "primary");
   const [view, setView] = useState<"main" | "models">("main");
 
@@ -49,7 +52,10 @@ export function AnalyzeButton({
         ? "Analyzing…"
         : analysis
           ? "Re-analyze"
-          : "Analyze with AI";
+          : // Fixing rewrites the transcript (it can be undone), so the button says so.
+            fixOnRun
+            ? "Fix transcript & analyze"
+            : "Analyze with AI";
 
   return (
     <div className="inline-flex">
@@ -63,11 +69,11 @@ export function AnalyzeButton({
         title={
           !keyOk
             ? "Add an OpenRouter key in Settings first"
-            : fixFirst
+            : fixOnRun
               ? "Correct speech recognition errors, then get a summary, chapters and topics"
               : "Summary, chapters and topics"
         }
-        onClick={() => void analyzeRecording(id, { fixFirst })}
+        onClick={() => void analyzeRecording(id, { fixFirst: fixOnRun })}
       >
         {label}
       </Button>
@@ -108,6 +114,7 @@ export function AnalyzeButton({
             <MainView
               busy={busy}
               fixFirst={fixFirst}
+              fixOnRun={fixOnRun}
               onModels={() => setView("models")}
               onFix={() => {
                 close();
@@ -128,12 +135,16 @@ export function AnalyzeButton({
 function MainView({
   busy,
   fixFirst,
+  fixOnRun,
   onModels,
   onFix,
   onAnalyze,
 }: {
   busy: boolean;
+  /** the transcript has no AI fixes yet */
   fixFirst: boolean;
+  /** the main button fixes too */
+  fixOnRun: boolean;
   onModels: () => void;
   onFix: () => void;
   onAnalyze: () => void;
@@ -159,7 +170,8 @@ function MainView({
         aria-haspopup="listbox"
         onClick={onModels}
         title={`${settings.llmModel} — used by every AI feature. Click to change.`}
-        className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] text-fg outline-none hover:bg-hover focus:bg-hover"
+        onMouseMove={focusOnPointer}
+        className={clsx(menuRowClass, "text-fg focus:bg-hover")}
       >
         <Cpu className="size-4 shrink-0 text-muted" />
         <span className="min-w-0 flex-1 truncate font-medium">{llmModelName(models, settings.llmModel)}</span>
@@ -180,9 +192,11 @@ function MainView({
           </div>
         </>
       )}
+      {/* these are app settings, not options of this one run */}
+      <p className="px-2.5 pb-1.5 text-[11.5px] text-faint">Model and effort apply to every AI feature.</p>
       <MenuSeparator />
-      <MenuRow item={{ label: fixFirst ? "Fix transcript only" : "Fix transcript again", icon: <WandSparkles />, disabled: busy }} onSelect={onFix} />
-      {fixFirst && <MenuRow item={{ label: "Analyze without fixing", icon: <Sparkles />, disabled: busy }} onSelect={onAnalyze} />}
+      <MenuRow item={{ label: fixOnRun ? "Fix transcript only" : fixFirst ? "Fix transcript" : "Fix transcript again", icon: <WandSparkles />, disabled: busy }} onSelect={onFix} />
+      {fixOnRun && <MenuRow item={{ label: "Analyze without fixing", icon: <Sparkles />, disabled: busy }} onSelect={onAnalyze} />}
     </>
   );
 }

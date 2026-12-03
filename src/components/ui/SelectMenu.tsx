@@ -1,0 +1,69 @@
+import type { ReactNode } from "react";
+import clsx from "clsx";
+import { ChevronDown } from "lucide-react";
+import { Menu, type MenuEntry } from "./Menu";
+import { inputBaseClass } from "./misc";
+
+export interface SelectOption<T extends string> {
+  value: T;
+  label: string;
+  /** Options with the same group sit under one heading, in the order given. */
+  group?: string;
+}
+
+/**
+ * The app's single-choice picker (instead of a native <select>): a field-styled button that
+ * opens a menu of radio rows, with type-ahead, opening on the current choice.
+ */
+export function SelectMenu<T extends string>({
+  id,
+  value,
+  options,
+  onChange,
+  ariaLabel,
+  icon,
+  align = "start",
+  inDialog = false,
+  className,
+}: {
+  id?: string;
+  value: T;
+  options: SelectOption<T>[];
+  onChange: (value: T) => void;
+  /** Names the field for screen readers; the current choice is appended. */
+  ariaLabel: string;
+  icon?: ReactNode;
+  align?: "start" | "end";
+  /** Inside a scrolling dialog: a shorter list that stays within it. */
+  inDialog?: boolean;
+  className?: string;
+}) {
+  const current = options.find((o) => o.value === value);
+  const items: MenuEntry[] = [];
+  let group: string | undefined;
+  for (const o of options) {
+    if (o.group && o.group !== group) items.push({ heading: o.group });
+    group = o.group;
+    items.push({ key: o.value, label: o.label, checked: o.value === value, onSelect: () => o.value !== value && onChange(o.value) });
+  }
+  return (
+    <Menu
+      align={align}
+      maxHeightClass={inDialog ? "max-h-[min(60vh,300px)]" : undefined}
+      items={items}
+      trigger={(p) => (
+        <button
+          {...p}
+          id={id}
+          type="button"
+          aria-label={`${ariaLabel}: ${current?.label ?? ""}`}
+          className={clsx(inputBaseClass, "flex w-60 items-center gap-2 text-left", className)}
+        >
+          {icon && <span className="shrink-0 text-faint [&>svg]:size-3.5">{icon}</span>}
+          <span className="min-w-0 flex-1 truncate">{current?.label}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-faint" aria-hidden />
+        </button>
+      )}
+    />
+  );
+}

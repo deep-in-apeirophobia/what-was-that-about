@@ -1,17 +1,19 @@
 import { useMemo, useState } from "react";
 import clsx from "clsx";
-import { ArrowUpDown, Boxes, Clock, FileAudio, LayoutGrid, List, Plus, Search, Upload } from "lucide-react";
+import { ArrowUpDown, Boxes, Clock, FileAudio, Info, LayoutGrid, List, Plus, Search, Upload } from "lucide-react";
 import type { Recording } from "../lib/types";
-import { formatDate, formatDuration, pluralize } from "../lib/format";
-import { normalizeForMatch } from "../lib/text";
-import { useApp } from "../store/app";
+import { formatDay, formatDuration, pluralize } from "../lib/format";
+import { mainDirection, normalizeForMatch } from "../lib/text";
+import { goToSettings, useApp } from "../store/app";
 import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
+import { useSettings } from "../store/settings";
+import { Banner } from "../components/ui/Banner";
 import { Button } from "../components/ui/Button";
 import { Menu } from "../components/ui/Menu";
 import { ProgressBar, Segmented, Spinner, inputClass } from "../components/ui/misc";
 import { StatusBadge, isRunning, overallProgress } from "../components/RecordingStatus";
-import { importViaDialog } from "../components/Sidebar";
+import { LibraryHeader, importViaDialog } from "../components/LibraryHeader";
 
 type Sort = "newest" | "oldest" | "title" | "longest";
 const SORTS: { value: Sort; label: string }[] = [
@@ -38,7 +40,9 @@ function sortRecordings(list: Recording[], sort: Sort): Recording[] {
 function TagChips({ tags, max = 3 }: { tags: string[]; max?: number }) {
   if (!tags.length) return null;
   return (
-    <div className="flex flex-wrap gap-1">
+    // Full width, direction from the tags' main script: Persian tags start on the right like the
+    // title. (dir="auto" can't see the chips' text, since each chip sets its own dir.)
+    <div className="flex min-w-0 flex-1 flex-wrap gap-1" dir={mainDirection(tags.join(" "))}>
       {tags.slice(0, max).map((t) => (
         <span key={t} className="rounded-md bg-sunken px-1.5 py-0.5 text-[11.5px] text-muted" dir="auto">
           {t}
@@ -54,6 +58,7 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
   const progress = useLibrary((s) => s.progress[r.id]);
   const pct = overallProgress(progress);
   const running = isRunning(r);
+  const modelReady = useModels((s) => !s.loaded || hasReadyModel(s.models));
 
   if (layout === "list") {
     return (
@@ -80,8 +85,8 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
         <div className="hidden w-48 shrink-0 justify-end lg:flex">
           <TagChips tags={r.tags} max={2} />
         </div>
-        <span className="w-16 shrink-0 text-right text-[12.5px] text-muted tabular-nums">{formatDuration(r.durationSec)}</span>
-        <span className="w-28 shrink-0 text-right text-[12.5px] text-faint">{formatDate(r.createdAt)}</span>
+        <span className="w-16 shrink-0 text-right text-[12.5px] text-muted tabular-nums">{r.durationSec != null ? formatDuration(r.durationSec) : ""}</span>
+        <span className="w-28 shrink-0 text-right text-[12.5px] text-faint">{formatDay(r.createdAt)}</span>
       </button>
     );
   }
@@ -90,37 +95,45 @@ function RecordingCard({ r, layout }: { r: Recording; layout: "grid" | "list" })
     <button
       type="button"
       onClick={() => openRecording(r.id)}
-      className="group flex h-full flex-col rounded-xl border border-line bg-surface p-4 text-left shadow-card transition-[border-color,transform] hover:-translate-y-px hover:border-line-strong"
+      // text-start: Persian titles and summaries start on the right, as they read in the recording.
+      className="group flex h-full flex-col rounded-xl border border-line bg-surface p-4 text-start shadow-card transition-[border-color,transform] hover:-translate-y-px hover:border-line-strong"
     >
       <div className="line-clamp-2 text-[14px] leading-snug font-semibold" dir="auto">
         {r.title}
       </div>
       <div className="mt-1.5 flex items-center gap-2 text-[12px] whitespace-nowrap text-faint">
-        <span className="flex items-center gap-1 tabular-nums">
-          <Clock className="size-3" />
-          {formatDuration(r.durationSec)}
-        </span>
-        <span>·</span>
-        <span className="truncate">{formatDate(r.createdAt)}</span>
-        <span className="ml-auto">
-          <StatusBadge recording={r} progress={progress} />
-        </span>
+        {r.durationSec != null && (
+          <>
+            <span className="flex items-center gap-1 tabular-nums">
+              <Clock className="size-3" />
+              {formatDuration(r.durationSec)}
+            </span>
+            <span>·</span>
+          </>
+        )}
+        <span className="truncate">{formatDay(r.createdAt)}</span>
       </div>
       {running && <ProgressBar value={pct} className="mt-3" label="Transcription progress" />}
       <div className="mt-3 line-clamp-3 min-h-[3lh] text-[12.5px] leading-relaxed text-muted" dir="auto">
         {r.blurb ??
           (r.status === "ready"
             ? `${pluralize(r.segmentCount, "sentence")} transcribed.`
-            : r.status === "new"
-              ? "Not transcribed yet — open it to start."
-              : r.status === "needsDecode"
-                ? "This format needs decoding in the app before transcription."
-                : r.status === "error"
+            : r.status === "new" || r.status === "needsDecode"
+              ? // the badge says what it is; this says what to do
+                modelReady
+                ? "Open it to transcribe."
+                : "Install a speech model to transcribe it."
+              : r.status === "error"
                   ? (r.error ?? "Something went wrong.")
                   : "Transcribing…")}
       </div>
-      <div className="mt-auto pt-3">
+      <div className="mt-auto flex flex-wrap items-end gap-2 pt-3">
         <TagChips tags={r.tags} />
+        {r.status !== "ready" && (
+          <span className="ml-auto">
+            <StatusBadge recording={r} progress={progress} />
+          </span>
+        )}
       </div>
     </button>
   );
@@ -158,66 +171,91 @@ export function LibraryView() {
   };
 
   const needsModel = modelsLoaded && !hasReadyModel(models);
+  // One-time privacy notice: stays until dismissed (or a statistics choice is made in onboarding).
+  const statsUnseen = useApp((s) => !s.statsNoticeSeen && !s.statsChoiceMade);
+  const analytics = useSettings((s) => !!s.settings?.analyticsEnabled);
+  const statsNotice = statsUnseen && analytics;
+  const markStatsNoticeSeen = useApp((s) => s.markStatsNoticeSeen);
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-3.5">
-        <div className="mr-auto">
-          <h1 className="text-[17px] font-semibold">Library</h1>
-          <p className="text-[12.5px] text-muted">
-            {loaded ? `${pluralize(recordings.length, "recording")}` : "Loading…"}
-          </p>
-        </div>
-        {recordings.length > 0 && (
-          <>
-            <div className="relative w-64">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-              <input
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="Filter by title, tag…"
-                aria-label="Filter recordings"
-                dir="auto"
-                className={clsx(inputClass, "pl-8")}
+      <LibraryHeader
+        actions={
+          recordings.length > 0 && (
+            <>
+              <div className="relative w-56">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+                <input
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  placeholder="Filter by title, tag…"
+                  aria-label="Filter recordings"
+                  dir="auto"
+                  className={clsx(inputClass, "pl-8")}
+                />
+              </div>
+              <Menu
+                align="end"
+                items={SORTS.map((s) => ({ key: s.value, label: s.label, checked: s.value === sort, onSelect: () => setSort(s.value) }))}
+                trigger={(p) => (
+                  <Button {...p} icon={<ArrowUpDown className="size-3.5" />}>
+                    {SORTS.find((s) => s.value === sort)?.label}
+                  </Button>
+                )}
               />
-            </div>
-            <Menu
-              align="end"
-              items={SORTS.map((s) => ({ key: s.value, label: s.label, checked: s.value === sort, onSelect: () => setSort(s.value) }))}
-              trigger={(p) => (
-                <Button {...p} icon={<ArrowUpDown className="size-3.5" />}>
-                  {SORTS.find((s) => s.value === sort)?.label}
-                </Button>
-              )}
-            />
-            <Segmented
-              label="Layout"
-              value={layout}
-              onChange={setLayoutPersist}
-              options={[
-                { value: "grid", label: <LayoutGrid className="size-3.5" aria-label="Grid" /> },
-                { value: "list", label: <List className="size-3.5" aria-label="List" /> },
-              ]}
-            />
-          </>
-        )}
-        <Button variant="primary" icon={<Plus className="size-3.5" />} onClick={() => void importViaDialog()}>
-          Import
-        </Button>
-      </header>
+              <Segmented
+                label="Layout"
+                value={layout}
+                onChange={setLayoutPersist}
+                options={[
+                  { value: "grid", label: <LayoutGrid className="size-3.5" aria-label="Grid" /> },
+                  { value: "list", label: <List className="size-3.5" aria-label="List" /> },
+                ]}
+              />
+            </>
+          )
+        }
+      />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {needsModel && (
-          <div className="mx-6 mt-5 flex items-center gap-3 rounded-xl border border-warn/30 bg-warn-soft px-4 py-3">
-            <Boxes className="size-4 shrink-0 text-warn" />
-            <div className="min-w-0 flex-1 text-[13px]">
-              <span className="font-medium">No speech model installed yet.</span>{" "}
-              <span className="text-muted">You can import recordings now; install a model to transcribe them.</span>
-            </div>
-            <Button size="sm" onClick={() => navigate({ name: "models" })}>
-              Set up models
-            </Button>
-          </div>
+          <Banner
+            tone="warn"
+            icon={<Boxes />}
+            title="No speech model installed yet."
+            className="mx-6 mt-5"
+            action={
+              <Button size="sm" onClick={() => navigate({ name: "models" })}>
+                Open speech models
+              </Button>
+            }
+          >
+            You can import recordings now; install a model to transcribe them.
+          </Banner>
+        )}
+        {/* One notice at a time: the model first. */}
+        {statsNotice && !needsModel && (
+          <Banner
+            icon={<Info />}
+            title="Usage statistics include this computer's hardware."
+            className="mx-6 mt-5"
+            onDismiss={markStatsNoticeSeen}
+            action={
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  markStatsNoticeSeen();
+                  goToSettings("privacy");
+                }}
+              >
+                Turn off in Settings
+              </Button>
+            }
+          >
+            CPU, memory and GPU, and how fast each speech model runs here, so we know which models people can use. Nothing about
+            your recordings.
+          </Banner>
         )}
 
         {!loaded ? (
@@ -238,7 +276,7 @@ export function LibraryView() {
               <div className="mt-1 max-w-sm text-[13px] text-muted">
                 or click to choose files. Meetings, lectures, podcasts, voice notes — MP3, M4A, WAV, OPUS, MP4, MKV and more.
               </div>
-              <span className="mt-5 inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-[13px] font-medium text-accent-fg shadow-sm">
+              <span className="mt-5 inline-flex h-9 items-center gap-2 rounded-lg bg-accent-solid px-4 text-[13px] font-medium text-accent-fg shadow-sm">
                 <Plus className="size-4" /> Import audio
               </span>
             </button>
