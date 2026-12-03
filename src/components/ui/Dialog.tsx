@@ -165,16 +165,20 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   return (
     <Dialog
       open={open}
       onClose={onCancel}
       title={title}
       size="sm"
-      initialFocus={confirmRef}
+      // a destructive action is never one Enter away
+      initialFocus={danger ? cancelRef : confirmRef}
       footer={
         <>
-          <Button onClick={onCancel}>Cancel</Button>
+          <Button ref={cancelRef} onClick={onCancel}>
+            Cancel
+          </Button>
           <Button ref={confirmRef} variant={danger ? "danger" : "primary"} loading={busy} onClick={onConfirm}>
             {confirmLabel}
           </Button>

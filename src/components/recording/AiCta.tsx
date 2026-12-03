@@ -3,8 +3,8 @@ import { KeyRound, Sparkles } from "lucide-react";
 import { goToSettings } from "../../store/app";
 import { Button } from "../ui/Button";
 
-/** Open Settings with the API key field focused. */
-export const goToApiKey = (): void => goToSettings("api-key", true);
+/** Open Settings with the API key field focused; saving a key comes back here. */
+export const goToApiKey = (): void => goToSettings("api-key", true, true);
 
 /** Friendly placeholder shown in AI features when no OpenRouter key is configured. */
 export function NoKeyCta({ what, compact }: { what: string; compact?: boolean }) {

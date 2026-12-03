@@ -315,6 +315,9 @@ function SpeakerChip({
 }
 
 /** The speakers panel (opened from the toolbar): chips, count, detect again, AI names. */
+/** Speaker counts chosen per recording; the backend reclusters but doesn't keep the choice. */
+const chosenCounts = new Map<string, number | null>();
+
 export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; speakers: Speaker[] }) {
   const filter = useRecording((s) => s.speakerFilter);
   const setFilter = useRecording((s) => s.setSpeakerFilter);
@@ -331,9 +334,13 @@ export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; 
     const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
     setFilter({ mode: filter?.mode ?? "only", ids: next });
   };
-  // the count the user picked for this recording; null = found automatically
-  const [chosenCount, setChosenCount] = useState<{ id: string; n: number | null }>({ id: recordingId, n: null });
-  const countChoice = chosenCount.id === recordingId ? chosenCount.n : null;
+  // the count the user picked for this recording (kept while the app runs); null = found automatically
+  const [countChoice, setCountChoice] = useState<number | null>(() => chosenCounts.get(recordingId) ?? null);
+  useEffect(() => setCountChoice(chosenCounts.get(recordingId) ?? null), [recordingId]);
+  const setChosenCount = ({ id, n }: { id: string; n: number | null }) => {
+    chosenCounts.set(id, n);
+    if (id === recordingId) setCountChoice(n);
+  };
   const [confirmClear, setConfirmClear] = useState(false);
   const setCount = (count: number | null) =>
     void changeSpeakers(recordingId, "Couldn't change the number of speakers", () => api.setSpeakerCount(recordingId, count)).then(
@@ -342,7 +349,12 @@ export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; 
   const clearSpeakers = () => {
     setConfirmClear(false);
     void changeSpeakers(recordingId, "Couldn't remove the speakers", () => api.clearSpeakers(recordingId)).then(
-      (ok) => ok && markRemoved(recordingId, true),
+      (ok) => {
+        if (!ok) return;
+        chosenCounts.delete(recordingId);
+        setCountChoice(null);
+        markRemoved(recordingId, true);
+      },
     );
   };
   const nameWithAi = async () => {

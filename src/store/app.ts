@@ -43,6 +43,8 @@ function writeBool(key: string, v: boolean): void {
 
 interface AppState {
   route: Route;
+  /** Where Settings sends the user back to once they finish what they came for (e.g. adding a key). */
+  returnFromSettings: Route | null;
   /** The user's choice for wide windows (persisted). */
   sidebarCollapsed: boolean;
   /** Window narrower than the breakpoint: the sidebar is collapsed unless opened. */
@@ -92,6 +94,7 @@ let nonce = 0;
 
 export const useApp = create<AppState>((set, get) => ({
   route: { name: "library" },
+  returnFromSettings: null,
   sidebarCollapsed: readBool(LS.sidebar),
   narrow: false,
   narrowSidebarOpen: false,
@@ -117,10 +120,11 @@ export const useApp = create<AppState>((set, get) => ({
   dragOverChat: false,
   dark: false,
 
-  navigate: (route) => set({ route }),
+  navigate: (route) => set({ route, returnFromSettings: null }),
   openRecording: (id, seek) =>
     set({
       route: { name: "recording", id },
+      returnFromSettings: null,
       pendingSeek: seek ? { ...seek, recordingId: id, nonce: ++nonce } : get().pendingSeek,
     }),
   takeSeek: (recordingId) => {
@@ -165,8 +169,10 @@ export const selectSidebarCollapsed = (s: Pick<AppState, "narrow" | "narrowSideb
   s.narrow ? !s.narrowSidebarOpen : s.sidebarCollapsed;
 
 /** Open Settings at one element (a section or a field, by id), focusing it when asked. */
-export function goToSettings(targetId: string, focus = false): void {
+export function goToSettings(targetId: string, focus = false, comeBack = false): void {
+  const from = useApp.getState().route;
   useApp.getState().navigate({ name: "settings" });
+  if (comeBack && from.name !== "settings") useApp.setState({ returnFromSettings: from });
   // Settings may still be loading; try for a moment.
   let tries = 0;
   const go = () => {

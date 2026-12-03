@@ -594,7 +594,11 @@ export function SettingsView() {
                 value={settings.openrouterApiKey}
                 onSave={async (v) => {
                   const ok = await update({ openrouterApiKey: v });
-                  if (ok) toast.success(v ? "API key saved" : "API key removed");
+                  if (!ok) return ok;
+                  toast.success(v ? "API key saved" : "API key removed");
+                  // came here from an "Add API key" prompt: go back to what they were doing
+                  const back = useApp.getState().returnFromSettings;
+                  if (v && back) useApp.getState().navigate(back);
                   return ok;
                 }}
               />
