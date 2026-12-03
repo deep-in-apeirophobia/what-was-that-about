@@ -48,9 +48,14 @@ export function AnalyzeButton({
       ? `Fixing transcript${fixing.total ? ` ${fixing.done}/${fixing.total}` : "…"}`
       : analyzing
         ? "Analyzing…"
-        : analysis
-          ? "Re-analyze"
-          : "Analyze with AI";
+        : // Fixing rewrites the transcript (it can be undone), so the button says so.
+          analysis
+          ? fixFirst
+            ? "Fix & re-analyze"
+            : "Re-analyze"
+          : fixFirst
+            ? "Fix & analyze"
+            : "Analyze with AI";
 
   return (
     <div className="inline-flex">
@@ -182,6 +187,8 @@ function MainView({
           </div>
         </>
       )}
+      {/* these are app settings, not options of this one run */}
+      <p className="px-2.5 pb-1.5 text-[11.5px] text-faint">Model and effort apply to every AI feature.</p>
       <MenuSeparator />
       <MenuRow item={{ label: fixFirst ? "Fix transcript only" : "Fix transcript again", icon: <WandSparkles />, disabled: busy }} onSelect={onFix} />
       {fixFirst && <MenuRow item={{ label: "Analyze without fixing", icon: <Sparkles />, disabled: busy }} onSelect={onAnalyze} />}

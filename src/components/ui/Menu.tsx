@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import clsx from "clsx";
 import { Check } from "lucide-react";
+import { pushEscape } from "./escapeStack";
 import { Popover, focusFirst, navigateWithArrows, typeAhead, type PopoverTriggerProps } from "./Popover";
 
 export interface MenuItem {
@@ -119,22 +120,16 @@ export function ContextMenu({
     const onDown = (e: MouseEvent) => {
       if (!list.current?.contains(e.target as Node)) onClose();
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
+    const popEscape = pushEscape(onClose);
     // not closed on scroll: the transcript scrolls by itself while it plays
     const close = () => onClose();
     document.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey, true);
     window.addEventListener("blur", close);
     window.addEventListener("resize", close);
     requestAnimationFrame(() => focusFirst(list.current));
     return () => {
       document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey, true);
+      popEscape();
       window.removeEventListener("blur", close);
       window.removeEventListener("resize", close);
     };

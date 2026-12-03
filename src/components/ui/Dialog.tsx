@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import clsx from "clsx";
 import { X } from "lucide-react";
 import { Button, IconButton } from "./Button";
+import { pushEscape } from "./escapeStack";
 
 let openCount = 0;
 /** True while any modal overlay is open (global shortcuts back off). */
@@ -64,13 +65,8 @@ export function Dialog({
       panel.current;
     requestAnimationFrame(() => focusTarget?.focus());
 
+    const popEscape = pushEscape(() => onCloseRef.current());
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        e.preventDefault();
-        onCloseRef.current();
-        return;
-      }
       if (e.key === "Tab" && panel.current) {
         const items = Array.from(panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
           (el) => el.offsetParent !== null,
@@ -96,6 +92,7 @@ export function Dialog({
     window.addEventListener("keydown", onKey, true);
     return () => {
       openCount--;
+      popEscape();
       window.removeEventListener("keydown", onKey, true);
       previouslyFocused?.focus?.();
     };

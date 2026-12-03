@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
+import { pushEscape } from "./escapeStack";
 
 export interface PopoverTriggerProps {
   ref: React.Ref<HTMLButtonElement>;
@@ -113,21 +114,17 @@ export function Popover({
         latest.current.onOpenChange?.(false);
       }
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      e.preventDefault();
+    const popEscape = pushEscape(() => {
       if (latest.current.onEscape?.()) return;
       setOpenState(false);
       latest.current.onOpenChange?.(false);
       button.current?.focus();
-    };
+    });
     document.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey, true);
     requestAnimationFrame(() => focusFirst(panel.current));
     return () => {
       document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey, true);
+      popEscape();
     };
   }, [open]);
 
