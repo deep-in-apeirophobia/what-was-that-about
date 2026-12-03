@@ -142,7 +142,8 @@ export function ContextMenu({
       role="menu"
       aria-label={label}
       onKeyDown={(e) => {
-        if (onBack && (e.key === "ArrowLeft" || e.key === "Backspace")) {
+        if (e.key === "Tab") onClose();
+        else if (onBack && (e.key === "ArrowLeft" || e.key === "Backspace")) {
           e.preventDefault();
           onBack();
         } else {

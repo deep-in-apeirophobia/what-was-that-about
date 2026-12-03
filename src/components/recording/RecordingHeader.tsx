@@ -160,7 +160,7 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
             <TranscribeButton recording={recording} />
           ) : null}
           {/* Once analyzed, "Re-analyze" lives on the Summary tab. */}
-          {ready && !detail.analysis && <AnalyzeButton detail={detail} />}
+          {ready && keyOk && !detail.analysis && <AnalyzeButton detail={detail} />}
           <Button icon={<Download className="size-3.5" />} disabled={!ready} onClick={() => setExporting(true)}>
             Export
           </Button>

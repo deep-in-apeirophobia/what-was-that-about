@@ -90,6 +90,8 @@ export function Popover({
   const [side_, setSide] = useState(align);
   // and up or down the same way
   const [vside, setVside] = useState(side);
+  // a panel is never narrower than its button
+  const [minWidth, setMinWidth] = useState<number>();
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -134,7 +136,8 @@ export function Popover({
       setVside(side);
       return;
     }
-    const w = panel.current.offsetWidth;
+    setMinWidth(root.current.offsetWidth);
+    const w = Math.max(panel.current.offsetWidth, root.current.offsetWidth);
     const h = panel.current.offsetHeight;
     const r = root.current.getBoundingClientRect();
     const below = window.innerHeight - r.bottom - 8;
@@ -162,7 +165,16 @@ export function Popover({
           aria-label={label}
           // English chrome, even when opened from a right-to-left transcript row
           dir="ltr"
-          onKeyDown={onKeyDown}
+          style={{ minWidth }}
+          onKeyDown={(e) => {
+            // a menu is one tab stop: Tab closes it and moves on from its button
+            if (role === "menu" && e.key === "Tab") {
+              setOpen(false);
+              button.current?.focus();
+              return;
+            }
+            onKeyDown?.(e);
+          }}
           className={clsx(
             "absolute z-40 rounded-lg border border-line bg-surface p-1 shadow-pop animate-pop-in",
             side_ === "end" ? "right-0" : "left-0",

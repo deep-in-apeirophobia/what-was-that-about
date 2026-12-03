@@ -8,7 +8,7 @@ import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { Markdown } from "../ui/Markdown";
 import { NoKeyCta, PanelSection } from "./AiCta";
-import { AnalyzeButton } from "./AnalyzeButton";
+import { AnalyzeButton, shouldFixFirst } from "./AnalyzeButton";
 
 function ChapterList({ chapters }: { chapters: Chapter[] }) {
   const active = usePlayer((s) => findActiveIndex(chapters, s.time));
@@ -94,7 +94,9 @@ export function OverviewTab() {
         <div className="mt-3 text-[13.5px] font-semibold">No AI overview yet</div>
         <p className="mx-auto mt-1 max-w-xs text-[12.5px] text-muted">
           {canAnalyze
-            ? "Get a summary, key points, action items, chapters and topics for this recording."
+            ? `Get a summary, key points, action items, chapters and topics for this recording.${
+                shouldFixFirst(detail) ? " Speech recognition errors in the transcript are corrected first; you can undo that." : ""
+              }`
             : "Once the transcript is ready you can get a summary, chapters and topics."}
         </p>
         <div className="mt-4">

@@ -57,7 +57,7 @@ function ModelChoice({
           <div className="text-[12px] text-muted">{model.recommendedFor}</div>
         </div>
       </div>
-      {ranked.recommended && <Badge tone="accent" className="mt-2 self-start">Recommended</Badge>}
+      {ranked.recommended && <Badge tone="accent" className="mt-2 self-start">Recommended for this computer</Badge>}
       <div className="mt-2.5 space-y-1">
         <AccuracyLine score={ranked.score} language={language} />
         <EstimateLine estimate={ranked.estimate} />

@@ -31,7 +31,12 @@ export function LanguageSelect({
   const models = useModels((s) => s.models);
   const language = useSettings((s) => s.settings?.transcriptionLanguage ?? "en");
   const setLanguage = useSetLanguage();
-  const { main, other } = useMemo(() => availableLanguages(models), [models]);
+  // each group in alphabetical order, so a name is where you expect it
+  const { main, other } = useMemo(() => {
+    const byName = (a: string, b: string) => languageLabel(a).localeCompare(languageLabel(b));
+    const { main, other } = availableLanguages(models);
+    return { main: [...main].sort(byName), other: [...other].sort(byName) };
+  }, [models]);
   const known = main.includes(language) || other.includes(language);
   const options: SelectOption<string>[] = [
     ...(known ? [] : [{ value: language, label: languageLabel(language) }]),

@@ -153,6 +153,7 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
 function RecentMenu() {
   const recordings = useLibrary((s) => s.recordings);
   const openRecording = useApp((s) => s.openRecording);
+  const currentId = useApp((s) => (s.route.name === "recording" ? s.route.id : null));
   if (!recordings.length) return null;
   return (
     <div className="mt-3">
@@ -163,6 +164,7 @@ function RecentMenu() {
             key: r.id,
             label: r.title,
             hint: r.status === "ready" ? formatDuration(r.durationSec) : STATUS_WORDS[r.status],
+            checked: r.id === currentId,
             onSelect: () => openRecording(r.id),
           })),
         ]}

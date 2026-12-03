@@ -61,10 +61,12 @@ const PIN_STYLE = [
   "border: 0",
   "padding: 0",
 ].join(";");
+// a diamond, so a note never reads as a speaker's round dot of the same color
 const DOT_STYLE = [
-  "width: 10px",
-  "height: 10px",
-  "border-radius: 50%",
+  "width: 9px",
+  "height: 9px",
+  "border-radius: 2px",
+  "transform: rotate(45deg)",
   "box-shadow: 0 0 0 1.5px var(--surface), 0 1px 2px rgb(0 0 0 / 0.25)",
   "pointer-events: none",
 ].join(";");

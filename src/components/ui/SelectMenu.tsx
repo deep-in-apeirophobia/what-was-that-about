@@ -49,7 +49,7 @@ export function SelectMenu<T extends string>({
   return (
     <Menu
       align={align}
-      maxHeightClass={inDialog ? "max-h-[min(60vh,316px)]" : undefined}
+      maxHeightClass={inDialog ? "max-h-[min(60vh,300px)]" : undefined}
       items={items}
       trigger={(p) => (
         <button

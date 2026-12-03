@@ -31,7 +31,7 @@ import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
-import { Dialog } from "../ui/Dialog";
+import { ConfirmDialog, Dialog } from "../ui/Dialog";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { Segmented, Spinner, Switch, inputClass } from "../ui/misc";
 import type { SegmentHandlers } from "./SegmentRow";
@@ -331,8 +331,20 @@ export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; 
     const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
     setFilter({ mode: filter?.mode ?? "only", ids: next });
   };
+  // the count the user picked for this recording; null = found automatically
+  const [chosenCount, setChosenCount] = useState<{ id: string; n: number | null }>({ id: recordingId, n: null });
+  const countChoice = chosenCount.id === recordingId ? chosenCount.n : null;
+  const [confirmClear, setConfirmClear] = useState(false);
   const setCount = (count: number | null) =>
-    void changeSpeakers(recordingId, "Couldn't change the number of speakers", () => api.setSpeakerCount(recordingId, count));
+    void changeSpeakers(recordingId, "Couldn't change the number of speakers", () => api.setSpeakerCount(recordingId, count)).then(
+      (ok) => ok && setChosenCount({ id: recordingId, n: count }),
+    );
+  const clearSpeakers = () => {
+    setConfirmClear(false);
+    void changeSpeakers(recordingId, "Couldn't remove the speakers", () => api.clearSpeakers(recordingId)).then(
+      (ok) => ok && markRemoved(recordingId, true),
+    );
+  };
   const nameWithAi = async () => {
     setNaming(true);
     await nameSpeakersWithAi(recordingId);
@@ -391,11 +403,17 @@ export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; 
               )}
               items={[
                 { heading: "Number of speakers" },
-                { key: "auto", label: "Find automatically", onSelect: () => setCount(null) },
+                {
+                  key: "auto",
+                  label: "Find automatically",
+                  hint: countChoice == null ? `found ${visible.length}` : undefined,
+                  checked: countChoice == null,
+                  onSelect: () => setCount(null),
+                },
                 ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
                   key: `n${n}`,
                   label: pluralize(n, "speaker"),
-                  checked: visible.length === n,
+                  checked: countChoice === n,
                   onSelect: () => setCount(n),
                 })),
               ]}
@@ -427,20 +445,26 @@ export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; 
               },
               {
                 key: "clear",
-                label: "Remove speakers",
+                label: "Remove speakers…",
                 icon: <Trash2 />,
                 danger: true,
                 disabled: running,
-                onSelect: () =>
-                  void changeSpeakers(recordingId, "Couldn't remove the speakers", () => api.clearSpeakers(recordingId)).then(
-                    (ok) => ok && markRemoved(recordingId, true),
-                  ),
+                onSelect: () => setConfirmClear(true),
               },
             ]}
           />
         </div>
       </div>
       <RenameSpeakerDialog recordingId={recordingId} speaker={renaming} onClose={() => setRenaming(null)} />
+      <ConfirmDialog
+        open={confirmClear}
+        title="Remove the speakers?"
+        message="The transcript keeps its text but loses who said what, including the names you gave. You can detect speakers again later."
+        confirmLabel="Remove speakers"
+        danger
+        onConfirm={clearSpeakers}
+        onCancel={() => setConfirmClear(false)}
+      />
     </div>
   );
 }
