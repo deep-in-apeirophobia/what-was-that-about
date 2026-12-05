@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import clsx from "clsx";
 import { ArrowDownToLine, AudioLines, CircleHelp, History, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDay, formatDuration } from "../lib/format";
@@ -30,7 +30,8 @@ function UpdateReady({ collapsed }: { collapsed: boolean }) {
       title={`Build ${status.available.build} is ready. ${label}.`}
       aria-label={label}
       className={clsx(
-        "flex items-center rounded-md bg-accent-soft font-medium text-accent transition-colors hover:bg-accent-solid hover:text-accent-fg",
+        // an action, so the plain card style (the accent tint means "you are here")
+        "flex items-center rounded-md border border-line bg-surface font-medium text-fg transition-colors hover:border-line-strong hover:bg-hover [&_svg]:text-accent",
         // expanded: its own row above Settings, so the two never fight for the footer's width
         collapsed ? "size-7 justify-center" : "mt-2 h-8 w-full gap-2 rounded-lg px-2.5 text-[13px]",
       )}
@@ -40,6 +41,29 @@ function UpdateReady({ collapsed }: { collapsed: boolean }) {
     </button>
   );
 }
+
+/** A rail button with a short label under its icon: the places (Library, Ask, Recent) keep
+ *  their rank over the icon-only actions when the sidebar is collapsed. */
+const RailButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & { icon: ReactNode; label: string; current: boolean }>(
+  function RailButton({ icon, label, current, className, children, ...rest }, ref) {
+    return (
+      <button
+        ref={ref}
+        type="button"
+        {...rest}
+        className={clsx(
+          "relative flex h-12 w-11 flex-col items-center justify-center gap-0.5 rounded-lg text-[10.5px] font-medium transition-colors [&_svg]:size-[18px]",
+          current ? "bg-accent-soft text-accent" : "text-muted hover:bg-hover hover:text-fg",
+          className,
+        )}
+      >
+        {icon}
+        <span aria-hidden>{label}</span>
+        {children}
+      </button>
+    );
+  },
+);
 
 /** Library and Ask: the two places people start from. */
 function MainAction({
@@ -57,22 +81,8 @@ function MainAction({
 }) {
   const navigate = useApp((s) => s.navigate);
   if (collapsed) {
-    // Collapsed rail: the same icon buttons as the quick actions below, the current one tinted.
-    return (
-      <button
-        type="button"
-        onClick={() => navigate(route)}
-        aria-current={active ? "page" : undefined}
-        aria-label={label}
-        title={label}
-        className={clsx(
-          "flex size-10 items-center justify-center rounded-lg transition-colors [&_svg]:size-[18px]",
-          active ? "bg-accent-soft text-accent" : "text-muted hover:bg-hover hover:text-fg",
-        )}
-      >
-        {icon}
-      </button>
-    );
+    // Collapsed rail: icon over a short label, the current one tinted.
+    return <RailButton icon={icon} label={label} current={active} onClick={() => navigate(route)} aria-current={active ? "page" : undefined} aria-label={label} />;
   }
   return (
     <button
@@ -106,15 +116,16 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
       <button
         type="button"
         onClick={openSearch}
-        title={collapsed ? `Search recordings (${shortcut("K")})` : undefined}
-        aria-label={collapsed ? "Search recordings" : undefined}
+        title={collapsed ? `Search everything (${shortcut("K")})` : undefined}
+        aria-label={collapsed ? "Search everything" : undefined}
         aria-keyshortcuts="Control+K Meta+K"
         className={item}
       >
         <Search />
         {!collapsed && (
           <>
-            <span className="flex-1 text-left">Search recordings</span>
+            {/* transcripts, notes and topics too, as the palette and Keyboard shortcuts say */}
+            <span className="flex-1 text-left">Search everything</span>
             <Kbd>{shortcut("K")}</Kbd>
           </>
         )}
@@ -195,22 +206,16 @@ function RecentMenu() {
             label: r.title,
             title: r.title,
             description: <RecentMeta r={r} pct={overallProgress(progress[r.id])} />,
-            checked: r.id === currentId,
+            current: r.id === currentId,
             onSelect: () => openRecording(r.id),
           })),
         ]}
         trigger={(p) => (
           // On a recording page the open recording lives in this menu, so the button carries the "you are here" tint.
-          <IconButton
-            {...p}
-            label={label}
-            size="md"
-            className={clsx("relative", currentId && "bg-accent-soft !text-accent hover:bg-accent-soft")}
-          >
-            <History className="size-4" />
-            {/* something is transcribing: the same dot the Settings button uses while a model installs */}
-            {running && <span className="absolute top-1 right-1 size-1.5 animate-pulse rounded-full bg-accent" aria-hidden />}
-          </IconButton>
+          <RailButton {...p} icon={<History />} label="Recent" current={!!currentId} aria-label={label} title={label}>
+            {/* something is transcribing: the dot the Settings button uses while a model installs, ringed so it shows on the tint */}
+            {running && <span className="absolute top-1.5 right-2 size-2 animate-pulse rounded-full bg-accent ring-2 ring-sunken" aria-hidden />}
+          </RailButton>
         )}
       />
     </div>

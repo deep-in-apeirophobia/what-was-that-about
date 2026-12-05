@@ -15,6 +15,9 @@ export interface MenuItem {
   /** Native tooltip, e.g. the full text of a label that may be cut off. */
   title?: string;
   checked?: boolean;
+  /** The place you are now, in a menu of places (e.g. the open recording): marked like the
+   *  sidebar's open row (tint and a left bar) rather than with a check. */
+  current?: boolean;
   /** With `checked`: an independent toggle in a multi-select list (a checkbox). Otherwise a
    *  checked row is one choice among its menu (a radio). */
   multi?: boolean;
@@ -202,13 +205,22 @@ export function MenuRow({ item, onSelect }: { item: Omit<MenuItem, "key" | "onSe
       type="button"
       role={item.checked === undefined ? "menuitem" : item.multi ? "menuitemcheckbox" : "menuitemradio"}
       aria-checked={item.checked}
+      aria-current={item.current ? "page" : undefined}
       // a menu opens on its current choice
-      data-autofocus={item.checked ? "" : undefined}
+      data-autofocus={item.checked || item.current ? "" : undefined}
       disabled={item.disabled}
       title={item.title}
       onClick={onSelect}
       onMouseMove={focusOnPointer}
-      className={clsx(menuRowClass, item.danger ? "text-danger focus:bg-danger-soft" : "text-fg focus:bg-hover")}
+      className={clsx(
+        menuRowClass,
+        item.danger
+          ? "text-danger focus:bg-danger-soft"
+          : item.current
+            ? // focus on the current row: a thin accent outline over its tint
+              "relative bg-accent-soft font-medium text-fg before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent focus:shadow-[inset_0_0_0_1px_var(--accent)]"
+            : "text-fg focus:bg-hover",
+      )}
     >
       {item.checked !== undefined ? (
         <Check className={clsx("size-3.5 shrink-0", !item.checked && "invisible")} />
