@@ -7,6 +7,7 @@ import {
   CircleHelp,
   Library,
   Link2,
+  ListTodo,
   MessagesSquare,
   PanelLeftClose,
   PanelLeftOpen,
@@ -23,6 +24,8 @@ import { isTauri } from "../lib/api";
 import { MOD, pickAudioFiles } from "../lib/platform";
 import { attempt } from "../store/toasts";
 import { useUpdates } from "../store/updates";
+import { useTasks } from "../store/tasks";
+import { urgentCount } from "../lib/tasks";
 import { IconButton } from "./ui/Button";
 import { Kbd } from "./ui/misc";
 import { StatusDot, overallProgress } from "./RecordingStatus";
@@ -138,11 +141,21 @@ export function Sidebar() {
   const models = useModels((s) => s.models);
   const modelsLoaded = useModels((s) => s.loaded);
   const installing = useModels((s) => Object.keys(s.progress).length > 0);
+  const urgent = useTasks((s) => urgentCount(s.tasks));
+  const openTasks = useTasks((s) => s.tasks.filter((t) => !t.done).length);
 
   const modelsBadge = installing ? (
     <span className="size-1.5 animate-pulse rounded-full bg-accent" aria-label="Installing" />
   ) : modelsLoaded && !hasReadyModel(models) ? (
     <span className="rounded bg-warn-soft px-1.5 text-[10.5px] font-semibold text-warn">Setup</span>
+  ) : null;
+
+  const tasksBadge = urgent ? (
+    <span className="rounded bg-danger-soft px-1.5 text-[10.5px] font-semibold tabular-nums text-danger" title={`${urgent} due today or overdue`}>
+      {urgent}
+    </span>
+  ) : openTasks ? (
+    <span className="text-[11px] tabular-nums text-faint">{openTasks}</span>
   ) : null;
 
   return (
@@ -218,6 +231,7 @@ export function Sidebar() {
         <NavItem icon={<Library />} label="Library" route={{ name: "library" }} collapsed={collapsed} />
         <NavItem icon={<Tags />} label="Topics" route={{ name: "topics" }} collapsed={collapsed} />
         <NavItem icon={<StickyNote />} label="Notes" route={{ name: "notes" }} collapsed={collapsed} />
+        <NavItem icon={<ListTodo />} label="Tasks" route={{ name: "tasks" }} collapsed={collapsed} badge={tasksBadge} />
         <NavItem icon={<MessagesSquare />} label="Ask library" route={{ name: "ask" }} collapsed={collapsed} />
         <NavItem icon={<Boxes />} label="Models" route={{ name: "models" }} collapsed={collapsed} badge={modelsBadge} />
         <NavItem icon={<Settings />} label="Settings" route={{ name: "settings" }} collapsed={collapsed} />

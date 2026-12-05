@@ -11,6 +11,7 @@ import { isCancellation } from "../../store/chat";
 import { useLibrary } from "../../store/library";
 import { usePlayer } from "../../store/player";
 import { useRecording } from "../../store/recording";
+import { useSettings } from "../../store/settings";
 import { attempt, toast } from "../../store/toasts";
 
 /** Seek to a segment of the open recording and scroll it into view. */
@@ -106,9 +107,15 @@ export async function analyzeRecording(id: string, { fixFirst = false } = {}): P
     const added = named
       ? `a summary, chapters and topics were added, and ${pluralize(named, "speaker")} named from the conversation.`
       : "a summary, chapters and topics were added.";
+    const items = analysis.actionItems.length;
+    const tasks = items
+      ? useSettings.getState().settings?.autoAddTasks
+        ? ` ${pluralize(items, "action item")} went to your tasks.`
+        : ` Found ${pluralize(items, "action item")}; add them to your tasks from the Overview.`
+      : "";
     toast.success(
       "Analysis ready",
-      fixed ? `${pluralize(fixed, "sentence")} corrected, then ${added}` : added.charAt(0).toUpperCase() + added.slice(1),
+      (fixed ? `${pluralize(fixed, "sentence")} corrected, then ${added}` : added.charAt(0).toUpperCase() + added.slice(1)) + tasks,
     );
     return true;
   } finally {

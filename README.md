@@ -130,6 +130,17 @@ A one-hour recording is roughly 40k tokens, a fraction of a cent with these mode
 
 - **Analyze:** title, summary, key points, chapters, topic tags with the segments that discuss
   them, action items and suggested questions.
+- **Tasks:** Analyze also picks out what someone has to do after the recording: assignments,
+  readings, projects, exam prep, follow-ups. Each item gets a kind, a priority (most important
+  first), who it's for, the moment it was said, and a deadline when one can be worked out.
+  Relative deadlines ("by Friday", "in two weeks") are counted from the day the recording was
+  added to the library; ones that depend on an unknown schedule ("next session") keep the
+  words without a date. Add items to the library-wide **Tasks** page from the recording's
+  Overview, one at a time or all at once, or turn on **Settings → Add action items to Tasks**
+  to add them after every analysis. On the Tasks page, tasks are grouped by deadline (overdue,
+  today, next 7 days, later, none) and can be ticked off, edited, rescheduled, filtered by kind
+  or text, or written by hand; each one links back to where it was said. Tasks stay when their
+  recording is deleted.
 - **Ask:** chat about one recording or the whole library. The model looks things up instead
   of getting every transcript pasted in: it can list recordings, search transcripts and notes,
   read a recording's overview, its whole transcript or a range of segments, the user's notes
@@ -180,11 +191,12 @@ are on by default and can be turned off in **Settings → Privacy** (or on the f
 - **Sent:** a random install id, app version and build number, OS, CPU/RAM/GPU model, app
   opens, the transcription language, which speech and AI models are used, file formats,
   recording lengths (bucketed), transcription speed, AI request latency/token counts/cost, and
-  counts (searches, notes, exports, images and voice messages attached to questions). Once per
+  counts (searches, notes, tasks and their kinds, exports, images and voice messages attached
+  to questions). Once per
   app version, a hardware profile: a CPU benchmark score, GPU memory and how fast each speech
   model would run on the computer (only after the statistics notice was shown in an earlier
   session, or after you set the switch in Settings yourself).
-- **Never sent:** audio, transcripts, notes, chat, attachments, generated docs, recording titles,
+- **Never sent:** audio, transcripts, notes, task text, chat, attachments, generated docs, recording titles,
   file names or paths, search text, or API keys. Crash reports are scrubbed of paths and tokens.
 - Events queue on disk while offline and are sent later; turning statistics off deletes the queue.
 - Builds without `POSTHOG_KEY` / `SENTRY_DSN` (e.g. your own, see `.env.example`) contain no

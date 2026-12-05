@@ -815,8 +815,25 @@ fn nameable_line(nameable: &[String]) -> String {
     }
 }
 
+/// How the analysis lists action items, for the `"actionItems"` key.
+const ACTION_ITEMS: &str = "array of the things someone has to do after this recording, most important first \
+(empty array if there are none). Each is {\"text\", \"details\", \"category\", \"priority\", \"owner\", \"due\", \
+\"dueText\", \"segments\"}: \"text\" is the task as a short imperative (for example \"Solve exercises 1-5 of chapter 2\"); \
+\"details\" is one sentence of context that helps doing it (pages, numbers, format, where to hand it in), or \"\"; \
+\"category\" is one of \"assignment\" (homework, exercises, problem sets, anything to hand in), \"reading\" (read, \
+watch or listen to something; one item per book, chapter or paper), \"project\" (larger work over several sessions), \
+\"exam\" (prepare for a test, quiz or presentation), \"follow-up\" (contact someone, send, check, find out or decide \
+something) or \"task\" (anything else); \"priority\" is \"high\" (a near deadline, graded, or others wait for it), \
+\"medium\" or \"low\" (optional or only suggested); \"owner\" is who should do it as named in the recording \
+(\"everyone\" for a whole class or team), or null when unclear; \"due\" is the deadline as YYYY-MM-DD when it can be \
+worked out, otherwise null; \"dueText\" is the deadline as it was said (for example \"before next session\", \
+\"by Friday\"), or null; \"segments\" lists the segment ids where it is asked for or discussed. Only include real \
+things to do (not decisions, facts or topics), and merge repeats of the same task";
+
 /// `nameable`: labels of the speakers the analysis may name (unnamed or AI-named ones).
 /// `language`: what the transcript is in (see `transcript_language`).
+/// `day`: the day the recording was added, as "Friday, 2026-12-04", to resolve deadlines
+/// like "next Monday" from.
 pub fn analysis_messages(
     title: &str,
     segs: &[Segment],
@@ -824,6 +841,7 @@ pub fn analysis_messages(
     ai_language: &str,
     language: &str,
     nameable: &[String],
+    day: Option<&str>,
 ) -> Vec<Msg> {
     let last = segs.last().map(|s| s.id).unwrap_or(0);
     let speakers_key = if nameable.is_empty() {
@@ -845,7 +863,7 @@ pub fn analysis_messages(
          sections in order that together cover segments 0..{last}; each 1-3 sentence summary; tags are 1-4 short topic labels,\n\
            \"tags\": array of {{\"name\", \"description\", \"segments\"}} — 4-15 recurring topics/entities/themes; \"segments\" lists \
          every segment id where the topic is discussed,\n\
-           \"actionItems\": array of strings (decisions, tasks, follow-ups; empty array if none),\n\
+           \"actionItems\": {ACTION_ITEMS},\n\
            \"questions\": array of 3-5 questions a listener might want to ask about this recording{speakers_key}\n\
          }}\n\
          Segment ids are the numbers in square brackets. Use only ids that exist. Tag names should be short (1-3 words) \
@@ -859,7 +877,13 @@ pub fn analysis_messages(
         },
     );
     let user = format!(
-        "Recording: {title}\nSegments: 0..{last}\n{}\nTranscript:\n{}",
+        "Recording: {title}\nSegments: 0..{last}\n{}{}\nTranscript:\n{}",
+        day.map(|d| format!(
+            "Added to the library on {d}; it was recorded that day or shortly before. Work out deadlines \
+             like \"next Monday\" or \"in two weeks\" from that day. When a deadline depends on something \
+             not known (\"next session\" without a schedule), leave \"due\" null and keep the words in \"dueText\".\n"
+        ))
+        .unwrap_or_default(),
         nameable_line(nameable),
         transcript.text
     );
@@ -968,7 +992,7 @@ pub fn extract_json(s: &str) -> Result<Value> {
     serde_json::from_str(&trimmed[start..=end]).context("model returned malformed JSON")
 }
 
-fn as_u32(v: &Value) -> Option<u32> {
+pub(crate) fn as_u32(v: &Value) -> Option<u32> {
     v.as_u64()
         .map(|x| x as u32)
         .or_else(|| v.as_f64().map(|x| x.max(0.0) as u32))
@@ -1075,7 +1099,7 @@ pub fn parse_analysis(v: &Value, segs: &[Segment], model: &str, language: &str) 
         key_points: str_list(&v["keyPoints"]),
         chapters,
         tags,
-        action_items: str_list(&v["actionItems"]),
+        action_items: crate::tasks::parse_items(&v["actionItems"], segs),
         questions: str_list(&v["questions"]),
         model: model.to_string(),
         language: language.to_string(),
@@ -1164,7 +1188,7 @@ pub fn condense_messages(title: &str, input: &str, level: u32, language: &str) -
     let user = if level == 0 {
         format!(
             "Condense this part of the transcript of \"{title}\". Keep every fact, name, number, date, claim, \
-             argument, example, decision, task and question; drop filler, repetition and small talk. Write short \
+             argument, example, decision, task, assignment, reading, deadline and question; drop filler, repetition and small talk. Write short \
              lines and end each with the segment ids it comes from in square brackets, e.g. [12] or [12-15]. Write \
              in the transcript's language. Aim for about one fifth of the original length. Output only the notes.\n\n\
              Transcript (\"[id] (time) text\"):\n{input}"
@@ -1173,7 +1197,7 @@ pub fn condense_messages(title: &str, input: &str, level: u32, language: &str) -
         format!(
             "These notes were condensed from consecutive parts of the transcript of \"{title}\"; each line cites \
              segment ids. Condense them to about one third of their length: merge related points, keep the important \
-             facts, names, numbers and decisions, and end every line with the segment ids it covers in square \
+             facts, names, numbers, decisions, tasks and deadlines, and end every line with the segment ids it covers in square \
              brackets. Keep the language. Output only the notes.\n\n{input}"
         )
     };
@@ -1715,9 +1739,24 @@ mod tests {
     #[test]
     fn analysis_asks_for_speaker_names_only_when_some_are_open() {
         let t = TranscriptText::full(&segs(3), &SpeakerNames::new());
-        let plain = analysis_messages("r", &segs(3), &t, "auto", "fa", &[]);
+        let plain = analysis_messages("r", &segs(3), &t, "auto", "fa", &[], None);
         assert!(!plain[0].content.text().contains("\"speakers\""));
         assert!(!plain[1].content.text().contains("Speakers to name"));
+        assert!(!plain[1].content.text().contains("Added to the library"));
+        let dated = analysis_messages(
+            "r",
+            &segs(3),
+            &t,
+            "auto",
+            "fa",
+            &[],
+            Some("Friday, 2026-12-04"),
+        );
+        assert!(dated[0].content.text().contains("\"dueText\""));
+        assert!(dated[1]
+            .content
+            .text()
+            .contains("Added to the library on Friday, 2026-12-04;"));
         let named = analysis_messages(
             "r",
             &segs(3),
@@ -1725,6 +1764,7 @@ mod tests {
             "auto",
             "fa",
             &["Speaker 1".into(), "Speaker 3".into()],
+            None,
         );
         assert!(named[0].content.text().contains("\"speakers\": array of"));
         assert!(named[1]

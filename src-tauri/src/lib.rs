@@ -194,6 +194,12 @@ pub fn run() {
             commands::update_note,
             commands::delete_note,
             commands::list_all_notes,
+            commands::list_tasks,
+            commands::add_action_items,
+            commands::create_task,
+            commands::update_task,
+            commands::set_task_done,
+            commands::delete_task,
             commands::search,
             commands::related_segments,
             commands::list_tags,
@@ -258,11 +264,12 @@ fn telemetry_app_opened(app: tauri::AppHandle) {
             .filter(|m| wwta_core::models::read_manifest(&state.paths.models, m.id).is_some())
             .map(|m| m.id.to_string())
             .collect();
-        let (recordings, notes) = {
+        let (recordings, notes, open_tasks) = {
             let db = state.db.lock().unwrap();
             (
                 db.list_recordings().map(|r| r.len()).unwrap_or(0),
                 db.all_notes().map(|n| n.len()).unwrap_or(0),
+                db.open_task_count().unwrap_or(0),
             )
         };
         let s = state.settings();
@@ -272,6 +279,7 @@ fn telemetry_app_opened(app: tauri::AppHandle) {
                 "models_installed": installed,
                 "recordings": recordings,
                 "notes": notes,
+                "open_tasks": open_tasks,
                 "cpu_cores": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
                 "ram_gb": (sysinfo::total_memory() as f64 / 1e9).round(),
                 "default_model": s.default_model_id,

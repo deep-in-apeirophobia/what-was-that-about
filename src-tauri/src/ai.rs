@@ -801,7 +801,12 @@ pub async fn analyze(app: &AppHandle, id: &str) -> Result<Analysis> {
         Err(e) => (Err(e), None),
     };
     let extra = match &r {
-        Ok(a) => serde_json::json!({ "chapters": a.chapters.len(), "tags": a.tags.len() }),
+        Ok(a) => serde_json::json!({
+            "chapters": a.chapters.len(),
+            "tags": a.tags.len(),
+            "action_items": a.action_items.len(),
+            "action_items_due": a.action_items.iter().filter(|i| i.due.is_some()).count(),
+        }),
         Err(_) => serde_json::json!({}),
     };
     track_ai(app, "analyze", &model, started, &r, usage, extra);
@@ -831,6 +836,7 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
         text: String::new(),
         condensed: true,
     };
+    let day = wwta_core::tasks::reference_day(&rec.created_at);
     let overhead = prompt_tokens(&llm::analysis_messages(
         &rec.title,
         &segs,
@@ -838,6 +844,7 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
         &settings.ai_language,
         llm::transcript_language(rec.language.as_deref()),
         &labels,
+        day.as_deref(),
     ));
     let room = context::input_budget(caps.context, ANALYSIS_TOKENS)
         .saturating_sub(overhead)
@@ -850,6 +857,7 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
         &settings.ai_language,
         llm::transcript_language(rec.language.as_deref()),
         &labels,
+        day.as_deref(),
     );
     let model = ai.model.clone();
     let mut usage = None;
@@ -874,6 +882,14 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
         if !nameable.is_empty() {
             if let Some(found) = llm::parse_speaker_names(&value, &nameable) {
                 db.set_ai_speaker_names(id, &found)?;
+            }
+        }
+        // the task list only takes them when the user asked for that
+        if settings.auto_add_tasks && !analysis.action_items.is_empty() {
+            let added = db.add_action_items(id, &analysis.action_items)?;
+            if !added.is_empty() {
+                let _ = app.emit(events::TASKS_CHANGED, ());
+                crate::commands::track_tasks_added(&state, &added, "auto");
             }
         }
         events::recording_updated(app, &db, id);

@@ -240,7 +240,8 @@ export interface Analysis {
   keyPoints: string[];
   chapters: Chapter[];
   tags: Tag[];
-  actionItems: string[];
+  /** Things to do, most important first. */
+  actionItems: ActionItem[];
   /** Suggested follow-up questions the user can click in the chat. */
   questions: string[];
   model: string;
@@ -342,6 +343,57 @@ export interface Note {
 export interface NoteWithRecording extends Note {
   recordingTitle: string;
 }
+
+/** Kinds of task, in display order; "task" is the catch-all. */
+export type TaskCategory = "assignment" | "reading" | "project" | "exam" | "follow-up" | "task";
+export type TaskPriority = "high" | "medium" | "low";
+
+/** Something to do that the AI analysis found in a recording. */
+export interface ActionItem {
+  /** The task as a short imperative. */
+  text: string;
+  /** Context that helps doing it (pages, numbers, where to hand it in); may be "". */
+  details: string;
+  category: TaskCategory;
+  priority: TaskPriority;
+  /** Who should do it, as named in the recording. */
+  owner: string | null;
+  /** Deadline as YYYY-MM-DD, when it could be worked out. */
+  due: string | null;
+  /** The deadline as it was said ("before next session"). */
+  dueText: string | null;
+  /** Segments where it is mentioned. */
+  segments: number[];
+  /** Start of the first of those segments, in seconds. */
+  start: number | null;
+}
+
+/** An entry of the library-wide task list. */
+export interface Task {
+  id: string;
+  /** The recording it came from; null for tasks the user wrote, or once it was deleted. */
+  recordingId: string | null;
+  recordingTitle: string | null;
+  /** Where in the recording it was said, in seconds. */
+  start: number | null;
+  title: string;
+  details: string;
+  category: TaskCategory;
+  priority: TaskPriority;
+  /** YYYY-MM-DD */
+  due: string | null;
+  dueText: string | null;
+  owner: string | null;
+  /** The action item's text it was added from. */
+  sourceText: string | null;
+  done: boolean;
+  doneAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The fields of a task the user writes or edits. */
+export type TaskFields = Pick<Task, "title" | "details" | "category" | "priority" | "due" | "owner">;
 
 export interface RecordingDetail {
   recording: Recording;
@@ -478,6 +530,8 @@ export interface Settings {
   preciseWordTimings: boolean;
   /** Automatically run AI analysis after a transcription finishes (needs API key). */
   autoAnalyze: boolean;
+  /** Put the action items of each analysis on the task list without asking. */
+  autoAddTasks: boolean;
   /** Detect speakers after each transcription (when a speaker model is installed). */
   detectSpeakers: boolean;
   speakerModelId: string;
