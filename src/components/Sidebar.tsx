@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import clsx from "clsx";
 import { ArrowDownToLine, AudioLines, CircleHelp, History, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDay, formatDuration } from "../lib/format";
@@ -170,7 +170,8 @@ function RecentMenu() {
           })),
         ]}
         trigger={(p) => (
-          <IconButton {...p} label="Recent recordings" size="md">
+          // On a recording page the open recording lives in this menu, so the button carries the "you are here" tint.
+          <IconButton {...p} label="Recent recordings" size="md" className={clsx(currentId && "bg-accent-soft !text-accent")}>
             <History className="size-4" />
           </IconButton>
         )}
@@ -185,15 +186,21 @@ function RecentList() {
   const progress = useLibrary((s) => s.progress);
   const route = useApp((s) => s.route);
   const openRecording = useApp((s) => s.openRecording);
+  const currentId = route.name === "recording" ? route.id : null;
+  const list = useRef<HTMLUListElement>(null);
+  // Bring the open recording into view when it changes (not on progress ticks), without moving a row that's already visible.
+  useEffect(() => {
+    if (currentId) list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  }, [currentId]);
   return (
     <div className="mt-5 flex min-h-0 flex-1 flex-col">
       <h2 className="px-2.5 pb-1.5 eyebrow">Recent</h2>
       {loaded && !recordings.length ? (
         <p className="px-2.5 text-[12.5px] text-muted">Recordings you import show up here.</p>
       ) : (
-        <ul className="-mx-1 min-h-0 flex-1 space-y-px overflow-y-auto px-1">
+        <ul ref={list} className="-mx-1 min-h-0 flex-1 space-y-px overflow-y-auto px-1">
           {recordings.map((r) => {
-            const active = route.name === "recording" && route.id === r.id;
+            const active = r.id === currentId;
             const pct = overallProgress(progress[r.id]);
             return (
               <li key={r.id}>
@@ -202,8 +209,11 @@ function RecentList() {
                   onClick={() => openRecording(r.id)}
                   aria-current={active ? "page" : undefined}
                   className={clsx(
-                    "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
-                    active ? "bg-hover" : "hover:bg-hover",
+                    "relative flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
+                    // the open recording: tint plus a bar on the sidebar's left edge (also for Persian titles); hover never changes it
+                    active
+                      ? "bg-accent-soft before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent"
+                      : "hover:bg-hover",
                   )}
                 >
                   <span className="min-w-0 flex-1">
@@ -296,7 +306,8 @@ export function Sidebar() {
           className={clsx(
             "relative flex h-8 items-center gap-2 rounded-lg text-[13px] font-medium transition-colors",
             collapsed ? "w-10 justify-center" : "px-2.5",
-            inSettings ? "bg-hover text-fg" : "text-muted hover:bg-hover hover:text-fg",
+            // current: the same tint as the open recording (and, collapsed, as the rail's other icons)
+            inSettings ? (collapsed ? "bg-accent-soft text-accent" : "bg-accent-soft text-fg") : "text-muted hover:bg-hover hover:text-fg",
           )}
         >
           <Settings className={clsx("size-4 shrink-0", inSettings && "text-accent")} />
