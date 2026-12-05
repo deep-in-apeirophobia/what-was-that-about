@@ -267,7 +267,8 @@ function RecentList() {
                   aria-describedby={r.id === tabStop ? "recent-keys" : undefined}
                   title={r.title}
                   className={clsx(
-                    "relative flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
+                    // scroll-margin: a row scrolled or arrowed to stops clear of the list's edge fades
+                    "relative flex w-full scroll-my-8 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
                     // the open recording: tint plus a bar on the sidebar's left edge (also for Persian titles); hover never changes it
                     active
                       ? "bg-accent-soft before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent"
@@ -304,6 +305,9 @@ export function Sidebar() {
   const installing = useModels((s) => Object.keys(s.progress).length > 0);
   // the Library's banner says it there; elsewhere the Settings tag carries it
   const needsSetup = modelsLoaded && !hasReadyModel(models) && route.name !== "library";
+
+  // collapsed, the dot's meaning is in the button's own name and tooltip
+  const settingsLabel = installing ? "Settings (installing a speech model)" : needsSetup ? "Settings (speech model needed)" : "Settings";
 
   const inLibrary = route.name === "library" || route.name === "notes" || route.name === "topics";
   const inSettings = route.name === "settings" || route.name === "models";
@@ -353,8 +357,8 @@ export function Sidebar() {
           type="button"
           onClick={() => navigate({ name: "settings" })}
           aria-current={inSettings ? "page" : undefined}
-          title={collapsed ? "Settings" : undefined}
-          aria-label={collapsed ? (needsSetup ? "Settings (speech model needed)" : "Settings") : undefined}
+          title={collapsed ? settingsLabel : undefined}
+          aria-label={collapsed ? settingsLabel : undefined}
           className={clsx(
             "relative flex h-8 items-center gap-2 rounded-lg text-[13px] font-medium transition-colors",
             collapsed ? "w-10 justify-center" : "px-2.5",
@@ -367,8 +371,8 @@ export function Sidebar() {
           {(needsSetup || installing) &&
             (collapsed ? (
               <span
+                aria-hidden
                 className={clsx("absolute top-1.5 right-2 size-1.5 rounded-full", installing ? "animate-pulse bg-accent" : "bg-warn")}
-                title={installing ? "Installing a speech model" : "Install a speech model to transcribe"}
               />
             ) : (
               // Expanded: say it in words.

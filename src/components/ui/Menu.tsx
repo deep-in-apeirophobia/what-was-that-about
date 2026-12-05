@@ -193,7 +193,8 @@ export const focusOnPointer = (e: React.MouseEvent<HTMLElement>): void => {
 };
 
 /** Layout of a menu row; menus built by hand (e.g. inside a popover) use it too. */
-export const menuRowClass = "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none disabled:opacity-40";
+// scroll-margin: a row moved to with the keys stops clear of the panel's edge fades
+export const menuRowClass = "flex w-full scroll-my-8 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none disabled:opacity-40";
 
 export function MenuRow({ item, onSelect }: { item: Omit<MenuItem, "key" | "onSelect">; onSelect: () => void }) {
   return (

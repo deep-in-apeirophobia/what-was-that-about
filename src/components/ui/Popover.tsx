@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { pushEscape } from "./escapeStack";
-import { fadeMask, overflowEdges, type Edges } from "./scrollFade";
+import { overflowEdges, type Edges } from "./scrollFade";
 
 export interface PopoverTriggerProps {
   ref: React.Ref<HTMLButtonElement>;
@@ -128,10 +128,17 @@ export function Popover({
       latest.current.onOpenChange?.(false);
       button.current?.focus();
     });
+    // its place and height were measured for the window as it was; like a context menu, it closes
+    const onResize = () => {
+      setOpenState(false);
+      latest.current.onOpenChange?.(false);
+    };
     document.addEventListener("mousedown", onDown);
+    window.addEventListener("resize", onResize);
     requestAnimationFrame(() => focusFirst(panel.current));
     return () => {
       document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("resize", onResize);
       popEscape();
     };
   }, [open]);
@@ -179,7 +186,7 @@ export function Popover({
           aria-label={label}
           // English chrome, even when opened from a right-to-left transcript row
           dir="ltr"
-          style={{ minWidth, ...(room != null ? { maxHeight: room, overflowY: "auto" } : null), ...fadeMask(edges) }}
+          style={{ minWidth, ...(room != null ? { maxHeight: room, overflowY: "auto" } : null) }}
           onScroll={checkMore}
           onKeyDown={(e) => {
             // a menu is one tab stop: Tab closes it and moves on from its button
@@ -197,7 +204,10 @@ export function Popover({
             panelClassName,
           )}
         >
+          {/* edge fades in the panel's own colour (a mask would let the page show through) */}
+          {edges.top && <div aria-hidden className="pointer-events-none sticky -top-1 z-10 -mb-6 h-6 bg-gradient-to-b from-surface" />}
           {children(close)}
+          {edges.bottom && <div aria-hidden className="pointer-events-none sticky -bottom-1 z-10 -mt-8 h-8 bg-gradient-to-t from-surface" />}
         </div>
       )}
     </div>
