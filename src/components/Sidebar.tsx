@@ -13,6 +13,7 @@ import { Kbd } from "./ui/misc";
 import { Menu } from "./ui/Menu";
 import { navigateWithArrows } from "./ui/Popover";
 import { useScrollFade } from "./ui/scrollFade";
+import { pushEscape } from "./ui/escapeStack";
 import { importViaDialog } from "./LibraryHeader";
 import { STATUS_WORDS, overallProgress } from "./RecordingStatus";
 import type { Recording } from "../lib/types";
@@ -147,7 +148,7 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
         />
       ) : (
         // Both import sources, grouped under one label so they read as one action, not two places.
-        <div role="group" aria-labelledby="sidebar-import" className="mt-2">
+        <div role="group" aria-labelledby="sidebar-import" className="mt-4">
           <div id="sidebar-import" className="px-2.5 pb-0.5 eyebrow">
             Import
           </div>
@@ -271,7 +272,11 @@ function RecentList() {
                   tabIndex={r.id === tabStop ? 0 : -1}
                   onFocus={() => setLastFocused(r.id)}
                   aria-describedby={r.id === tabStop ? "recent-keys" : undefined}
-                  title={r.title}
+                  // the full title only when two lines cut it off
+                  onMouseEnter={(e) => {
+                    const t = e.currentTarget.querySelector<HTMLElement>("[data-title]");
+                    e.currentTarget.title = t && t.scrollHeight > t.clientHeight + 1 ? r.title : "";
+                  }}
                   className={clsx(
                     // scroll-margin: a row scrolled or arrowed to stops clear of the list's edge fades
                     "relative flex w-full scroll-my-8 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
@@ -283,7 +288,7 @@ function RecentList() {
                 >
                   <span className="min-w-0 flex-1">
                     {/* two lines before cutting off, so "… episode 12" and "… episode 13" stay apart */}
-                    <span className={clsx("line-clamp-2 text-[13px] break-words", active ? "font-medium text-fg" : "text-fg/90")} dir="auto">
+                    <span data-title className={clsx("line-clamp-2 text-[13px] break-words", active ? "font-medium text-fg" : "text-fg/90")} dir="auto">
                       {r.title}
                     </span>
                     <span className={clsx("block truncate text-[11.5px] tabular-nums", active ? "text-muted" : "text-faint")}>
@@ -317,11 +322,24 @@ export function Sidebar() {
 
   const inLibrary = route.name === "library" || route.name === "notes" || route.name === "topics";
   const inSettings = route.name === "settings" || route.name === "models";
+  // below 1280px, an opened sidebar lies over the page (the rail keeps its place), and Esc,
+  // a click beside it or going somewhere closes it
+  const overlay = useApp((s) => s.narrow && s.narrowSidebarOpen);
+  useEffect(() => (overlay ? pushEscape(toggle) : undefined), [overlay, toggle]);
 
   return (
+    <>
+    {overlay && (
+      <>
+        <div className="w-[60px] shrink-0 border-r border-line bg-sunken/60" aria-hidden />
+        <div className="fixed inset-0 z-30 bg-black/20 animate-fade-in" onClick={toggle} aria-hidden />
+      </>
+    )}
     <aside
       className={clsx(
-        "flex h-full shrink-0 flex-col border-r border-line bg-sunken/60 py-3 transition-[width] duration-200",
+        "flex h-full shrink-0 flex-col border-r border-line py-3 transition-[width] duration-200",
+        // over the page it needs the same colour, opaque
+        overlay ? "fixed inset-y-0 left-0 z-40 bg-[color-mix(in_srgb,var(--sunken)_60%,var(--canvas))] shadow-pop" : "bg-sunken/60",
         collapsed ? "w-[60px] items-center px-2" : "w-[248px] px-3",
       )}
     >
@@ -366,30 +384,37 @@ export function Sidebar() {
             "relative flex h-8 items-center gap-2 rounded-lg text-[13px] font-medium transition-colors",
             collapsed ? "w-10 justify-center" : "px-2.5",
             // current: the same tint as the open recording (and, collapsed, as the rail's other icons)
-            inSettings ? (collapsed ? "bg-accent-soft text-accent" : "bg-accent-soft text-fg") : "text-muted hover:bg-hover hover:text-fg",
+            inSettings
+              ? collapsed
+                ? "bg-accent-soft text-accent"
+                : // the row style of the open recording: tint and a bar on the left edge
+                  "bg-accent-soft text-fg before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent"
+              : "text-muted hover:bg-hover hover:text-fg",
           )}
         >
           <Settings className={clsx("size-4 shrink-0", inSettings && "text-accent")} />
           {!collapsed && "Settings"}
-          {(needsSetup || installing) &&
-            (collapsed ? (
-              <span
-                aria-hidden
-                className={clsx("absolute top-1 right-1.5 size-2 rounded-full ring-2 ring-sunken", installing ? "animate-pulse bg-accent" : "bg-warn")}
-              />
-            ) : (
-              // Expanded: say it in words.
-              <span
-                className={clsx(
-                  "rounded px-1.5 text-[10.5px] font-semibold",
-                  // on the current (tinted) row the chip needs its own surface to keep its shape
-                  installing ? (inSettings ? "bg-surface text-accent" : "bg-accent-soft text-accent") : "bg-warn-soft text-warn",
-                )}
-              >
-                {installing ? "Installing…" : "Needs a model"}
-              </span>
-            ))}
+          {(needsSetup || installing) && collapsed && (
+            <span
+              aria-hidden
+              className={clsx("absolute top-1 right-1.5 size-2 rounded-full ring-2 ring-sunken", installing ? "animate-pulse bg-accent" : "bg-warn")}
+            />
+          )}
         </button>
+        {(needsSetup || installing) && !collapsed && (
+          // Expanded: say it in words, and go straight to Speech models (one hop, not two)
+          <button
+            type="button"
+            onClick={() => navigate({ name: "models" })}
+            title={installing ? "See the speech model's progress" : "Install a speech model to transcribe"}
+            className={clsx(
+              "rounded px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors",
+              installing ? "bg-accent-soft text-accent hover:bg-accent-soft/70" : "bg-warn-soft text-warn hover:bg-warn-soft/70",
+            )}
+          >
+            {installing ? "Installing…" : "Needs a model"}
+          </button>
+        )}
         <div className={clsx("flex items-center gap-1", collapsed ? "flex-col" : "ml-auto")}>
           {collapsed && <UpdateReady collapsed />}
           <IconButton label="Keyboard shortcuts (?)" onClick={() => setShortcutsOpen(true)} size="sm">
@@ -398,5 +423,6 @@ export function Sidebar() {
         </div>
       </div>
     </aside>
+    </>
   );
 }

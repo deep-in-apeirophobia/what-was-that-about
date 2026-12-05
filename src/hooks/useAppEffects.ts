@@ -178,7 +178,8 @@ export function useGlobalShortcuts(): void {
         app.setSearchOpen(!app.searchOpen);
         return;
       }
-      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b" && !isOverlayOpen()) {
+      // not while typing: in a note, Ctrl+B means bold
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b" && !isTypingTarget(e.target) && !isOverlayOpen()) {
         e.preventDefault();
         useApp.getState().toggleSidebar();
         return;

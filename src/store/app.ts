@@ -120,11 +120,13 @@ export const useApp = create<AppState>((set, get) => ({
   dragOverChat: false,
   dark: false,
 
-  navigate: (route) => set({ route, returnFromSettings: null }),
+  // going somewhere closes the sidebar opened over a narrow window
+  navigate: (route) => set({ route, returnFromSettings: null, narrowSidebarOpen: false }),
   openRecording: (id, seek) =>
     set({
       route: { name: "recording", id },
       returnFromSettings: null,
+      narrowSidebarOpen: false,
       pendingSeek: seek ? { ...seek, recordingId: id, nonce: ++nonce } : get().pendingSeek,
     }),
   takeSeek: (recordingId) => {
