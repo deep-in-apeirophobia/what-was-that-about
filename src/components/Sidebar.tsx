@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import clsx from "clsx";
-import { ArrowDownToLine, AudioLines, CircleHelp, History, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
+import { ArrowDownToLine, AudioLines, Import, CircleHelp, History, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDay, formatDuration } from "../lib/format";
 import { isTauri } from "../lib/api";
 import { shortcut } from "../lib/platform";
@@ -91,7 +91,7 @@ function MainAction({
       onClick={() => navigate(route)}
       aria-current={active ? "page" : undefined}
       className={clsx(
-        "flex h-[60px] flex-1 flex-col items-center justify-center gap-1 rounded-xl border text-[13px] font-semibold transition-colors [&_svg]:size-[18px] [&_svg]:shrink-0",
+        "flex h-[52px] flex-1 flex-col items-center justify-center gap-1 rounded-xl border text-[13px] font-semibold transition-colors [&_svg]:size-[18px] [&_svg]:shrink-0",
         active
           ? // the current place is the one that stands out
             "border-accent/50 bg-accent-soft text-accent shadow-card"
@@ -142,7 +142,8 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
           ]}
           trigger={(p) => (
             <IconButton {...p} label="Import" size="md">
-              <Plus className="size-4" />
+              {/* "+" alone reads as "new"; this one says import */}
+              <Import className="size-4" />
             </IconButton>
           )}
         />
@@ -243,7 +244,7 @@ function RecentList() {
     if (currentId) list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
   }, [currentId, loaded]);
   return (
-    <div className="mt-5 flex min-h-0 flex-1 flex-col">
+    <div className="mt-4 flex min-h-0 flex-1 flex-col">
       <h2 className="px-2.5 pb-1.5 eyebrow">Recent</h2>
       <p id="recent-keys" className="sr-only">
         Arrow keys move between recordings, Enter opens one.
@@ -326,6 +327,17 @@ export function Sidebar() {
   // a click beside it or going somewhere closes it
   const overlay = useApp((s) => s.narrow && s.narrowSidebarOpen);
   useEffect(() => (overlay ? pushEscape(toggle) : undefined), [overlay, toggle]);
+  // focus: into the list when it opens over the page; back to the rail's toggle when it closes,
+  // unless something else already took focus (a recording opened from it keeps the page's focus)
+  const aside = useRef<HTMLElement>(null);
+  const wasOverlay = useRef(false);
+  useEffect(() => {
+    const el = aside.current;
+    if (overlay) requestAnimationFrame(() => el?.querySelector<HTMLElement>('ul button[tabindex="0"]')?.focus());
+    else if (wasOverlay.current && (document.activeElement === document.body || el?.contains(document.activeElement)))
+      el?.querySelector<HTMLElement>('button[aria-keyshortcuts="Control+B Meta+B"]')?.focus();
+    wasOverlay.current = overlay;
+  }, [overlay]);
 
   return (
     <>
@@ -336,6 +348,7 @@ export function Sidebar() {
       </>
     )}
     <aside
+      ref={aside}
       className={clsx(
         "flex h-full shrink-0 flex-col border-r border-line py-3 transition-[width] duration-200",
         // over the page it needs the same colour, opaque
@@ -373,7 +386,16 @@ export function Sidebar() {
       {/* a hairline between the scrolling list and the fixed footer */}
       {!collapsed && <div className="mt-2 border-t border-line" aria-hidden />}
       {!collapsed && <UpdateReady collapsed={false} />}
-      <div className={clsx("mt-2 flex items-center gap-1", collapsed && "flex-col")}>
+      <div
+        className={clsx(
+          "relative mt-2 flex items-center gap-1",
+          collapsed && "flex-col",
+          // current Settings, expanded: the open recording's row style across the whole footer row
+          inSettings &&
+            !collapsed &&
+            "rounded-lg bg-accent-soft before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent",
+        )}
+      >
         <button
           type="button"
           onClick={() => navigate({ name: "settings" })}
@@ -384,12 +406,7 @@ export function Sidebar() {
             "relative flex h-8 items-center gap-2 rounded-lg text-[13px] font-medium transition-colors",
             collapsed ? "w-10 justify-center" : "px-2.5",
             // current: the same tint as the open recording (and, collapsed, as the rail's other icons)
-            inSettings
-              ? collapsed
-                ? "bg-accent-soft text-accent"
-                : // the row style of the open recording: tint and a bar on the left edge
-                  "bg-accent-soft text-fg before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent"
-              : "text-muted hover:bg-hover hover:text-fg",
+            inSettings ? (collapsed ? "bg-accent-soft text-accent" : "text-fg") : "text-muted hover:bg-hover hover:text-fg",
           )}
         >
           <Settings className={clsx("size-4 shrink-0", inSettings && "text-accent")} />
@@ -407,9 +424,11 @@ export function Sidebar() {
             type="button"
             onClick={() => navigate({ name: "models" })}
             title={installing ? "See the speech model's progress" : "Install a speech model to transcribe"}
+            aria-label={installing ? "See the speech model's progress" : "Install a speech model"}
             className={clsx(
               "rounded px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors",
-              installing ? "bg-accent-soft text-accent hover:bg-accent-soft/70" : "bg-warn-soft text-warn hover:bg-warn-soft/70",
+              // on the tinted current-Settings row, the installing chip needs its own surface
+              installing ? (inSettings ? "bg-surface text-accent" : "bg-accent-soft text-accent hover:bg-accent-soft/70") : "bg-warn-soft text-warn hover:bg-warn-soft/70",
             )}
           >
             {installing ? "Installing…" : "Needs a model"}
