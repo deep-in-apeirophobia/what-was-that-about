@@ -165,7 +165,7 @@ export function useFileDrop(): void {
   ]);
 }
 
-/** App-wide shortcuts: Ctrl/Cmd+K search, ? help. Player keys live in the recording view. */
+/** App-wide shortcuts: Ctrl/Cmd+K search, Ctrl/Cmd+B sidebar, ? help. Player keys live in the recording view. */
 export function useGlobalShortcuts(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -176,6 +176,11 @@ export function useGlobalShortcuts(): void {
         if (!app.searchOpen && isOverlayOpen()) return;
         e.preventDefault();
         app.setSearchOpen(!app.searchOpen);
+        return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b" && !isOverlayOpen()) {
+        e.preventDefault();
+        useApp.getState().toggleSidebar();
         return;
       }
       if (e.key === "?" && !mod && !isTypingTarget(e.target) && !isOverlayOpen()) {

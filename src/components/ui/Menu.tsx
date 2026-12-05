@@ -234,7 +234,8 @@ export function MenuRow({ item, onSelect }: { item: Omit<MenuItem, "key" | "onSe
           <span className="line-clamp-2 text-left break-words" dir="auto">
             {item.label}
           </span>
-          <span className="block truncate text-[11.5px] text-faint tabular-nums">{item.description}</span>
+          {/* on the current row's tint, faint text falls under 4.5:1 in dark */}
+          <span className={clsx("block truncate text-[11.5px] tabular-nums", item.current ? "text-muted" : "text-faint")}>{item.description}</span>
         </span>
       ) : (
         <span className="min-w-0 flex-1 truncate text-left" dir="auto">

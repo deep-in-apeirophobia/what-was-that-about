@@ -119,7 +119,8 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
         title={collapsed ? `Search everything (${shortcut("K")})` : undefined}
         aria-label={collapsed ? "Search everything" : undefined}
         aria-keyshortcuts="Control+K Meta+K"
-        className={item}
+        // expanded, it looks like a search field: the fastest way to an older recording
+        className={clsx(item, !collapsed && "border border-line bg-surface hover:border-line-strong hover:bg-surface")}
       >
         <Search />
         {!collapsed && (
@@ -196,7 +197,7 @@ function RecentMenu() {
   if (!recordings.length) return null;
   const label = running ? `Recent recordings (${running})` : "Recent recordings";
   return (
-    <div className="mt-3">
+    <div className="mt-2">
       <Menu
         panelClassName="w-[min(340px,calc(100vw-80px))]"
         items={[
@@ -205,7 +206,7 @@ function RecentMenu() {
             key: r.id,
             label: r.title,
             title: r.title,
-            description: <RecentMeta r={r} pct={overallProgress(progress[r.id])} />,
+            description: <RecentMeta r={r} pct={overallProgress(progress[r.id])} plain={r.id === currentId} />,
             current: r.id === currentId,
             onSelect: () => openRecording(r.id),
           })),
@@ -308,8 +309,8 @@ export function Sidebar() {
   const models = useModels((s) => s.models);
   const modelsLoaded = useModels((s) => s.loaded);
   const installing = useModels((s) => Object.keys(s.progress).length > 0);
-  // the Library's banner says it there; elsewhere the Settings tag carries it
-  const needsSetup = modelsLoaded && !hasReadyModel(models) && route.name !== "library";
+  // shown on every page, the Library's banner included, so the footer doesn't change as you move around
+  const needsSetup = modelsLoaded && !hasReadyModel(models);
 
   // collapsed, the dot's meaning is in the button's own name and tooltip
   const settingsLabel = installing ? "Settings (installing a speech model)" : needsSetup ? "Settings (speech model needed)" : "Settings";
@@ -334,7 +335,7 @@ export function Sidebar() {
             {!isTauri() && <div className="text-[11px] text-faint">Browser preview (mock)</div>}
           </div>
         )}
-        <IconButton label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={toggle} size="xs">
+        <IconButton label={`${collapsed ? "Expand" : "Collapse"} sidebar (${shortcut("B")})`} onClick={toggle} size="xs" aria-keyshortcuts="Control+B Meta+B">
           {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
         </IconButton>
       </div>
@@ -344,18 +345,15 @@ export function Sidebar() {
         <MainAction icon={<MessagesSquare />} label="Ask" route={{ name: "ask" }} active={route.name === "ask"} collapsed={collapsed} />
       </nav>
 
+      {/* rail: the places (Library, Ask, Recent, labelled) above the line, the actions below */}
+      {collapsed && <RecentMenu />}
       {collapsed && <div className="mt-3 h-px w-8 bg-line" aria-hidden />}
       <QuickActions collapsed={collapsed} />
 
-      {!collapsed ? (
-        <RecentList />
-      ) : (
-        <>
-          <RecentMenu />
-          <div className="flex-1" />
-        </>
-      )}
+      {!collapsed ? <RecentList /> : <div className="flex-1" />}
 
+      {/* a hairline between the scrolling list and the fixed footer */}
+      {!collapsed && <div className="mt-2 border-t border-line" aria-hidden />}
       {!collapsed && <UpdateReady collapsed={false} />}
       <div className={clsx("mt-2 flex items-center gap-1", collapsed && "flex-col")}>
         <button
@@ -377,7 +375,7 @@ export function Sidebar() {
             (collapsed ? (
               <span
                 aria-hidden
-                className={clsx("absolute top-1.5 right-2 size-1.5 rounded-full", installing ? "animate-pulse bg-accent" : "bg-warn")}
+                className={clsx("absolute top-1 right-1.5 size-2 rounded-full ring-2 ring-sunken", installing ? "animate-pulse bg-accent" : "bg-warn")}
               />
             ) : (
               // Expanded: say it in words.

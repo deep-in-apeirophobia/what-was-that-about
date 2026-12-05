@@ -11,6 +11,7 @@ const GROUPS: { title: string; column?: 2; items: [string[], string][] }[] = [
     items: [
       [[MOD, "K"], "Search everything"],
       [["?"], "Show this help"],
+      [[MOD, "B"], "Show or hide the sidebar"],
       [["Esc"], "Close dialogs and panels"],
     ],
   },
