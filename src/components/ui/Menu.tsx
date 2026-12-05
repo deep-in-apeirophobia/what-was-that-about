@@ -217,7 +217,8 @@ export function MenuRow({ item, onSelect }: { item: Omit<MenuItem, "key" | "onSe
       {/* the menu is LTR chrome; a Persian label still reads right to left */}
       {item.description ? (
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-left" dir="auto">
+          {/* rows with a second line have room to wrap: a title's end often tells two items apart */}
+          <span className="line-clamp-2 text-left break-words" dir="auto">
             {item.label}
           </span>
           <span className="block truncate text-[11.5px] text-faint tabular-nums">{item.description}</span>

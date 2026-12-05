@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { ArrowDownToLine, AudioLines, CircleHelp, History, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDay, formatDuration } from "../lib/format";
@@ -12,6 +12,7 @@ import { IconButton } from "./ui/Button";
 import { Kbd } from "./ui/misc";
 import { Menu } from "./ui/Menu";
 import { navigateWithArrows } from "./ui/Popover";
+import { useScrollFade } from "./ui/scrollFade";
 import { importViaDialog } from "./LibraryHeader";
 import { STATUS_WORDS, overallProgress } from "./RecordingStatus";
 import type { Recording } from "../lib/types";
@@ -29,11 +30,12 @@ function UpdateReady({ collapsed }: { collapsed: boolean }) {
       title={`Build ${status.available.build} is ready. ${label}.`}
       aria-label={label}
       className={clsx(
-        "flex h-7 items-center gap-1.5 rounded-md bg-accent-soft text-[12px] font-medium text-accent transition-colors hover:bg-accent-solid hover:text-accent-fg",
-        collapsed ? "w-7 justify-center" : "px-2",
+        "flex items-center rounded-md bg-accent-soft font-medium text-accent transition-colors hover:bg-accent-solid hover:text-accent-fg",
+        // expanded: its own row above Settings, so the two never fight for the footer's width
+        collapsed ? "size-7 justify-center" : "mt-2 h-8 w-full gap-2 rounded-lg px-2.5 text-[13px]",
       )}
     >
-      <ArrowDownToLine className="size-3.5 shrink-0" />
+      <ArrowDownToLine className={clsx("shrink-0", collapsed ? "size-3.5" : "size-4")} />
       {!collapsed && label}
     </button>
   );
@@ -222,15 +224,23 @@ function RecentList() {
   const route = useApp((s) => s.route);
   const openRecording = useApp((s) => s.openRecording);
   const currentId = route.name === "recording" ? route.id : null;
-  const tabStop = recordings.some((r) => r.id === currentId) ? currentId : recordings[0]?.id;
+  // the Tab stop: the row last moved to with the arrows, else the open recording, else the first
+  const [lastFocused, setLastFocused] = useState<string | null>(null);
+  const has = (id: string | null) => !!id && recordings.some((r) => r.id === id);
+  const tabStop = has(lastFocused) ? lastFocused : has(currentId) ? currentId : recordings[0]?.id;
   const list = useRef<HTMLUListElement>(null);
+  const fade = useScrollFade(list);
   // Bring the open recording into view when it changes (not on progress ticks), without moving a row that's already visible.
   useEffect(() => {
+    setLastFocused(null);
     if (currentId) list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
   }, [currentId, loaded]);
   return (
     <div className="mt-5 flex min-h-0 flex-1 flex-col">
       <h2 className="px-2.5 pb-1.5 eyebrow">Recent</h2>
+      <p id="recent-keys" className="sr-only">
+        Arrow keys move between recordings, Enter opens one.
+      </p>
       {loaded && !recordings.length ? (
         <p className="px-2.5 text-[12.5px] text-muted">Recordings you import show up here.</p>
       ) : (
@@ -239,6 +249,8 @@ function RecentList() {
           ref={list}
           aria-label="Recent recordings"
           onKeyDown={(e) => navigateWithArrows(e, list.current, "button")}
+          onScroll={fade.onScroll}
+          style={fade.style}
           className="-mx-1 min-h-0 flex-1 space-y-px overflow-y-auto px-1"
         >
           {recordings.map((r) => {
@@ -251,6 +263,9 @@ function RecentList() {
                   onClick={() => openRecording(r.id)}
                   aria-current={active ? "page" : undefined}
                   tabIndex={r.id === tabStop ? 0 : -1}
+                  onFocus={() => setLastFocused(r.id)}
+                  aria-describedby={r.id === tabStop ? "recent-keys" : undefined}
+                  title={r.title}
                   className={clsx(
                     "relative flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
                     // the open recording: tint plus a bar on the sidebar's left edge (also for Persian titles); hover never changes it
@@ -332,6 +347,7 @@ export function Sidebar() {
         </>
       )}
 
+      {!collapsed && <UpdateReady collapsed={false} />}
       <div className={clsx("mt-2 flex items-center gap-1", collapsed && "flex-col")}>
         <button
           type="button"
@@ -368,7 +384,7 @@ export function Sidebar() {
             ))}
         </button>
         <div className={clsx("flex items-center gap-1", collapsed ? "flex-col" : "ml-auto")}>
-          <UpdateReady collapsed={collapsed} />
+          {collapsed && <UpdateReady collapsed />}
           <IconButton label="Keyboard shortcuts (?)" onClick={() => setShortcutsOpen(true)} size="sm">
             <CircleHelp className="size-4" />
           </IconButton>

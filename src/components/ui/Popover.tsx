@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { pushEscape } from "./escapeStack";
+import { fadeMask, overflowEdges, type Edges } from "./scrollFade";
 
 export interface PopoverTriggerProps {
   ref: React.Ref<HTMLButtonElement>;
@@ -71,11 +72,6 @@ export function typeAhead(e: React.KeyboardEvent, root: HTMLElement | null, sele
   }
 }
 
-const FADE_BOTTOM = {
-  maskImage: "linear-gradient(to bottom, #000 calc(100% - 32px), transparent)",
-  WebkitMaskImage: "linear-gradient(to bottom, #000 calc(100% - 32px), transparent)",
-};
-
 /** A panel anchored to a trigger button, closed by Escape and outside clicks. */
 export function Popover({
   trigger,
@@ -97,12 +93,11 @@ export function Popover({
   const [vside, setVside] = useState(side);
   // a panel is never narrower than its button
   const [minWidth, setMinWidth] = useState<number>();
-  // more below: the bottom edge fades, so a long list shows it scrolls at any window height
-  const [moreBelow, setMoreBelow] = useState(false);
-  const checkMore = () => {
-    const el = panel.current;
-    setMoreBelow(!!el && el.scrollHeight - el.scrollTop - el.clientHeight > 2);
-  };
+  // more above or below: that edge fades, so a long list shows it scrolls at any window height
+  const [edges, setEdges] = useState<Edges>({ top: false, bottom: false });
+  const checkMore = () => setEdges(overflowEdges(panel.current));
+  // a panel taller than the room on its side is cut to fit, and scrolls
+  const [room, setRoom] = useState<number>();
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -145,20 +140,27 @@ export function Popover({
     if (!open || !panel.current || !root.current) {
       setSide(align);
       setVside(side);
+      setRoom(undefined);
       return;
     }
     setMinWidth(root.current.offsetWidth);
-    checkMore();
     const w = Math.max(panel.current.offsetWidth, root.current.offsetWidth);
     const h = panel.current.offsetHeight;
     const r = root.current.getBoundingClientRect();
     const below = window.innerHeight - r.bottom - 8;
     const above = r.top - 8;
-    setVside(side === "bottom" ? (h <= below || below >= above ? "bottom" : "top") : h <= above || above >= below ? "top" : "bottom");
+    const v = side === "bottom" ? (h <= below || below >= above ? "bottom" : "top") : h <= above || above >= below ? "top" : "bottom";
+    setVside(v);
+    const space = (v === "bottom" ? below : above) - 4;
+    setRoom(h > space ? space : undefined);
     const fitsStart = r.left + w <= window.innerWidth - 8;
     const fitsEnd = r.right - w >= 8;
     setSide(align === "start" ? (fitsStart || !fitsEnd ? "start" : "end") : fitsEnd || !fitsStart ? "end" : "start");
   }, [open, align, side]);
+  // after a cut, the fade needs the new height
+  useLayoutEffect(() => {
+    if (open) checkMore();
+  }, [open, room]);
 
   return (
     <div ref={root} className={clsx("relative inline-flex", className)}>
@@ -177,7 +179,7 @@ export function Popover({
           aria-label={label}
           // English chrome, even when opened from a right-to-left transcript row
           dir="ltr"
-          style={{ minWidth, ...(moreBelow ? FADE_BOTTOM : null) }}
+          style={{ minWidth, ...(room != null ? { maxHeight: room, overflowY: "auto" } : null), ...fadeMask(edges) }}
           onScroll={checkMore}
           onKeyDown={(e) => {
             // a menu is one tab stop: Tab closes it and moves on from its button
