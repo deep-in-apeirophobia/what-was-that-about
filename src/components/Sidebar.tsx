@@ -156,12 +156,16 @@ function RecentMenu() {
   const openRecording = useApp((s) => s.openRecording);
   const currentId = useApp((s) => (s.route.name === "recording" ? s.route.id : null));
   if (!recordings.length) return null;
+  // The newest 15, plus the open recording if it's older, so the tinted button always opens on a checked entry.
+  const shown = recordings.slice(0, 15);
+  const current = currentId && !shown.some((r) => r.id === currentId) ? recordings.find((r) => r.id === currentId) : undefined;
+  if (current) shown.push(current);
   return (
     <div className="mt-3">
       <Menu
         items={[
           { heading: "Recent" },
-          ...recordings.slice(0, 15).map((r) => ({
+          ...shown.map((r) => ({
             key: r.id,
             label: r.title,
             hint: r.status === "ready" ? formatDuration(r.durationSec) : STATUS_WORDS[r.status],
@@ -171,7 +175,7 @@ function RecentMenu() {
         ]}
         trigger={(p) => (
           // On a recording page the open recording lives in this menu, so the button carries the "you are here" tint.
-          <IconButton {...p} label="Recent recordings" size="md" className={clsx(currentId && "bg-accent-soft !text-accent")}>
+          <IconButton {...p} label="Recent recordings" size="md" className={clsx(currentId && "bg-accent-soft !text-accent hover:bg-accent-soft")}>
             <History className="size-4" />
           </IconButton>
         )}
@@ -191,7 +195,7 @@ function RecentList() {
   // Bring the open recording into view when it changes (not on progress ticks), without moving a row that's already visible.
   useEffect(() => {
     if (currentId) list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
-  }, [currentId]);
+  }, [currentId, loaded]);
   return (
     <div className="mt-5 flex min-h-0 flex-1 flex-col">
       <h2 className="px-2.5 pb-1.5 eyebrow">Recent</h2>
@@ -220,11 +224,12 @@ function RecentList() {
                     <span className={clsx("block truncate text-[13px]", active ? "font-medium text-fg" : "text-fg/90")} dir="auto">
                       {r.title}
                     </span>
-                    <span className="block truncate text-[11.5px] text-faint tabular-nums">
+                    {/* on the open row's tint, faint, accent and danger text fall under 4.5:1, so the whole line is muted (the page itself shows the status) */}
+                    <span className={clsx("block truncate text-[11.5px] tabular-nums", active ? "text-muted" : "text-faint")}>
                       {pct != null ? (
-                        <span className="text-accent">Transcribing · {Math.round(pct * 100)}%</span>
+                        <span className={active ? undefined : "text-accent"}>Transcribing · {Math.round(pct * 100)}%</span>
                       ) : r.status !== "ready" ? (
-                        <span className={r.status === "error" ? "text-danger" : undefined}>
+                        <span className={r.status === "error" && !active ? "text-danger" : undefined}>
                           {STATUS_WORDS[r.status]}
                         </span>
                       ) : (
@@ -323,7 +328,8 @@ export function Sidebar() {
               <span
                 className={clsx(
                   "rounded px-1.5 text-[10.5px] font-semibold",
-                  installing ? "bg-accent-soft text-accent" : "bg-warn-soft text-warn",
+                  // on the current (tinted) row the chip needs its own surface to keep its shape
+                  installing ? (inSettings ? "bg-surface text-accent" : "bg-accent-soft text-accent") : "bg-warn-soft text-warn",
                 )}
               >
                 {installing ? "Installing…" : "Needs a model"}
