@@ -10,6 +10,7 @@ const GROUPS: { title: string; items: [string[], string][] }[] = [
     items: [
       [[MOD, "K"], "Search everything"],
       [["?"], "Show this help"],
+      [["↑", "↓"], "Move through Recent in the sidebar"],
       [["Esc"], "Close dialogs and panels"],
     ],
   },

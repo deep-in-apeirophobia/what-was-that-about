@@ -10,6 +10,10 @@ export interface MenuItem {
   label: ReactNode;
   icon?: ReactNode;
   hint?: ReactNode;
+  /** A second, smaller line under the label (e.g. a recording's length and date). */
+  description?: ReactNode;
+  /** Native tooltip, e.g. the full text of a label that may be cut off. */
+  title?: string;
   checked?: boolean;
   /** With `checked`: an independent toggle in a multi-select list (a checkbox). Otherwise a
    *  checked row is one choice among its menu (a radio). */
@@ -31,10 +35,12 @@ export interface MenuProps {
   className?: string;
   /** Height limit of the list (it scrolls past it); long lists inside dialogs want less. */
   maxHeightClass?: string;
+  /** Extra classes for the panel, e.g. a fixed width for two-line rows. */
+  panelClassName?: string;
 }
 
 /** A small dropdown menu with keyboard navigation and outside-click dismissal. */
-export function Menu({ trigger, items, align = "start", side = "bottom", className, maxHeightClass = "max-h-[60vh]" }: MenuProps) {
+export function Menu({ trigger, items, align = "start", side = "bottom", className, maxHeightClass = "max-h-[60vh]", panelClassName }: MenuProps) {
   const list = useRef<HTMLDivElement>(null);
   return (
     <Popover
@@ -43,7 +49,7 @@ export function Menu({ trigger, items, align = "start", side = "bottom", classNa
       align={align}
       side={side}
       className={className}
-      panelClassName={clsx("min-w-[200px] overflow-y-auto", maxHeightClass)}
+      panelClassName={clsx("min-w-[200px] overflow-y-auto", maxHeightClass, panelClassName)}
       onKeyDown={(e) => {
         navigateWithArrows(e, list.current, ITEM_SELECTOR);
         typeAhead(e, list.current, ITEM_SELECTOR);
@@ -198,6 +204,7 @@ export function MenuRow({ item, onSelect }: { item: Omit<MenuItem, "key" | "onSe
       // a menu opens on its current choice
       data-autofocus={item.checked ? "" : undefined}
       disabled={item.disabled}
+      title={item.title}
       onClick={onSelect}
       onMouseMove={focusOnPointer}
       className={clsx(menuRowClass, item.danger ? "text-danger focus:bg-danger-soft" : "text-fg focus:bg-hover")}
@@ -208,9 +215,18 @@ export function MenuRow({ item, onSelect }: { item: Omit<MenuItem, "key" | "onSe
         item.icon && <span className="shrink-0 text-muted [&>svg]:size-4">{item.icon}</span>
       )}
       {/* the menu is LTR chrome; a Persian label still reads right to left */}
-      <span className="min-w-0 flex-1 truncate text-left" dir="auto">
-        {item.label}
-      </span>
+      {item.description ? (
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-left" dir="auto">
+            {item.label}
+          </span>
+          <span className="block truncate text-[11.5px] text-faint tabular-nums">{item.description}</span>
+        </span>
+      ) : (
+        <span className="min-w-0 flex-1 truncate text-left" dir="auto">
+          {item.label}
+        </span>
+      )}
       {item.hint && <span className="shrink-0 text-[11.5px] text-faint">{item.hint}</span>}
     </button>
   );

@@ -11,8 +11,10 @@ import { useUpdates } from "../store/updates";
 import { IconButton } from "./ui/Button";
 import { Kbd } from "./ui/misc";
 import { Menu } from "./ui/Menu";
+import { navigateWithArrows } from "./ui/Popover";
 import { importViaDialog } from "./LibraryHeader";
 import { STATUS_WORDS, overallProgress } from "./RecordingStatus";
+import type { Recording } from "../lib/types";
 
 /** Shown once an update has downloaded; installs it on click. */
 function UpdateReady({ collapsed }: { collapsed: boolean }) {
@@ -150,33 +152,62 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
 }
 
 
-/** Collapsed sidebar: the recent recordings in a popover. */
+/** A recording's second line, the same in the list and the rail's menu: progress while it
+ *  transcribes, its status if it isn't transcribed, else its length and date. `plain` drops the
+ *  colours (on the open row's tint they fall under 4.5:1; the page itself shows the status). */
+function RecentMeta({ r, pct, plain }: { r: Recording; pct: number | null; plain?: boolean }) {
+  if (pct != null) return <span className={plain ? undefined : "text-accent"}>Transcribing · {Math.round(pct * 100)}%</span>;
+  if (r.status !== "ready") return <span className={r.status === "error" && !plain ? "text-danger" : undefined}>{STATUS_WORDS[r.status]}</span>;
+  return <>{[r.durationSec != null ? formatDuration(r.durationSec) : null, formatDay(r.createdAt)].filter(Boolean).join(" · ")}</>;
+}
+
+/** What's transcribing, for the rail's Recent button: null when nothing is. */
+function useRunning(): string | null {
+  const recordings = useLibrary((s) => s.recordings);
+  const progress = useLibrary((s) => s.progress);
+  const running = recordings.filter((r) => r.status === "queued" || r.status === "transcribing");
+  if (!running.length) return null;
+  if (running.length > 1) return `${running.length} recordings transcribing`;
+  const r = running[0];
+  const pct = overallProgress(progress[r.id]);
+  return r.status === "queued" ? "1 recording queued" : pct != null ? `Transcribing · ${Math.round(pct * 100)}%` : "Transcribing";
+}
+
+/** Collapsed sidebar: the recent recordings in a popover, all of them, as in the expanded list. */
 function RecentMenu() {
   const recordings = useLibrary((s) => s.recordings);
+  const progress = useLibrary((s) => s.progress);
   const openRecording = useApp((s) => s.openRecording);
   const currentId = useApp((s) => (s.route.name === "recording" ? s.route.id : null));
+  const running = useRunning();
   if (!recordings.length) return null;
-  // The newest 15, plus the open recording if it's older, so the tinted button always opens on a checked entry.
-  const shown = recordings.slice(0, 15);
-  const current = currentId && !shown.some((r) => r.id === currentId) ? recordings.find((r) => r.id === currentId) : undefined;
-  if (current) shown.push(current);
+  const label = running ? `Recent recordings (${running})` : "Recent recordings";
   return (
     <div className="mt-3">
       <Menu
+        panelClassName="w-[min(340px,calc(100vw-80px))]"
         items={[
           { heading: "Recent" },
-          ...shown.map((r) => ({
+          ...recordings.map((r) => ({
             key: r.id,
             label: r.title,
-            hint: r.status === "ready" ? formatDuration(r.durationSec) : STATUS_WORDS[r.status],
+            title: r.title,
+            description: <RecentMeta r={r} pct={overallProgress(progress[r.id])} />,
             checked: r.id === currentId,
             onSelect: () => openRecording(r.id),
           })),
         ]}
         trigger={(p) => (
           // On a recording page the open recording lives in this menu, so the button carries the "you are here" tint.
-          <IconButton {...p} label="Recent recordings" size="md" className={clsx(currentId && "bg-accent-soft !text-accent hover:bg-accent-soft")}>
+          <IconButton
+            {...p}
+            label={label}
+            size="md"
+            className={clsx("relative", currentId && "bg-accent-soft !text-accent hover:bg-accent-soft")}
+          >
             <History className="size-4" />
+            {/* something is transcribing: the same dot the Settings button uses while a model installs */}
+            {running && <span className="absolute top-1 right-1 size-1.5 animate-pulse rounded-full bg-accent" aria-hidden />}
           </IconButton>
         )}
       />
@@ -191,6 +222,7 @@ function RecentList() {
   const route = useApp((s) => s.route);
   const openRecording = useApp((s) => s.openRecording);
   const currentId = route.name === "recording" ? route.id : null;
+  const tabStop = recordings.some((r) => r.id === currentId) ? currentId : recordings[0]?.id;
   const list = useRef<HTMLUListElement>(null);
   // Bring the open recording into view when it changes (not on progress ticks), without moving a row that's already visible.
   useEffect(() => {
@@ -202,7 +234,13 @@ function RecentList() {
       {loaded && !recordings.length ? (
         <p className="px-2.5 text-[12.5px] text-muted">Recordings you import show up here.</p>
       ) : (
-        <ul ref={list} className="-mx-1 min-h-0 flex-1 space-y-px overflow-y-auto px-1">
+        // One Tab stop: Tab lands on the open recording (or the first), arrows move along the list.
+        <ul
+          ref={list}
+          aria-label="Recent recordings"
+          onKeyDown={(e) => navigateWithArrows(e, list.current, "button")}
+          className="-mx-1 min-h-0 flex-1 space-y-px overflow-y-auto px-1"
+        >
           {recordings.map((r) => {
             const active = r.id === currentId;
             const pct = overallProgress(progress[r.id]);
@@ -212,6 +250,7 @@ function RecentList() {
                   type="button"
                   onClick={() => openRecording(r.id)}
                   aria-current={active ? "page" : undefined}
+                  tabIndex={r.id === tabStop ? 0 : -1}
                   className={clsx(
                     "relative flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
                     // the open recording: tint plus a bar on the sidebar's left edge (also for Persian titles); hover never changes it
@@ -221,20 +260,12 @@ function RecentList() {
                   )}
                 >
                   <span className="min-w-0 flex-1">
-                    <span className={clsx("block truncate text-[13px]", active ? "font-medium text-fg" : "text-fg/90")} dir="auto">
+                    {/* two lines before cutting off, so "… episode 12" and "… episode 13" stay apart */}
+                    <span className={clsx("line-clamp-2 text-[13px] break-words", active ? "font-medium text-fg" : "text-fg/90")} dir="auto">
                       {r.title}
                     </span>
-                    {/* on the open row's tint, faint, accent and danger text fall under 4.5:1, so the whole line is muted (the page itself shows the status) */}
                     <span className={clsx("block truncate text-[11.5px] tabular-nums", active ? "text-muted" : "text-faint")}>
-                      {pct != null ? (
-                        <span className={active ? undefined : "text-accent"}>Transcribing · {Math.round(pct * 100)}%</span>
-                      ) : r.status !== "ready" ? (
-                        <span className={r.status === "error" && !active ? "text-danger" : undefined}>
-                          {STATUS_WORDS[r.status]}
-                        </span>
-                      ) : (
-                        [r.durationSec != null ? formatDuration(r.durationSec) : null, formatDay(r.createdAt)].filter(Boolean).join(" · ")
-                      )}
+                      <RecentMeta r={r} pct={pct} plain={active} />
                     </span>
                   </span>
                 </button>
