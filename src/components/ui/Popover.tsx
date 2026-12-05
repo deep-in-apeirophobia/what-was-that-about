@@ -18,7 +18,8 @@ export interface PopoverProps {
   role?: "menu" | "dialog";
   label?: string;
   align?: "start" | "end";
-  side?: "bottom" | "top";
+  /** "right": beside the trigger (a rail), shifted up as far as needed to fit the window. */
+  side?: "bottom" | "top" | "right";
   className?: string;
   panelClassName?: string;
   /** Escape normally closes; return true to keep the panel open (e.g. to leave a sub-view). */
@@ -98,6 +99,8 @@ export function Popover({
   const checkMore = () => setEdges(overflowEdges(panel.current));
   // a panel taller than the room on its side is cut to fit, and scrolls
   const [room, setRoom] = useState<number>();
+  // beside the trigger: how far up from the trigger's top the panel starts
+  const [shift, setShift] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -154,6 +157,14 @@ export function Popover({
     const w = Math.max(panel.current.offsetWidth, root.current.offsetWidth);
     const h = panel.current.offsetHeight;
     const r = root.current.getBoundingClientRect();
+    if (side === "right") {
+      setVside("right");
+      const fit = Math.min(h, window.innerHeight - 16);
+      setRoom(h > fit ? fit : undefined);
+      // top edge level with the trigger, moved up only as far as the window needs
+      setShift(Math.max(8 - r.top, Math.min(0, window.innerHeight - 8 - fit - r.top)));
+      return;
+    }
     const below = window.innerHeight - r.bottom - 8;
     const above = r.top - 8;
     const v = side === "bottom" ? (h <= below || below >= above ? "bottom" : "top") : h <= above || above >= below ? "top" : "bottom";
@@ -186,7 +197,10 @@ export function Popover({
           aria-label={label}
           // English chrome, even when opened from a right-to-left transcript row
           dir="ltr"
-          style={{ minWidth, ...(room != null ? { maxHeight: room, overflowY: "auto" } : null) }}
+          style={{
+            ...(vside === "right" ? { top: shift } : { minWidth }),
+            ...(room != null ? { maxHeight: room, overflowY: "auto" } : null),
+          }}
           onScroll={checkMore}
           onKeyDown={(e) => {
             // a menu is one tab stop: Tab closes it and moves on from its button
@@ -199,8 +213,8 @@ export function Popover({
           }}
           className={clsx(
             "absolute z-40 rounded-lg border border-line bg-surface p-1 shadow-pop animate-pop-in",
-            side_ === "end" ? "right-0" : "left-0",
-            vside === "bottom" ? "top-full mt-1" : "bottom-full mb-1",
+            vside === "right" ? "left-full ml-3" : side_ === "end" ? "right-0" : "left-0",
+            vside === "bottom" ? "top-full mt-1" : vside === "top" ? "bottom-full mb-1" : null,
             panelClassName,
           )}
         >

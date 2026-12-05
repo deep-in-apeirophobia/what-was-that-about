@@ -135,6 +135,9 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
       {collapsed ? (
         // Collapsed: one Import button, with both sources in its menu.
         <Menu
+          side="right"
+          // as wide as the rail's labelled buttons, so both menus open the same distance from the rail
+          className="w-11 justify-center"
           items={[
             { heading: "Import" },
             { key: "files", label: "Audio or video files…", icon: <Plus />, onSelect: () => void importViaDialog() },
@@ -173,7 +176,13 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
  *  colours (on the open row's tint they fall under 4.5:1; the page itself shows the status). */
 function RecentMeta({ r, pct, plain }: { r: Recording; pct: number | null; plain?: boolean }) {
   if (pct != null) return <span className={plain ? undefined : "text-accent"}>Transcribing · {Math.round(pct * 100)}%</span>;
-  if (r.status !== "ready") return <span className={r.status === "error" && !plain ? "text-danger" : undefined}>{STATUS_WORDS[r.status]}</span>;
+  // a status keeps the date beside it: several untranscribed imports can share a name
+  if (r.status !== "ready")
+    return (
+      <>
+        <span className={r.status === "error" && !plain ? "text-danger" : undefined}>{STATUS_WORDS[r.status]}</span> · {formatDay(r.createdAt)}
+      </>
+    );
   return <>{[r.durationSec != null ? formatDuration(r.durationSec) : null, formatDay(r.createdAt)].filter(Boolean).join(" · ")}</>;
 }
 
@@ -183,10 +192,13 @@ function useRunning(): string | null {
   const progress = useLibrary((s) => s.progress);
   const running = recordings.filter((r) => r.status === "queued" || r.status === "transcribing");
   if (!running.length) return null;
-  if (running.length > 1) return `${running.length} recordings transcribing`;
-  const r = running[0];
-  const pct = overallProgress(progress[r.id]);
-  return r.status === "queued" ? "1 recording queued" : pct != null ? `Transcribing · ${Math.round(pct * 100)}%` : "Transcribing";
+  if (running.length === 1 && running[0].status === "transcribing") {
+    const pct = overallProgress(progress[running[0].id]);
+    return pct != null ? `Transcribing · ${Math.round(pct * 100)}%` : "Transcribing";
+  }
+  const active = running.filter((r) => r.status === "transcribing").length;
+  const queued = running.length - active;
+  return [active && `${active} transcribing`, queued && `${queued} queued`].filter(Boolean).join(", ");
 }
 
 /** Collapsed sidebar: the recent recordings in a popover, all of them, as in the expanded list. */
@@ -201,6 +213,8 @@ function RecentMenu() {
   return (
     <div className="mt-2">
       <Menu
+        // beside the rail, so it never covers Search and Import below
+        side="right"
         panelClassName="w-[min(340px,calc(100vw-80px))]"
         items={[
           { heading: "Recent" },
@@ -333,7 +347,11 @@ export function Sidebar() {
   const wasOverlay = useRef(false);
   useEffect(() => {
     const el = aside.current;
-    if (overlay) requestAnimationFrame(() => el?.querySelector<HTMLElement>('ul button[tabindex="0"]')?.focus());
+    // (with no recordings yet, the toggle that closes it)
+    if (overlay)
+      requestAnimationFrame(() =>
+        (el?.querySelector<HTMLElement>('ul button[tabindex="0"]') ?? el?.querySelector<HTMLElement>('button[aria-keyshortcuts="Control+B Meta+B"]'))?.focus(),
+      );
     else if (wasOverlay.current && (document.activeElement === document.body || el?.contains(document.activeElement)))
       el?.querySelector<HTMLElement>('button[aria-keyshortcuts="Control+B Meta+B"]')?.focus();
     wasOverlay.current = overlay;

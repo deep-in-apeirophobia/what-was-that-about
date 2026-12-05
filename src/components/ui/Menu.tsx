@@ -34,7 +34,7 @@ export interface MenuProps {
   trigger: (props: PopoverTriggerProps & { "aria-haspopup": "menu" }) => ReactNode;
   items: MenuEntry[];
   align?: "start" | "end";
-  side?: "bottom" | "top";
+  side?: "bottom" | "top" | "right";
   className?: string;
   /** Height limit of the list (it scrolls past it); long lists inside dialogs want less. */
   maxHeightClass?: string;

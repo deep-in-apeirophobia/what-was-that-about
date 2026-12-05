@@ -52,10 +52,13 @@ export default function App() {
   useFileDrop();
   useGlobalShortcuts();
 
+  // the sidebar opened over a narrow window: the page behind it can't be reached, by pointer or Tab
+  const sidebarOver = useApp((s) => s.narrow && s.narrowSidebarOpen);
+
   return (
     <div className="flex h-full bg-canvas text-fg">
       <Sidebar />
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main inert={sidebarOver} className="flex min-w-0 flex-1 flex-col">
         <CurrentView />
       </main>
       <SearchPalette />
