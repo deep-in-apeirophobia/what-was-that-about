@@ -205,7 +205,7 @@ export function TasksView() {
           ) : tasks.length === 0 ? (
             <EmptyState icon={<ListTodo />} title="No tasks yet" className="pt-14">
               Analyze a recording and its action items (homework, readings, deadlines, follow-ups) show up in its{" "}
-              <b className="font-medium text-fg">Overview</b>, ready to add here. To add them without asking, turn on{" "}
+              <b className="font-medium text-fg">Summary</b>, ready to add here. To add them without asking, turn on{" "}
               <button type="button" className="text-accent hover:underline" onClick={() => navigate({ name: "settings" })}>
                 Add action items to Tasks
               </button>{" "}

@@ -695,7 +695,7 @@ export function SettingsView() {
             </Row>
             <Row
               label="Add action items to Tasks"
-              description="Put the assignments, readings and other to-dos an analysis finds straight on your task list. Otherwise you pick them from a recording's Overview."
+              description="Put the assignments, readings and other to-dos an analysis finds straight on your task list. Otherwise you pick them from a recording's Summary."
             >
               <Switch
                 label="Add action items to Tasks"

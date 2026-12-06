@@ -6,6 +6,7 @@ import type { TaskCategory, TaskFields, TaskPriority } from "../../lib/types";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Segmented, inputClass, textareaClass } from "../ui/misc";
+import { SelectMenu } from "../ui/SelectMenu";
 
 export const CATEGORY_ICONS: Record<TaskCategory, ReactNode> = {
   assignment: <NotebookPen />,
@@ -149,13 +150,15 @@ export function TaskDialog({
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Kind" htmlFor="task-category">
-            <select id="task-category" value={f.category} onChange={(e) => set({ category: e.target.value as TaskCategory })} className={inputClass}>
-              {CATEGORIES.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
+            {/* the app's one picker, not a native <select> */}
+            <SelectMenu<TaskCategory>
+              id="task-category"
+              ariaLabel="Kind"
+              inDialog
+              value={f.category}
+              onChange={(category) => set({ category })}
+              options={CATEGORIES.map((c) => ({ value: c.id, label: c.label }))}
+            />
           </Field>
           <Field label="Priority">
             <Segmented<TaskPriority>
