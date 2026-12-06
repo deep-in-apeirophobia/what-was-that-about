@@ -45,9 +45,13 @@ export interface MenuProps {
 /** A small dropdown menu with keyboard navigation and outside-click dismissal. */
 export function Menu({ trigger, items, align = "start", side = "bottom", className, maxHeightClass = "max-h-[60vh]", panelClassName }: MenuProps) {
   const list = useRef<HTMLDivElement>(null);
+  // a menu that opens with a heading is named by it, for screen readers
+  const first = items[0];
+  const label = first && first !== "separator" && "heading" in first ? first.heading : undefined;
   return (
     <Popover
       role="menu"
+      label={label}
       trigger={(p) => trigger({ ...p, "aria-haspopup": "menu" })}
       align={align}
       side={side}

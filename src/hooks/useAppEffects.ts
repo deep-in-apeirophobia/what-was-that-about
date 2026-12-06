@@ -172,14 +172,22 @@ export function useGlobalShortcuts(): void {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
         const app = useApp.getState();
-        // Never stack search on top of another dialog (onboarding, confirmations…).
-        if (!app.searchOpen && isOverlayOpen()) return;
+        // Never stack search on top of another dialog (onboarding, confirmations…); the sidebar
+        // opened over a narrow window is fine, it has a search field of its own.
+        if (!app.searchOpen && isOverlayOpen() && !app.narrowSidebarOpen) return;
         e.preventDefault();
         app.setSearchOpen(!app.searchOpen);
         return;
       }
       // not while typing: in a note, Ctrl+B means bold
-      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b" && !isTypingTarget(e.target) && !isOverlayOpen()) {
+      if (
+        mod &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "b" &&
+        !isTypingTarget(e.target) &&
+        (!isOverlayOpen() || useApp.getState().narrowSidebarOpen)
+      ) {
         e.preventDefault();
         useApp.getState().toggleSidebar();
         return;

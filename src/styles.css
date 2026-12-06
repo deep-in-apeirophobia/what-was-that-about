@@ -28,9 +28,11 @@
   --accent-fg: #ffffff;
   --ok: #24855a;
   --ok-soft: #e4f4ec;
-  --warn: #b26b00;
+  /* 4.5:1 or better as text on --warn-soft (the "Needs a model" chip) */
+  --warn: #965a00;
   --warn-soft: #fbf0dc;
-  --danger: #cc3d33;
+  /* 4.5:1 or better as small text on --sunken, --hover and the soft tints */
+  --danger: #c0362d;
   --danger-soft: #fbe9e7;
   --active-row: #eef0ff;
   --mark: #fde68a;
@@ -60,7 +62,8 @@
   --fg: #ececee;
   --muted: #a3a3ad;
   --faint: #878791;
-  --accent: #8080f2;
+  /* 4.5:1 or better as text on --accent-soft (current Library/Ask, the rail labels) */
+  --accent: #8888f4;
   --accent-hover: #9393f5;
   --accent-solid: #5f5fdc;
   --accent-solid-hover: #5353cc;

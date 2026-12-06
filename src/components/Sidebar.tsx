@@ -11,9 +11,10 @@ import { useUpdates } from "../store/updates";
 import { IconButton } from "./ui/Button";
 import { Kbd } from "./ui/misc";
 import { Menu } from "./ui/Menu";
-import { navigateWithArrows } from "./ui/Popover";
 import { useScrollFade } from "./ui/scrollFade";
 import { pushEscape } from "./ui/escapeStack";
+import { holdOverlay } from "./ui/Dialog";
+import { navigateWithArrows, typeAhead } from "./ui/Popover";
 import { importViaDialog } from "./LibraryHeader";
 import { STATUS_WORDS, overallProgress } from "./RecordingStatus";
 import type { Recording } from "../lib/types";
@@ -270,7 +271,11 @@ function RecentList() {
         <ul
           ref={list}
           aria-label="Recent recordings"
-          onKeyDown={(e) => navigateWithArrows(e, list.current, "button")}
+          onKeyDown={(e) => {
+            navigateWithArrows(e, list.current, "button");
+            // type a title's first letters to jump to it, as in the rail's menu
+            typeAhead(e, list.current, "button");
+          }}
           onScroll={fade.onScroll}
           style={fade.style}
           className="-mx-1 min-h-0 flex-1 space-y-px overflow-y-auto px-1"
@@ -294,7 +299,7 @@ function RecentList() {
                   }}
                   className={clsx(
                     // scroll-margin: a row scrolled or arrowed to stops clear of the list's edge fades
-                    "relative flex w-full scroll-my-8 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
+                    "group relative flex w-full scroll-my-8 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
                     // the open recording: tint plus a bar on the sidebar's left edge (also for Persian titles); hover never changes it
                     active
                       ? "bg-accent-soft before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent"
@@ -306,7 +311,8 @@ function RecentList() {
                     <span data-title className={clsx("line-clamp-2 text-[13px] break-words", active ? "font-medium text-fg" : "text-fg/90")} dir="auto">
                       {r.title}
                     </span>
-                    <span className={clsx("block truncate text-[11.5px] tabular-nums", active ? "text-muted" : "text-faint")}>
+                    {/* faint falls under 4.5:1 on the hover grey in dark, so a hovered row's second line is muted */}
+                    <span className={clsx("block truncate text-[11.5px] tabular-nums", active ? "text-muted" : "text-faint group-hover:text-muted")}>
                       <RecentMeta r={r} pct={pct} plain={active} />
                     </span>
                   </span>
@@ -341,6 +347,8 @@ export function Sidebar() {
   // a click beside it or going somewhere closes it
   const overlay = useApp((s) => s.narrow && s.narrowSidebarOpen);
   useEffect(() => (overlay ? pushEscape(toggle) : undefined), [overlay, toggle]);
+  // and while it's open, the recording behind it doesn't take keys (arrows seek, N adds a note)
+  useEffect(() => (overlay ? holdOverlay() : undefined), [overlay]);
   // focus: into the list when it opens over the page; back to the rail's toggle when it closes,
   // unless something else already took focus (a recording opened from it keeps the page's focus)
   const aside = useRef<HTMLElement>(null);
@@ -404,16 +412,8 @@ export function Sidebar() {
       {/* a hairline between the scrolling list and the fixed footer */}
       {!collapsed && <div className="mt-2 border-t border-line" aria-hidden />}
       {!collapsed && <UpdateReady collapsed={false} />}
-      <div
-        className={clsx(
-          "relative mt-2 flex items-center gap-1",
-          collapsed && "flex-col",
-          // current Settings, expanded: the open recording's row style across the whole footer row
-          inSettings &&
-            !collapsed &&
-            "rounded-lg bg-accent-soft before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent",
-        )}
-      >
+      {/* in a landmark of its own, like Library and Ask */}
+      <nav aria-label="Settings and help" className={clsx("mt-2 flex items-center gap-1", collapsed && "flex-col")}>
         <button
           type="button"
           onClick={() => navigate({ name: "settings" })}
@@ -422,9 +422,15 @@ export function Sidebar() {
           aria-label={collapsed ? settingsLabel : undefined}
           className={clsx(
             "relative flex h-8 items-center gap-2 rounded-lg text-[13px] font-medium transition-colors",
-            collapsed ? "w-10 justify-center" : "px-2.5",
-            // current: the same tint as the open recording (and, collapsed, as the rail's other icons)
-            inSettings ? (collapsed ? "bg-accent-soft text-accent" : "text-fg") : "text-muted hover:bg-hover hover:text-fg",
+            // expanded, it fills the row up to the chip and "?", so its current tint is a full row of
+            // its own and those two stay separate targets
+            collapsed ? "w-10 justify-center" : "min-w-0 flex-1 px-2.5",
+            // current: the open recording's row style (collapsed: the rail's other current icons)
+            inSettings
+              ? collapsed
+                ? "bg-accent-soft text-accent"
+                : "bg-accent-soft text-fg before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent"
+              : "text-muted hover:bg-hover hover:text-fg",
           )}
         >
           <Settings className={clsx("size-4 shrink-0", inSettings && "text-accent")} />
@@ -445,8 +451,7 @@ export function Sidebar() {
             aria-label={installing ? "See the speech model's progress" : "Install a speech model"}
             className={clsx(
               "rounded px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors",
-              // on the tinted current-Settings row, the installing chip needs its own surface
-              installing ? (inSettings ? "bg-surface text-accent" : "bg-accent-soft text-accent hover:bg-accent-soft/70") : "bg-warn-soft text-warn hover:bg-warn-soft/70",
+              installing ? "bg-accent-soft text-accent hover:bg-accent-soft/70" : "bg-warn-soft text-warn hover:bg-warn-soft/70",
             )}
           >
             {installing ? "Installing…" : "Needs a model"}
@@ -458,7 +463,7 @@ export function Sidebar() {
             <CircleHelp className="size-4" />
           </IconButton>
         </div>
-      </div>
+      </nav>
     </aside>
     </>
   );

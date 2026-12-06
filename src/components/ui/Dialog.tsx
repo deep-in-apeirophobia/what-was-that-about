@@ -8,6 +8,16 @@ import { pushEscape } from "./escapeStack";
 let openCount = 0;
 /** True while any modal overlay is open (global shortcuts back off). */
 export const isOverlayOpen = () => openCount > 0;
+/** Something modal that isn't a Dialog (the sidebar over a narrow window): the page's own
+ *  shortcuts (play, seek, N for a note) back off until the returned release is called. */
+export function holdOverlay(): () => void {
+  openCount++;
+  let held = true;
+  return () => {
+    if (held) openCount--;
+    held = false;
+  };
+}
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
 
