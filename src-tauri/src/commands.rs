@@ -124,6 +124,7 @@ pub fn save_settings(
                 "use_gpu": settings.use_gpu,
                 "whisper_quant": settings.whisper_quant,
                 "auto_analyze": settings.auto_analyze,
+                "auto_add_tasks": settings.auto_add_tasks,
                 "theme": settings.theme,
                 "openrouter_key_set": !settings.openrouter_api_key.trim().is_empty(),
             }),
@@ -1233,6 +1234,122 @@ pub fn delete_note(state: State<'_, AppState>, id: String) -> CmdResult<()> {
 #[tauri::command]
 pub fn list_all_notes(state: State<'_, AppState>) -> CmdResult<Vec<NoteWithRecording>> {
     state.db.lock().unwrap().all_notes().map_err(anyhow_err)
+}
+
+// ------------------------------------------------------------------ tasks
+
+/// Record tasks put on the list: how many and of which kinds (never their text).
+pub fn track_tasks_added(state: &AppState, added: &[Task], source: &str) {
+    let count = |c: &str| added.iter().filter(|t| t.category == c).count();
+    let mut props = serde_json::json!({
+        "count": added.len(),
+        "source": source,
+        "with_due": added.iter().filter(|t| t.due.is_some()).count(),
+    });
+    for c in wwta_core::tasks::CATEGORIES {
+        props[format!("cat_{}", c.replace('-', "_"))] = count(c).into();
+    }
+    state.analytics.capture("tasks added", props);
+}
+
+#[tauri::command]
+pub fn list_tasks(state: State<'_, AppState>) -> CmdResult<Vec<Task>> {
+    state.db.lock().unwrap().tasks().map_err(anyhow_err)
+}
+
+/// Put a recording's action items on the task list: the ones whose text is in `texts`, or
+/// all of them. Items already on the list are skipped. Returns the tasks added.
+#[tauri::command]
+pub fn add_action_items(
+    state: State<'_, AppState>,
+    recording_id: String,
+    texts: Option<Vec<String>>,
+) -> CmdResult<Vec<Task>> {
+    let mut db = state.db.lock().unwrap();
+    let analysis = db
+        .analysis(&recording_id)
+        .map_err(anyhow_err)?
+        .ok_or("analyze the recording first")?;
+    let items: Vec<ActionItem> = analysis
+        .action_items
+        .into_iter()
+        .filter(|i| texts.as_ref().is_none_or(|t| t.contains(&i.text)))
+        .collect();
+    let added = db
+        .add_action_items(&recording_id, &items)
+        .map_err(anyhow_err)?;
+    drop(db);
+    if !added.is_empty() {
+        track_tasks_added(&state, &added, if texts.is_some() { "item" } else { "all" });
+    }
+    Ok(added)
+}
+
+/// A task the user writes, optionally at a moment of a recording.
+#[tauri::command]
+pub fn create_task(
+    state: State<'_, AppState>,
+    fields: TaskFields,
+    recording_id: Option<String>,
+    start: Option<f64>,
+) -> CmdResult<Task> {
+    let task = state
+        .db
+        .lock()
+        .unwrap()
+        .add_task(&fields, recording_id.as_deref(), start)
+        .map_err(anyhow_err)?;
+    track_tasks_added(&state, std::slice::from_ref(&task), "manual");
+    Ok(task)
+}
+
+#[tauri::command]
+pub fn update_task(state: State<'_, AppState>, id: String, fields: TaskFields) -> CmdResult<Task> {
+    state
+        .db
+        .lock()
+        .unwrap()
+        .update_task(&id, &fields)
+        .map_err(anyhow_err)
+}
+
+#[tauri::command]
+pub fn set_task_done(state: State<'_, AppState>, id: String, done: bool) -> CmdResult<Task> {
+    let task = state
+        .db
+        .lock()
+        .unwrap()
+        .set_task_done(&id, done)
+        .map_err(anyhow_err)?;
+    if done {
+        let overdue = match (&task.due, &task.done_at) {
+            (Some(due), Some(at)) => at.get(..10).is_some_and(|day| day > due.as_str()),
+            _ => false,
+        };
+        state.analytics.capture(
+            "task completed",
+            serde_json::json!({
+                "category": task.category,
+                "from_recording": task.source_text.is_some(),
+                "overdue": overdue,
+            }),
+        );
+    }
+    Ok(task)
+}
+
+#[tauri::command]
+pub fn delete_task(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state
+        .db
+        .lock()
+        .unwrap()
+        .delete_task(&id)
+        .map_err(anyhow_err)?;
+    state
+        .analytics
+        .capture("task deleted", serde_json::json!({}));
+    Ok(())
 }
 
 // ------------------------------------------------------------------ search

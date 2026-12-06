@@ -558,9 +558,10 @@ pub fn build_doc(src: &Source, o: &ExportOptions) -> Doc {
             blocks.push(h2("Summary"));
             blocks.extend(src.md_blocks(&a.summary, o));
         }
+        let action_items: Vec<String> = a.action_items.iter().map(|i| i.line()).collect();
         for (title, items, task) in [
             ("Key points", &a.key_points, false),
-            ("Action items", &a.action_items, true),
+            ("Action items", &action_items, true),
         ] {
             if items.is_empty() {
                 continue;

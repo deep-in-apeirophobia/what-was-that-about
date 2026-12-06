@@ -10,6 +10,8 @@ pub const TRANSCRIPT_FIX: &str = "transcript://fix-progress";
 pub const SPEAKER_PROGRESS: &str = "speakers://progress";
 pub const RECORDING_UPDATED: &str = "library://recording-updated";
 pub const RECORDING_DELETED: &str = "library://recording-deleted";
+/// The task list changed outside a task command (action items added after an analysis).
+pub const TASKS_CHANGED: &str = "tasks://changed";
 
 pub fn recording_updated(app: &AppHandle, db: &Db, id: &str) {
     if let Ok(Some(r)) = db.get_recording(id) {

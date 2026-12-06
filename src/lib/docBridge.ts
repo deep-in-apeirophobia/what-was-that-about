@@ -10,15 +10,25 @@
 // - Data is embedded with `<`, U+2028 and U+2029 escaped so transcript text such as
 //   `</script>` cannot terminate the prelude script.
 
-import type { Analysis, Recording, Segment } from "./types";
+import type { ActionItem, Analysis, Recording, Segment } from "./types";
+import { actionItemLine } from "./tasks";
 
 export const DOC_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
 
+/** The analysis as docs see it: `actionItems` stay plain strings, as docs written before
+ *  items had fields expect; the fields come in `actionItemDetails` (like the backend's
+ *  `Analysis::for_docs`). */
+export type DocAnalysis = Omit<Analysis, "actionItems"> & { actionItems: string[]; actionItemDetails: ActionItem[] };
+
+export function analysisForDocs(a: Analysis): DocAnalysis {
+  return { ...a, actionItems: a.actionItems.map(actionItemLine), actionItemDetails: a.actionItems };
+}
+
 export interface DocBridgeData {
   recording: { id: string; title: string; durationSec: number | null };
   segments: { id: number; start: number; end: number; text: string }[];
-  analysis: Analysis | null;
+  analysis: DocAnalysis | null;
 }
 
 export function bridgeDataFrom(
@@ -29,7 +39,7 @@ export function bridgeDataFrom(
   return {
     recording: { id: recording.id, title: recording.title, durationSec: recording.durationSec },
     segments: segments.map((s) => ({ id: s.id, start: s.start, end: s.end, text: s.text })),
-    analysis,
+    analysis: analysis && analysisForDocs(analysis),
   };
 }
 

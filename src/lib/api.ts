@@ -40,6 +40,8 @@ import type {
   Note,
   NoteColor,
   NoteWithRecording,
+  Task,
+  TaskFields,
 } from "./types";
 
 export const isTauri = (): boolean =>
@@ -83,6 +85,8 @@ export const EVENTS = {
   recordingDeleted: "library://recording-deleted",
   /** Payload: UpdateStatus */
   updateStatus: "update://status",
+  /** No payload: tasks were added outside a task call (after an automatic analysis). */
+  tasksChanged: "tasks://changed",
 } as const;
 
 export const onModelProgress = (cb: (p: ModelProgress) => void) => listen(EVENTS.modelProgress, cb);
@@ -94,6 +98,7 @@ export const onSpeakerProgress = (cb: (p: SpeakerProgress) => void) => listen(EV
 export const onRecordingUpdated = (cb: (r: Recording) => void) => listen(EVENTS.recordingUpdated, cb);
 export const onRecordingDeleted = (cb: (id: string) => void) => listen(EVENTS.recordingDeleted, cb);
 export const onUpdateStatus = (cb: (s: UpdateStatus) => void) => listen(EVENTS.updateStatus, cb);
+export const onTasksChanged = (cb: () => void) => listen(EVENTS.tasksChanged, cb);
 
 export const api = {
   // ---- system & settings
@@ -196,6 +201,19 @@ export const api = {
   deleteNote: (id: string) => invoke<void>("delete_note", { id }),
   /** Every note in the library, newest recording first, then by time. */
   listAllNotes: () => invoke<NoteWithRecording[]>("list_all_notes"),
+
+  // ---- tasks
+  /** Every task: open ones first, then by deadline, priority and age. */
+  listTasks: () => invoke<Task[]>("list_tasks"),
+  /** Put a recording's action items on the task list (`texts` null = all of them). Items
+   *  already there are skipped; resolves with the tasks added. */
+  addActionItems: (recordingId: string, texts: string[] | null) =>
+    invoke<Task[]>("add_action_items", { recordingId, texts }),
+  createTask: (fields: TaskFields, recordingId: string | null = null, start: number | null = null) =>
+    invoke<Task>("create_task", { fields, recordingId, start }),
+  updateTask: (id: string, fields: TaskFields) => invoke<Task>("update_task", { id, fields }),
+  setTaskDone: (id: string, done: boolean) => invoke<Task>("set_task_done", { id, done }),
+  deleteTask: (id: string) => invoke<void>("delete_task", { id }),
 
   // ---- search
   /** Lexical search (always available) merged with semantic search when embeddings exist.

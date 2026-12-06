@@ -27,7 +27,9 @@ WWTA.segments    // [{ id, start, end, text }]  the whole transcript, times in s
 WWTA.notes       // [{ start, end, body, color }]  the user's notes (markdown text)
 WWTA.analysis    // null, or { title, summary, keyPoints[], chapters[{ title, startSegment,
                  //   endSegment, start, end, summary, tags[] }], tags[{ name, description,
-                 //   segments[] }], actionItems[], questions[] }
+                 //   segments[] }], actionItems[] (strings), actionItemDetails[{ text, details,
+                 //   category, priority, owner, due ("YYYY-MM-DD" or null), dueText, segments[],
+                 //   start }], questions[] }
 WWTA.seek(seconds)                        // jump the player there and play
 WWTA.play(); WWTA.pause();
 WWTA.onTime((seconds, isPlaying) => {})   // called again and again while the audio plays

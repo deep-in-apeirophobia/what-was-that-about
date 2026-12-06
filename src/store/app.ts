@@ -5,6 +5,7 @@ export type Route =
   | { name: "recording"; id: string }
   | { name: "topics"; tag?: string }
   | { name: "notes" }
+  | { name: "tasks" }
   | { name: "ask" }
   | { name: "models" }
   | { name: "settings" };
