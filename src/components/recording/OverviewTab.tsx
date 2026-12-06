@@ -1,13 +1,22 @@
+import { useMemo, useState } from "react";
 import clsx from "clsx";
-import { CheckSquare, Sparkles } from "lucide-react";
-import { formatTime } from "../../lib/format";
+import { Check, ListPlus, Plus, Sparkles } from "lucide-react";
+import { formatTime, pluralize } from "../../lib/format";
 import { findActiveIndex } from "../../lib/segments";
-import type { Chapter, Tag } from "../../lib/types";
+import { addedKeys, itemKey } from "../../lib/tasks";
+import { detectDirection } from "../../lib/text";
+import type { ActionItem, Chapter, Tag } from "../../lib/types";
+import { useApp } from "../../store/app";
+import { useTasks } from "../../store/tasks";
+import { toast } from "../../store/toasts";
+import { CATEGORY_ICONS, CategoryBadge, DueChip, PriorityBadge } from "../tasks/TaskParts";
+import { Button, IconButton } from "../ui/Button";
 import { usePlayer } from "../../store/player";
 import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { Markdown } from "../ui/Markdown";
 import { NoKeyCta, PanelSection } from "./AiCta";
+import { seekToSegment } from "./actions";
 import { AnalyzeButton, shouldFixFirst } from "./AnalyzeButton";
 
 function ChapterList({ chapters }: { chapters: Chapter[] }) {
@@ -76,6 +85,93 @@ function TopicChips({ tags }: { tags: Tag[] }) {
   );
 }
 
+const goToTasks = () => useApp.getState().navigate({ name: "tasks" });
+
+function ActionItems({ recordingId, items }: { recordingId: string; items: ActionItem[] }) {
+  const tasks = useTasks((s) => s.tasks);
+  const added = useMemo(() => addedKeys(tasks, recordingId), [tasks, recordingId]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const missing = items.filter((i) => !added.has(itemKey(i.text)));
+
+  const add = async (texts: string[] | null, key: string) => {
+    setBusy(key);
+    const n = await useTasks.getState().addFromRecording(recordingId, texts);
+    setBusy(null);
+    if (n) toast.success(n === 1 ? "Added to your tasks" : `${pluralize(n, "task")} added`, undefined, { label: "Open tasks", onClick: goToTasks });
+  };
+
+  return (
+    <PanelSection
+      title="Action items"
+      action={
+        missing.length > 1 ? (
+          <Button size="sm" variant="ghost" icon={<ListPlus className="size-3.5" />} loading={busy === "all"} onClick={() => void add(null, "all")}>
+            Add all to tasks
+          </Button>
+        ) : missing.length === 0 ? (
+          <Button size="sm" variant="ghost" icon={<Check className="size-3.5" />} onClick={goToTasks}>
+            In your tasks
+          </Button>
+        ) : undefined
+      }
+    >
+      <ul className="space-y-1">
+        {items.map((it) => {
+          const isAdded = added.has(itemKey(it.text));
+          return (
+            <li key={it.text} className="group flex gap-2 rounded-lg px-1.5 py-1.5 hover:bg-hover">
+              <span className="mt-0.5 shrink-0 text-faint [&>svg]:size-3.5" title={it.category}>
+                {CATEGORY_ICONS[it.category]}
+              </span>
+              <div className="min-w-0 flex-1" dir={detectDirection(it.text)}>
+                <div className="font-fa text-[13px] leading-relaxed" dir="auto">
+                  {it.text}
+                </div>
+                {it.details && (
+                  <div className="font-fa text-[12px] text-muted" dir="auto">
+                    {it.details}
+                  </div>
+                )}
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-faint">
+                  <DueChip due={it.due} dueText={it.dueText} />
+                  <CategoryBadge category={it.category} />
+                  <PriorityBadge priority={it.priority} />
+                  {it.owner && <span dir="auto">· {it.owner}</span>}
+                  {it.start != null && it.segments.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => seekToSegment(it.segments[0], true)}
+                      title="Play where it was said"
+                      className="rounded px-1 tabular-nums hover:bg-active-row hover:text-accent"
+                    >
+                      {formatTime(it.start)}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {isAdded ? (
+                <IconButton label="In your tasks — open Tasks" size="xs" onClick={goToTasks} className="text-ok">
+                  <Check className="size-3.5" />
+                </IconButton>
+              ) : (
+                <IconButton
+                  label="Add to tasks"
+                  size="xs"
+                  disabled={busy != null}
+                  onClick={() => void add([it.text], it.text)}
+                  className="opacity-70 group-hover:opacity-100"
+                >
+                  <Plus className="size-3.5" />
+                </IconButton>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </PanelSection>
+  );
+}
+
 export function OverviewTab() {
   const detail = useRecording((s) => s.detail)!;
   const settings = useSettings((s) => s.settings);
@@ -135,18 +231,7 @@ export function OverviewTab() {
         </PanelSection>
       )}
 
-      {analysis.actionItems.length > 0 && (
-        <PanelSection title="Action items">
-          <ul className="space-y-1.5">
-            {analysis.actionItems.map((p, i) => (
-              <li key={i} className="flex gap-2 font-fa text-[13px] leading-relaxed" dir="auto">
-                <CheckSquare className="mt-0.5 size-3.5 shrink-0 text-ok" />
-                <span>{p}</span>
-              </li>
-            ))}
-          </ul>
-        </PanelSection>
-      )}
+      {analysis.actionItems.length > 0 && <ActionItems recordingId={recording.id} items={analysis.actionItems} />}
 
       {analysis.chapters.length > 0 && (
         <PanelSection title="Chapters">

@@ -1,5 +1,5 @@
 //! SQLite-backed library: recordings, transcripts, AI analysis, chat threads, docs, notes,
-//! embeddings and condensed-transcript digests.
+//! tasks, embeddings and condensed-transcript digests.
 
 use std::path::Path;
 
@@ -7,10 +7,12 @@ use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::speakers::{SpeakerOverride, SpeakerWindow};
+use crate::tasks::{self as task_fields, item_key, ActionItem};
 use crate::text::normalize_for_search;
 use crate::types::{
     now_iso, Analysis, ChatAttachment, ChatMessage, ChatThread, Doc, Note, NoteWithRecording,
-    Recording, RecordingStatus, Segment, Speaker, SpeakerProfile, Word, NOTE_COLORS,
+    Recording, RecordingStatus, Segment, Speaker, SpeakerProfile, Task, TaskFields, Word,
+    NOTE_COLORS,
 };
 
 /// (recording_id, title, tag, segment ids), as returned by [`Db::all_tags`].
@@ -130,6 +132,25 @@ CREATE TABLE IF NOT EXISTS notes (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS notes_recording ON notes(recording_id, start);
+CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY,
+    recording_id TEXT REFERENCES recordings(id) ON DELETE SET NULL,
+    recording_title TEXT,
+    start REAL,
+    title TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL,
+    priority TEXT NOT NULL,
+    due TEXT,
+    due_text TEXT,
+    owner TEXT,
+    source_text TEXT,
+    done INTEGER NOT NULL DEFAULT 0,
+    done_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tasks_recording ON tasks(recording_id);
 CREATE TABLE IF NOT EXISTS embeddings (
     recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
     chunk INTEGER NOT NULL,
@@ -1169,6 +1190,221 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    // ---- tasks
+
+    fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
+        Ok(Task {
+            id: r.get("id")?,
+            recording_id: r.get("recording_id")?,
+            recording_title: r.get("title_now")?,
+            start: r.get("start")?,
+            title: r.get("title")?,
+            details: r.get("details")?,
+            category: r.get("category")?,
+            priority: r.get("priority")?,
+            due: r.get("due")?,
+            due_text: r.get("due_text")?,
+            owner: r.get("owner")?,
+            source_text: r.get("source_text")?,
+            done: r.get::<_, i64>("done")? != 0,
+            done_at: r.get("done_at")?,
+            created_at: r.get("created_at")?,
+            updated_at: r.get("updated_at")?,
+        })
+    }
+
+    const TASK_SELECT: &'static str =
+        "SELECT t.*, COALESCE(r.title, t.recording_title) AS title_now \
+        FROM tasks t LEFT JOIN recordings r ON r.id = t.recording_id";
+
+    pub fn task(&self, id: &str) -> Result<Task> {
+        self.conn
+            .query_row(
+                &format!("{} WHERE t.id = ?1", Self::TASK_SELECT),
+                [id],
+                Self::task_from_row,
+            )
+            .optional()?
+            .context("task not found")
+    }
+
+    /// Every task: open ones first, then by deadline (none last), priority and age.
+    pub fn tasks(&self) -> Result<Vec<Task>> {
+        let mut st = self.conn.prepare(&format!(
+            "{} ORDER BY t.done, t.due IS NULL, t.due, \
+             CASE t.priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, t.created_at",
+            Self::TASK_SELECT
+        ))?;
+        let rows = st.query_map([], Self::task_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn open_task_count(&self) -> Result<usize> {
+        let n: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM tasks WHERE done = 0", [], |r| {
+                r.get(0)
+            })?;
+        Ok(n as usize)
+    }
+
+    /// Validated fields: a title, known category and priority, a real date or none.
+    fn clean_task(f: &TaskFields) -> Result<TaskFields> {
+        let title = f.title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            anyhow::bail!("a task needs a title");
+        }
+        Ok(TaskFields {
+            title,
+            details: f.details.trim().to_string(),
+            category: task_fields::category(&f.category),
+            priority: task_fields::priority(&f.priority),
+            due: f.due.as_deref().and_then(task_fields::due_date),
+            owner: task_fields::short_text(f.owner.as_deref()),
+        })
+    }
+
+    fn insert_task(conn: &Connection, t: &Task) -> Result<()> {
+        conn.execute(
+            "INSERT INTO tasks (id, recording_id, recording_title, start, title, details, category, priority, \
+             due, due_text, owner, source_text, done, done_at, created_at, updated_at) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+            params![
+                t.id,
+                t.recording_id,
+                t.recording_title,
+                t.start,
+                t.title,
+                t.details,
+                t.category,
+                t.priority,
+                t.due,
+                t.due_text,
+                t.owner,
+                t.source_text,
+                t.done as i64,
+                t.done_at,
+                t.created_at,
+                t.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// A task the user wrote, optionally tied to a moment of a recording.
+    pub fn add_task(
+        &self,
+        fields: &TaskFields,
+        recording_id: Option<&str>,
+        start: Option<f64>,
+    ) -> Result<Task> {
+        let f = Self::clean_task(fields)?;
+        let recording_title = match recording_id {
+            Some(id) => Some(self.recording(id)?.title),
+            None => None,
+        };
+        let now = now_iso();
+        let t = Task {
+            id: uuid::Uuid::new_v4().to_string(),
+            recording_id: recording_id.map(String::from),
+            recording_title,
+            start: start.filter(|s| s.is_finite() && *s >= 0.0),
+            title: f.title,
+            details: f.details,
+            category: f.category,
+            priority: f.priority,
+            due: f.due,
+            due_text: None,
+            owner: f.owner,
+            source_text: None,
+            done: false,
+            done_at: None,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        Self::insert_task(&self.conn, &t)?;
+        Ok(t)
+    }
+
+    /// Put action items of a recording on the task list, skipping ones it already has (same
+    /// wording, case and spacing ignored). Returns the tasks added.
+    pub fn add_action_items(
+        &mut self,
+        recording_id: &str,
+        items: &[ActionItem],
+    ) -> Result<Vec<Task>> {
+        let title = self.recording(recording_id)?.title;
+        let mut have: std::collections::HashSet<String> = {
+            let mut st = self.conn.prepare(
+                "SELECT COALESCE(source_text, title) FROM tasks WHERE recording_id = ?1",
+            )?;
+            let v = st
+                .query_map([recording_id], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            v.iter().map(|s| item_key(s)).collect()
+        };
+        let tx = self.conn.transaction()?;
+        let mut added = Vec::new();
+        for item in items {
+            if item.text.trim().is_empty() || !have.insert(item_key(&item.text)) {
+                continue;
+            }
+            let now = now_iso();
+            let t = Task {
+                id: uuid::Uuid::new_v4().to_string(),
+                recording_id: Some(recording_id.to_string()),
+                recording_title: Some(title.clone()),
+                start: item.start,
+                title: item.text.trim().to_string(),
+                details: item.details.clone(),
+                category: task_fields::category(&item.category),
+                priority: task_fields::priority(&item.priority),
+                due: item.due.as_deref().and_then(task_fields::due_date),
+                due_text: item.due_text.clone(),
+                owner: item.owner.clone(),
+                source_text: Some(item.text.clone()),
+                done: false,
+                done_at: None,
+                created_at: now.clone(),
+                updated_at: now,
+            };
+            Self::insert_task(&tx, &t)?;
+            added.push(t);
+        }
+        tx.commit()?;
+        Ok(added)
+    }
+
+    /// Save the user's edits. A changed deadline drops the wording it was said in.
+    pub fn update_task(&self, id: &str, fields: &TaskFields) -> Result<Task> {
+        let f = Self::clean_task(fields)?;
+        let old = self.task(id)?;
+        let due_text = if old.due == f.due { old.due_text } else { None };
+        self.conn.execute(
+            "UPDATE tasks SET title = ?2, details = ?3, category = ?4, priority = ?5, due = ?6, due_text = ?7, \
+             owner = ?8, updated_at = ?9 WHERE id = ?1",
+            params![id, f.title, f.details, f.category, f.priority, f.due, due_text, f.owner, now_iso()],
+        )?;
+        self.task(id)
+    }
+
+    pub fn set_task_done(&self, id: &str, done: bool) -> Result<Task> {
+        let now = now_iso();
+        let n = self.conn.execute(
+            "UPDATE tasks SET done = ?2, done_at = CASE WHEN ?2 THEN ?3 ELSE NULL END, updated_at = ?3 WHERE id = ?1",
+            params![id, done, now],
+        )?;
+        if n == 0 {
+            anyhow::bail!("task not found");
+        }
+        self.task(id)
+    }
+
+    pub fn delete_task(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     // ---- embeddings
 
     pub fn replace_embeddings(
@@ -1955,6 +2191,94 @@ pub(crate) mod tests {
         assert_eq!(db.notes("r1").unwrap().len(), 1);
         db.delete_recording("r1").unwrap();
         assert!(db.all_notes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn tasks_from_action_items_and_by_hand() {
+        let mut db = Db::open_in_memory().unwrap();
+        db.insert_recording(&sample_recording("r1")).unwrap();
+        let mut hw = ActionItem::from("Solve exercises 1-5");
+        hw.category = "assignment".into();
+        hw.priority = "high".into();
+        hw.due = Some("2026-12-12".into());
+        hw.due_text = Some("by Friday".into());
+        hw.start = Some(42.0);
+        let read = ActionItem::from("Read chapter 3");
+        let added = db.add_action_items("r1", &[hw.clone(), read]).unwrap();
+        assert_eq!(added.len(), 2);
+        assert_eq!(added[0].recording_title.as_deref(), Some("جلسه"));
+        assert_eq!(added[0].source_text.as_deref(), Some("Solve exercises 1-5"));
+        assert_eq!(
+            (added[0].start, added[0].due.as_deref()),
+            (Some(42.0), Some("2026-12-12"))
+        );
+        // the same wording again is skipped
+        let again = db
+            .add_action_items("r1", &[ActionItem::from("solve  EXERCISES 1-5"), hw])
+            .unwrap();
+        assert!(again.is_empty());
+
+        let mine = db
+            .add_task(
+                &TaskFields {
+                    title: "  Buy   the book ".into(),
+                    category: "reading".into(),
+                    priority: "bogus".into(),
+                    due: Some("2026-12-01".into()),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            (mine.title.as_str(), mine.priority.as_str()),
+            ("Buy the book", "medium")
+        );
+        assert!(db.add_task(&TaskFields::default(), None, None).is_err());
+
+        // open first, by deadline (none last)
+        let order: Vec<String> = db.tasks().unwrap().into_iter().map(|t| t.title).collect();
+        assert_eq!(
+            order,
+            ["Buy the book", "Solve exercises 1-5", "Read chapter 3"]
+        );
+
+        let done = db.set_task_done(&mine.id, true).unwrap();
+        assert!(done.done && done.done_at.is_some());
+        assert_eq!(db.open_task_count().unwrap(), 2);
+        assert_eq!(db.tasks().unwrap().last().unwrap().id, mine.id);
+        assert!(!db.set_task_done(&mine.id, false).unwrap().done);
+
+        // keeping the date keeps how it was said; a new date drops it
+        let hw_id = &added[0].id;
+        let mut f = TaskFields {
+            title: "Solve exercises 1-6".into(),
+            category: "assignment".into(),
+            priority: "high".into(),
+            due: Some("2026-12-12".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            db.update_task(hw_id, &f).unwrap().due_text.as_deref(),
+            Some("by Friday")
+        );
+        f.due = Some("2026-12-15".into());
+        let moved = db.update_task(hw_id, &f).unwrap();
+        assert_eq!(
+            (moved.due.as_deref(), moved.due_text),
+            (Some("2026-12-15"), None)
+        );
+
+        // tasks outlive their recording and keep its title
+        db.delete_recording("r1").unwrap();
+        let left = db.task(hw_id).unwrap();
+        assert_eq!(
+            (left.recording_id, left.recording_title.as_deref()),
+            (None, Some("جلسه"))
+        );
+        db.delete_task(hw_id).unwrap();
+        assert_eq!(db.tasks().unwrap().len(), 2);
     }
 
     fn msg(thread: &ChatThread, role: &str, content: &str) -> ChatMessage {

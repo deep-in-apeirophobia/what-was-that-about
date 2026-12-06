@@ -1,6 +1,30 @@
 // Static demo content for the browser mock (see mock.ts). Not used inside Tauri.
 
-import type { Analysis, HardwareReport, LlmModelInfo, ModelInfo, Segment, SystemInfo, Word } from "./types";
+import type { ActionItem, Analysis, HardwareReport, LlmModelInfo, ModelInfo, Segment, SystemInfo, Word } from "./types";
+import { addDays, isoDay } from "./tasks";
+
+/** An action item at `segs` of a transcript; `due` in days from today. */
+function item(
+  segments: readonly Segment[],
+  text: string,
+  fields: Partial<Omit<ActionItem, "due">> & { due?: number },
+  segs: number[],
+): ActionItem {
+  const ids = segs.filter((i) => i < segments.length);
+  const { due, ...rest } = fields;
+  return {
+    text,
+    details: "",
+    category: "task",
+    priority: "medium",
+    owner: null,
+    dueText: null,
+    ...rest,
+    due: due == null ? null : addDays(isoDay(), due),
+    segments: ids,
+    start: ids.length ? segments[ids[0]].start : null,
+  };
+}
 
 // ---- deterministic pseudo-random numbers ------------------------------------------
 
@@ -195,10 +219,25 @@ export function meetingAnalysis(segments: readonly Segment[], createdAt: string)
       { name: "action items", description: "Who does what next.", segments: [36, 37, 38, 39] },
     ],
     actionItems: [
-      "Reza: prototype semantic search by the end of the week.",
-      "Sara: schedule five user-testing sessions for next week.",
-      "Update the roadmap document and share it with everyone.",
-      "Next meeting: Tuesday, 10:00.",
+      item(
+        segments,
+        "Build a prototype of semantic search",
+        { category: "project", priority: "high", owner: "Reza", due: 3, dueText: "by the end of the week", details: "Enough to demo in the next meeting." },
+        [36],
+      ),
+      item(
+        segments,
+        "Schedule five user-testing sessions",
+        { category: "follow-up", priority: "high", owner: "Sara", due: 6, dueText: "next week" },
+        [37],
+      ),
+      item(segments, "Update the roadmap document and share it with everyone", { owner: "Me" }, [38]),
+      item(
+        segments,
+        "Prepare an update for the next planning meeting",
+        { owner: "everyone", due: 4, dueText: "Tuesday, 10:00", priority: "low" },
+        [39],
+      ),
     ],
     questions: [
       "What did users say about privacy?",
@@ -247,7 +286,16 @@ export function hafezAnalysis(segments: readonly Segment[], createdAt: string): 
       { name: "ایهام", description: "چندمعنایی در شعر.", segments: [4, 5, 6] },
       { name: "شیراز", description: "شهر حافظ.", segments: [1, 12] },
     ],
-    actionItems: ["برای جلسهٔ بعد چند غزل معروف را بخوانید."],
+    actionItems: [
+      item(
+        segments,
+        "چند غزل معروف حافظ را بخوانید",
+        { category: "reading", priority: "high", owner: "همه", dueText: "جلسهٔ بعد", details: "دست‌کم سه غزل؛ به ایهام‌ها دقت کنید." },
+        [13],
+      ),
+      item(segments, "در یکی از غزل‌ها نمونه‌ای از ایهام پیدا کنید", { category: "assignment", dueText: "جلسهٔ بعد" }, [5]),
+      item(segments, "Read Goethe's West–Eastern Divan", { category: "reading", priority: "low", details: "Optional, for those interested." }, [11]),
+    ],
     questions: ["ایهام یعنی چه؟", "Why is Hafez used for divination (fal)?", "گوته چه ارتباطی با حافظ دارد؟"],
     model: "deepseek/deepseek-v4-flash",
     language: "fa",
@@ -290,7 +338,10 @@ export function podcastAnalysis(segments: readonly Segment[], createdAt: string)
       { name: "habits", description: "Practical routines.", segments: inRange([5, 6, 7, 8, 10, 11, 12]) },
       { name: "productivity", description: "Working smart.", segments: inRange([1, 13]) },
     ],
-    actionItems: ["Try a fixed bedtime for one week."],
+    actionItems: [
+      item(segments, "Try a fixed bedtime for one week", { dueText: "for one week", due: 7 }, [6]),
+      item(segments, "No coffee after 2 pm", { priority: "low" }, [8]),
+    ],
     questions: ["How long does caffeine stay in the body?", "چرت کوتاه چقدر باید باشد؟"],
     model: "deepseek/deepseek-v4-flash",
     language: "en",

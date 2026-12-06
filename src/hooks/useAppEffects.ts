@@ -8,6 +8,7 @@ import {
   onRecordingDeleted,
   onRecordingUpdated,
   onSpeakerProgress,
+  onTasksChanged,
   onTranscriptionProgress,
   onUpdateStatus,
 } from "../lib/api";
@@ -21,6 +22,7 @@ import { useRecording } from "../store/recording";
 import { invalidateSegmentTimes } from "../store/segmentTimes";
 import { useSettings } from "../store/settings";
 import { useStreams } from "../store/streams";
+import { useTasks } from "../store/tasks";
 import { toast } from "../store/toasts";
 import { useUpdates } from "../store/updates";
 import { isOverlayOpen } from "../components/ui/Dialog";
@@ -85,6 +87,7 @@ export function useBackendEvents(): void {
     onModelProgress((p) => useModels.getState().applyProgress(p)),
     onLlmStream((e) => useStreams.getState().apply(e)),
     onUpdateStatus((s) => useUpdates.getState().apply(s)),
+    onTasksChanged(() => void useTasks.getState().load()),
   ]);
 }
 
@@ -96,6 +99,7 @@ export function useInitialLoad(): void {
     void useModels.getState().refresh();
     void useHardware.getState().load();
     void useLibrary.getState().refresh();
+    void useTasks.getState().load();
     void useUpdates.getState().load();
     // The UI is up, so a just-installed update works (it is rolled back otherwise).
     void api.markUpdateHealthy();

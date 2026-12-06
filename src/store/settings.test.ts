@@ -24,6 +24,7 @@ const base: Settings = {
   persianDigits: true,
   preciseWordTimings: false,
   autoAnalyze: true,
+  autoAddTasks: false,
   detectSpeakers: true,
   speakerModelId: "speakers-campplus-voxceleb",
   analyticsEnabled: true,

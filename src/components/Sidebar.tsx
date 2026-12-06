@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import clsx from "clsx";
-import { AudioLines, Import, RotateCw, CircleHelp, History, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
+import { AudioLines, Import, RotateCw, CircleHelp, History, Library, Link2, ListTodo, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDay, formatDuration } from "../lib/format";
 import { isTauri } from "../lib/api";
 import { shortcut } from "../lib/platform";
@@ -8,6 +8,8 @@ import { selectSidebarCollapsed, useApp, type Route } from "../store/app";
 import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
 import { useUpdates } from "../store/updates";
+import { useTasks } from "../store/tasks";
+import { urgentCount } from "../lib/tasks";
 import { IconButton } from "./ui/Button";
 import { Kbd } from "./ui/misc";
 import { Menu } from "./ui/Menu";
@@ -67,6 +69,47 @@ const RailButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButton
     );
   },
 );
+
+/** Tasks: a place below Library and Ask. Its badge says what's due (today or overdue), else
+ *  how many are open; on the rail, a dot says something is due. */
+function TasksEntry({ collapsed, active, urgent, open }: { collapsed: boolean; active: boolean; urgent: number; open: number }) {
+  const navigate = useApp((s) => s.navigate);
+  const status = urgent ? `${urgent} due today or overdue` : open ? `${open} open` : "";
+  const label = status ? `Tasks (${status})` : "Tasks";
+  if (collapsed)
+    return (
+      <RailButton icon={<ListTodo />} label="Tasks" current={active} onClick={() => navigate({ name: "tasks" })} aria-current={active ? "page" : undefined} aria-label={label} title={label}>
+        {urgent > 0 && <span className="absolute top-1.5 right-2 size-2 rounded-full bg-danger ring-2 ring-sunken" aria-hidden />}
+      </RailButton>
+    );
+  return (
+    <button
+      type="button"
+      onClick={() => navigate({ name: "tasks" })}
+      aria-current={active ? "page" : undefined}
+      aria-label={label}
+      className={clsx(
+        "relative flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium transition-colors [&_svg]:size-4 [&_svg]:shrink-0",
+        // current: the open recording's row style
+        active
+          ? "bg-accent-soft text-fg before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent [&_svg]:text-accent"
+          : "text-muted hover:bg-hover hover:text-fg",
+      )}
+    >
+      <ListTodo />
+      <span className="flex-1 text-left">Tasks</span>
+      {urgent > 0 ? (
+        <span aria-hidden className="rounded bg-danger-soft px-1.5 py-px text-[10.5px] font-semibold tabular-nums text-danger">
+          {urgent} due
+        </span>
+      ) : open > 0 ? (
+        <span aria-hidden className="text-[11.5px] tabular-nums text-faint">
+          {open}
+        </span>
+      ) : null}
+    </button>
+  );
+}
 
 /** Library and Ask: the two places people start from. */
 function MainAction({
@@ -349,6 +392,8 @@ export function Sidebar() {
   const installing = useModels((s) => Object.keys(s.progress).length > 0);
   // shown on every page, the Library's banner included, so the footer doesn't change as you move around
   const needsSetup = modelsLoaded && !hasReadyModel(models);
+  const urgent = useTasks((s) => urgentCount(s.tasks));
+  const openTasks = useTasks((s) => s.tasks.filter((t) => !t.done).length);
 
   // collapsed, the dot's meaning is in the button's own name and tooltip
   const settingsLabel = installing ? "Settings (installing a speech model)" : needsSetup ? "Settings (speech model needed)" : "Settings";
@@ -417,9 +462,12 @@ export function Sidebar() {
         </IconButton>
       </div>
 
-      <nav aria-label="Main" className={clsx("flex gap-2", collapsed && "flex-col")}>
-        <MainAction icon={<Library />} label="Library" route={{ name: "library" }} active={inLibrary} collapsed={collapsed} />
-        <MainAction icon={<MessagesSquare />} label="Ask" route={{ name: "ask" }} active={route.name === "ask"} collapsed={collapsed} />
+      <nav aria-label="Main" className="flex flex-col gap-2">
+        <div className={clsx("flex gap-2", collapsed && "flex-col")}>
+          <MainAction icon={<Library />} label="Library" route={{ name: "library" }} active={inLibrary} collapsed={collapsed} />
+          <MainAction icon={<MessagesSquare />} label="Ask" route={{ name: "ask" }} active={route.name === "ask"} collapsed={collapsed} />
+        </div>
+        <TasksEntry collapsed={collapsed} active={route.name === "tasks"} urgent={urgent} open={openTasks} />
       </nav>
 
       {/* rail: the places (Library, Ask, Recent, labelled) above the line, the actions below */}

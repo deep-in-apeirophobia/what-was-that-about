@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::tasks::ActionItem;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EngineKind {
@@ -289,8 +291,9 @@ pub struct Analysis {
     pub chapters: Vec<Chapter>,
     #[serde(default)]
     pub tags: Vec<Tag>,
-    #[serde(default)]
-    pub action_items: Vec<String>,
+    /// Things to do, ranked (see [`crate::tasks`]).
+    #[serde(default, deserialize_with = "crate::tasks::deserialize_items")]
+    pub action_items: Vec<ActionItem>,
     #[serde(default)]
     pub questions: Vec<String>,
     #[serde(default)]
@@ -299,6 +302,22 @@ pub struct Analysis {
     pub language: String,
     #[serde(default)]
     pub created_at: String,
+}
+
+impl Analysis {
+    /// The analysis as generated docs see it (`WWTA.analysis`): `actionItems` stay plain
+    /// strings, as docs written before items had fields expect, and the fields come in
+    /// `actionItemDetails`.
+    pub fn for_docs(&self) -> serde_json::Value {
+        let mut v = serde_json::to_value(self).unwrap_or_default();
+        if let Some(o) = v.as_object_mut() {
+            let details = o.remove("actionItems").unwrap_or_default();
+            let lines: Vec<String> = self.action_items.iter().map(|i| i.line()).collect();
+            o.insert("actionItems".into(), lines.into());
+            o.insert("actionItemDetails".into(), details);
+        }
+        v
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -412,6 +431,50 @@ pub struct Note {
 }
 
 pub const NOTE_COLORS: &[&str] = &["yellow", "green", "blue", "purple", "red"];
+
+/// An entry of the library-wide task list: added from a recording's action items or
+/// written by the user.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub id: String,
+    /// The recording it came from; None for tasks the user wrote, or when the recording
+    /// was deleted.
+    pub recording_id: Option<String>,
+    /// That recording's title (as it was when the task was added, once it is deleted).
+    pub recording_title: Option<String>,
+    /// Where in the recording it was said, in seconds.
+    pub start: Option<f64>,
+    pub title: String,
+    pub details: String,
+    /// One of [`crate::tasks::CATEGORIES`].
+    pub category: String,
+    /// One of [`crate::tasks::PRIORITIES`].
+    pub priority: String,
+    /// `YYYY-MM-DD`.
+    pub due: Option<String>,
+    /// The deadline as it was said in the recording ("before next session").
+    pub due_text: Option<String>,
+    pub owner: Option<String>,
+    /// The action item's text it was added from (to tell which items are already added).
+    pub source_text: Option<String>,
+    pub done: bool,
+    pub done_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// The fields of a task the user writes or edits.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskFields {
+    pub title: String,
+    pub details: String,
+    pub category: String,
+    pub priority: String,
+    pub due: Option<String>,
+    pub owner: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -578,6 +641,8 @@ pub struct Settings {
     pub persian_digits: bool,
     pub precise_word_timings: bool,
     pub auto_analyze: bool,
+    /// Put the action items of each analysis on the task list without asking.
+    pub auto_add_tasks: bool,
     /// Detect speakers after each transcription (when the speaker model is installed).
     pub detect_speakers: bool,
     pub speaker_model_id: String,
@@ -610,6 +675,7 @@ impl Default for Settings {
             persian_digits: true,
             precise_word_timings: true,
             auto_analyze: false,
+            auto_add_tasks: false,
             detect_speakers: true,
             speaker_model_id: crate::models::DEFAULT_SPEAKER_MODEL.into(),
             analytics_enabled: true,

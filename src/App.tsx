@@ -9,6 +9,7 @@ import { LibraryView } from "./views/LibraryView";
 import { RecordingView } from "./views/RecordingView";
 import { TopicsView } from "./views/TopicsView";
 import { NotesView } from "./views/NotesView";
+import { TasksView } from "./views/TasksView";
 import { AskLibraryView } from "./views/AskLibraryView";
 import { ModelsView } from "./views/ModelsView";
 import { SettingsView } from "./views/SettingsView";
@@ -34,6 +35,8 @@ function CurrentView() {
       return <TopicsView initialTag={route.tag} />;
     case "notes":
       return <NotesView />;
+    case "tasks":
+      return <TasksView />;
     case "ask":
       return <AskLibraryView />;
     case "models":

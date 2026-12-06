@@ -946,7 +946,21 @@ impl ToolBox {
                 if !a.action_items.is_empty() {
                     out.push_str("\nAction items:\n");
                     for i in &a.action_items {
-                        out.push_str(&format!("- {i}\n"));
+                        let cite = match (i.segments.first(), i.segments.last()) {
+                            (Some(&f), Some(&l)) => format!(" {}", self.cite(&id, f, l)),
+                            _ => String::new(),
+                        };
+                        let details = if i.details.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" — {}", i.details)
+                        };
+                        out.push_str(&format!(
+                            "- [{}, {} priority] {}{details}{cite}\n",
+                            i.category,
+                            i.priority,
+                            i.line()
+                        ));
                     }
                 }
             }

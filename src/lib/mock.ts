@@ -32,6 +32,8 @@ import type {
   SpeakerScope,
   SpeakerUpdate,
   TagSummary,
+  Task,
+  TaskFields,
   TranscriptionProgress,
   UpdateStatus,
   Waveform,
@@ -59,6 +61,7 @@ import { containsPersian, findMatches, normalizeForMatch } from "./text";
 import { formatTime } from "./format";
 import { compareNotes } from "./notes";
 import { findActiveIndex } from "./segments";
+import { actionItemLine, addDays, CATEGORIES, isoDay, itemKey, parseDay, PRIORITIES } from "./tasks";
 import * as mockSpeakers from "./mockSpeakers";
 import { passesFilter, speakerName } from "./speakers";
 
@@ -222,6 +225,7 @@ let settings: Settings = {
   persianDigits: true,
   preciseWordTimings: false,
   autoAnalyze: true,
+  autoAddTasks: false,
   detectSpeakers: true,
   speakerModelId: "speakers-campplus-voxceleb",
   analyticsEnabled: true,
@@ -563,6 +567,96 @@ function seed(): void {
 
 seed();
 
+// ---- tasks ---------------------------------------------------------------------------
+
+let tasks: Task[] = [];
+
+function cleanTask(f: Partial<TaskFields>): TaskFields {
+  const title = (f.title ?? "").trim().split(/\s+/).join(" ");
+  if (!title) throw new Error("a task needs a title");
+  const owner = (f.owner ?? "").trim();
+  return {
+    title,
+    details: (f.details ?? "").trim(),
+    category: CATEGORIES.some((c) => c.id === f.category) ? f.category! : "task",
+    priority: PRIORITIES.some((p) => p.id === f.priority) ? f.priority! : "medium",
+    due: parseDay(f.due) ? f.due! : null,
+    owner: owner || null,
+  };
+}
+
+function addActionItems(s: RecState, texts: string[] | null): Task[] {
+  const have = new Set(tasks.filter((t) => t.recordingId === s.rec.id).map((t) => itemKey(t.sourceText ?? t.title)));
+  const added: Task[] = [];
+  for (const i of s.analysis?.actionItems ?? []) {
+    if ((texts && !texts.includes(i.text)) || have.has(itemKey(i.text))) continue;
+    have.add(itemKey(i.text));
+    const at = nowIso();
+    added.push({
+      id: uid("task"),
+      recordingId: s.rec.id,
+      recordingTitle: s.rec.title,
+      start: i.start,
+      title: i.text,
+      details: i.details,
+      category: i.category,
+      priority: i.priority,
+      due: i.due,
+      dueText: i.dueText,
+      owner: i.owner,
+      sourceText: i.text,
+      done: false,
+      doneAt: null,
+      createdAt: at,
+      updatedAt: at,
+    });
+  }
+  tasks = [...tasks, ...added];
+  return added;
+}
+
+function seedTasks(): void {
+  const meeting = recs.get("rec-meeting");
+  if (meeting?.analysis) addActionItems(meeting, meeting.analysis.actionItems.slice(0, 2).map((i) => i.text));
+  const at = ago(60 * 24 * 6);
+  const mine = (title: string, f: Partial<Task>): Task => ({
+    id: uid("task"),
+    recordingId: null,
+    recordingTitle: null,
+    start: null,
+    title,
+    details: "",
+    category: "task",
+    priority: "medium",
+    due: null,
+    dueText: null,
+    owner: null,
+    sourceText: null,
+    done: false,
+    doneAt: null,
+    createdAt: at,
+    updatedAt: at,
+    ...f,
+  });
+  tasks.push(
+    mine("Send the interview notes to the design team", { category: "follow-up", due: addDays(isoDay(), -2), priority: "high" }),
+    mine("Book a room for the user-testing sessions", { due: isoDay() }),
+    mine("Renew the OpenRouter credit", { done: true, doneAt: ago(60 * 30) }),
+  );
+}
+seedTasks();
+
+function getTask(id: string): Task {
+  const t = tasks.find((x) => x.id === id);
+  if (!t) throw new Error("task not found");
+  return t;
+}
+
+function saveTask(t: Task): Task {
+  tasks = tasks.map((x) => (x.id === t.id ? t : x));
+  return { ...t };
+}
+
 // ---- speakers ------------------------------------------------------------------------
 
 function speakerModelReady(): boolean {
@@ -672,7 +766,7 @@ function mockExportPreview(s: RecState, format: ExportFormat, o: ExportOptions, 
   }
   if (a?.actionItems.length) {
     blocks.push({ kind: "heading", level: 2, text: "Action items" });
-    for (const k of a.actionItems) blocks.push({ kind: "item", task: true, runs: md(k) });
+    for (const k of a.actionItems) blocks.push({ kind: "item", task: true, runs: md(actionItemLine(k)) });
   }
   if (o.notes && s.notes.length) {
     blocks.push({ kind: "heading", level: 2, text: "Notes" });
@@ -862,6 +956,7 @@ async function runTranscription(s: RecState, model: ModelInfo): Promise<void> {
     await sleep(1600);
     if (!recs.has(id) || s.rec.status !== "ready") return;
     s.analysis = bankAnalysis(s.bank, s.segments);
+    if (settings.autoAddTasks && addActionItems(s, null).length) emit("tasks://changed", null);
     touch(s);
   }
 }
@@ -1279,6 +1374,7 @@ export const handlers: Record<string, Handler> = {
     if (s.job) s.job.cancelled = true;
     recs.delete(id);
     for (const [tid, t] of threads) if (t.thread.recordingId === id) threads.delete(tid);
+    tasks = tasks.map((t) => (t.recordingId === id ? { ...t, recordingId: null } : t));
     if (s.audioUrl) URL.revokeObjectURL(s.audioUrl);
     emit(EV.deleted, id);
   },
@@ -1389,6 +1485,59 @@ export const handlers: Record<string, Handler> = {
     await sleep(150);
     s.notes = s.notes.filter((n) => n.id !== note.id);
   },
+  // ---- tasks
+  list_tasks: async () => {
+    await sleep(80);
+    return tasks.map((t) => ({ ...t, recordingTitle: (t.recordingId && recs.get(t.recordingId)?.rec.title) || t.recordingTitle }));
+  },
+  add_action_items: async (args) => {
+    const s = getRec(str(args, "recordingId"));
+    if (!s.analysis) throw new Error("analyze the recording first");
+    await sleep(150);
+    const texts = Array.isArray(args.texts) ? (args.texts as string[]) : null;
+    return addActionItems(s, texts).map((t) => ({ ...t }));
+  },
+  create_task: async (args) => {
+    const f = cleanTask((args.fields ?? {}) as Partial<TaskFields>);
+    const recordingId = optStr(args, "recordingId");
+    const s = recordingId ? getRec(recordingId) : null;
+    await sleep(120);
+    const at = nowIso();
+    const start = typeof args.start === "number" && args.start >= 0 ? args.start : null;
+    const t: Task = {
+      id: uid("task"),
+      recordingId,
+      recordingTitle: s?.rec.title ?? null,
+      start,
+      ...f,
+      dueText: null,
+      sourceText: null,
+      done: false,
+      doneAt: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    tasks = [...tasks, t];
+    return { ...t };
+  },
+  update_task: async (args) => {
+    const old = getTask(str(args, "id"));
+    const f = cleanTask((args.fields ?? {}) as Partial<TaskFields>);
+    await sleep(120);
+    return saveTask({ ...old, ...f, dueText: old.due === f.due ? old.dueText : null, updatedAt: nowIso() });
+  },
+  set_task_done: async (args) => {
+    const old = getTask(str(args, "id"));
+    const done = args.done === true;
+    await sleep(80);
+    return saveTask({ ...old, done, doneAt: done ? nowIso() : null, updatedAt: nowIso() });
+  },
+  delete_task: async (args) => {
+    getTask(str(args, "id"));
+    await sleep(80);
+    tasks = tasks.filter((t) => t.id !== args.id);
+  },
+
   list_all_notes: async () => {
     await sleep(120);
     const out: NoteWithRecording[] = [];
@@ -1454,6 +1603,7 @@ export const handlers: Record<string, Handler> = {
     s.analysis = bankAnalysis(s.bank, s.segments);
     s.analysis.model = settings.llmModel;
     if (s.spk.speakers.length) mockSpeakers.aiName(s.segments, s.spk);
+    if (settings.autoAddTasks && addActionItems(s, null).length) emit("tasks://changed", null);
     touch(s);
     return s.analysis;
   },

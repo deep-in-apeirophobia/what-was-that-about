@@ -693,6 +693,16 @@ export function SettingsView() {
                 onChange={(autoAnalyze) => void update({ autoAnalyze })}
               />
             </Row>
+            <Row
+              label="Add action items to Tasks"
+              description="Put the assignments, readings and other to-dos an analysis finds straight on your task list. Otherwise you pick them from a recording's Overview."
+            >
+              <Switch
+                label="Add action items to Tasks"
+                checked={settings.autoAddTasks}
+                onChange={(autoAddTasks) => void update({ autoAddTasks })}
+              />
+            </Row>
           </Section>
 
           <Section

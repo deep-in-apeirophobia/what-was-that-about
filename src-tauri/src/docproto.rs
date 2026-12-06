@@ -96,7 +96,7 @@ pub fn handle(app: &AppHandle, req: Request<Vec<u8>>) -> Response<Cow<'static, [
     let data = json!({
         "recording": rec.as_ref().map(|r| json!({ "id": r.id, "title": r.title, "durationSec": r.duration_sec })),
         "segments": segs.iter().map(|s| json!({ "id": s.id, "start": s.start, "end": s.end, "text": s.text })).collect::<Vec<_>>(),
-        "analysis": analysis,
+        "analysis": analysis.as_ref().map(|a| a.for_docs()),
         "notes": notes.iter().map(|n| json!({ "start": n.start, "end": n.end, "body": n.body, "color": n.color })).collect::<Vec<_>>(),
     });
     state.analytics.capture(
