@@ -3,18 +3,19 @@ import clsx from "clsx";
 import { Check, ListPlus, Plus, Sparkles, User } from "lucide-react";
 import { formatTime, pluralize } from "../../lib/format";
 import { findActiveIndex } from "../../lib/segments";
-import { addedKeys, itemKey } from "../../lib/tasks";
+import { addedKeys, categoryLabel, itemKey } from "../../lib/tasks";
 import { detectDirection } from "../../lib/text";
 import type { ActionItem, Chapter, Tag } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { useTasks } from "../../store/tasks";
 import { toast } from "../../store/toasts";
-import { CategoryBadge, DueChip, PriorityBadge } from "../tasks/TaskParts";
+import { DueChip } from "../tasks/TaskParts";
 import { Button, IconButton } from "../ui/Button";
 import { usePlayer } from "../../store/player";
 import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { Markdown } from "../ui/Markdown";
+import { timePillClass } from "../ui/misc";
 import { NoKeyCta, PanelSection } from "./AiCta";
 import { seekToSegment } from "./actions";
 import { AnalyzeButton, shouldFixFirst } from "./AnalyzeButton";
@@ -85,11 +86,14 @@ function TopicChips({ tags }: { tags: Tag[] }) {
   );
 }
 
-const goToTasks = () => useApp.getState().navigate({ name: "tasks" });
+const goToTasks = (focus?: string) => useApp.getState().navigate({ name: "tasks", focus });
 
 function ActionItems({ recordingId, items }: { recordingId: string; items: ActionItem[] }) {
   const tasks = useTasks((s) => s.tasks);
   const added = useMemo(() => addedKeys(tasks, recordingId), [tasks, recordingId]);
+  // "Added" opens that very task on the Tasks page, not just the list
+  const taskFor = (text: string) =>
+    tasks.find((t) => t.recordingId === recordingId && itemKey(t.sourceText ?? t.title) === itemKey(text));
   const [busy, setBusy] = useState<string | null>(null);
   const missing = items.filter((i) => !added.has(itemKey(i.text)));
 
@@ -109,7 +113,7 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
             Add all to tasks
           </Button>
         ) : missing.length === 0 ? (
-          <Button size="sm" variant="ghost" icon={<Check className="size-3.5" />} onClick={goToTasks}>
+          <Button size="sm" variant="ghost" icon={<Check className="size-3.5" />} onClick={() => goToTasks()}>
             In your tasks
           </Button>
         ) : undefined
@@ -129,10 +133,16 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                     {it.details}
                   </div>
                 )}
-                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-faint">
+                {/* a narrow panel: the moment first (the app's time pill), the deadline as a chip,
+                    the rest as plain text so the line rarely wraps */}
+                <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-faint">
+                  {it.start != null && it.segments.length > 0 && (
+                    <button type="button" onClick={() => seekToSegment(it.segments[0], true)} title="Play where it was said" className={timePillClass}>
+                      {formatTime(it.start)}
+                    </button>
+                  )}
                   <DueChip due={it.due} dueText={it.dueText} />
-                  <CategoryBadge category={it.category} />
-                  <PriorityBadge priority={it.priority} />
+                  <span>{[categoryLabel(it.category), it.priority !== "medium" && `${it.priority === "high" ? "High" : "Low"} priority`].filter(Boolean).join(" · ")}</span>
                   {it.owner && (
                     // the same owner mark as on the Tasks page
                     <span className="inline-flex items-center gap-1" title="Who should do it">
@@ -140,25 +150,15 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                       <span dir="auto">{it.owner}</span>
                     </span>
                   )}
-                  {it.start != null && it.segments.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => seekToSegment(it.segments[0], true)}
-                      title="Play where it was said"
-                      className="rounded px-1 tabular-nums hover:bg-active-row hover:text-accent"
-                    >
-                      {formatTime(it.start)}
-                    </button>
-                  )}
                 </div>
               </div>
               {isAdded ? (
                 // words, not a green check: on the Tasks page a check means "done"
                 <button
                   type="button"
-                  onClick={goToTasks}
-                  title="On your task list: open Tasks"
-                  className="shrink-0 self-start rounded px-1.5 py-0.5 text-[12px] font-medium text-muted hover:bg-hover hover:text-fg"
+                  onClick={() => goToTasks(taskFor(it.text)?.id)}
+                  title="On your task list: show it on Tasks"
+                  className="flex h-7 shrink-0 items-center rounded-md px-1.5 text-[12px] font-medium text-muted hover:bg-hover hover:text-fg"
                 >
                   Added
                 </button>
@@ -190,7 +190,7 @@ export function OverviewTab() {
         <div className="mx-auto flex size-10 items-center justify-center rounded-xl bg-accent-soft text-accent">
           <Sparkles className="size-5" />
         </div>
-        <div className="mt-3 text-[13.5px] font-semibold">No AI overview yet</div>
+        <div className="mt-3 text-[13.5px] font-semibold">No summary yet</div>
         <p className="mx-auto mt-1 max-w-xs text-[12.5px] text-muted">
           {canAnalyze
             ? `Get a summary, key points, action items, chapters and topics for this recording.${

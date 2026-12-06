@@ -214,6 +214,8 @@ export const api = {
   updateTask: (id: string, fields: TaskFields) => invoke<Task>("update_task", { id, fields }),
   setTaskDone: (id: string, done: boolean) => invoke<Task>("set_task_done", { id, done }),
   deleteTask: (id: string) => invoke<void>("delete_task", { id }),
+  /** Undo a delete: the same task back, with its id, spoken deadline and source. */
+  restoreTask: (task: Task) => invoke<Task>("restore_task", { task }),
 
   // ---- search
   /** Lexical search (always available) merged with semantic search when embeddings exist.

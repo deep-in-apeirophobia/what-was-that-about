@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
-import { CalendarX, Check, Ellipsis, FileAudio, ListTodo, Pencil, Plus, Search, Trash2, User } from "lucide-react";
+import { CalendarPlus, Check, Ellipsis, FileAudio, ListTodo, Pencil, Plus, Search, Trash2, User } from "lucide-react";
 import { formatTime } from "../lib/format";
 import { CATEGORIES, PRIORITIES, addDays, filterTasks, groupTasks, isoDay, type TaskShow } from "../lib/tasks";
 import { detectDirection } from "../lib/text";
@@ -11,7 +11,7 @@ import { useTasks } from "../store/tasks";
 import { toast } from "../store/toasts";
 import { Button, IconButton } from "../components/ui/Button";
 import { Menu, type MenuEntry } from "../components/ui/Menu";
-import { EmptyState, Segmented, Spinner, inputClass } from "../components/ui/misc";
+import { EmptyState, Segmented, Spinner, inputClass, inputSmallClass } from "../components/ui/misc";
 import { CATEGORY_ICONS, CategoryBadge, DueChip, EMPTY_FIELDS, PriorityBadge, TaskDialog } from "../components/tasks/TaskParts";
 
 const fieldsOf = (t: Task): TaskFields => ({
@@ -23,7 +23,33 @@ const fieldsOf = (t: Task): TaskFields => ({
   owner: t.owner,
 });
 
-function TaskRow({ task, onEdit, onDelete, flash }: { task: Task; onEdit: () => void; onDelete: () => void; flash?: boolean }) {
+/** The checkbox to move to when a row leaves the list (ticked in Open, or deleted): the
+ *  next one, else the one before, else the Show filter's current choice. */
+function focusAfterLeaving(row: HTMLElement | null): void {
+  const boxes = Array.from(document.querySelectorAll<HTMLElement>("[data-task-id] button[role=checkbox]"));
+  const i = boxes.findIndex((b) => row?.contains(b));
+  const next = boxes[i + 1] ?? boxes[i - 1];
+  const id = next?.closest<HTMLElement>("[data-task-id]")?.dataset.taskId;
+  requestAnimationFrame(() =>
+    ((id && document.querySelector<HTMLElement>(`[data-task-id="${id}"] button[role=checkbox]`)) ||
+      document.querySelector<HTMLElement>('[role=radiogroup][aria-label="Show"] [aria-checked=true]'))?.focus(),
+  );
+}
+
+function TaskRow({
+  task,
+  onEdit,
+  onDelete,
+  leavesWhenDone,
+  flash,
+}: {
+  task: Task;
+  onEdit: () => void;
+  onDelete: () => void;
+  /** Ticking it removes the row (the Open view). */
+  leavesWhenDone: boolean;
+  flash?: boolean;
+}) {
   const openRecording = useApp((s) => s.openRecording);
   const inLibrary = useLibrary((s) => !!task.recordingId && s.recordings.some((r) => r.id === task.recordingId));
   const { setDone, update } = useTasks.getState();
@@ -35,7 +61,7 @@ function TaskRow({ task, onEdit, onDelete, flash }: { task: Task; onEdit: () => 
     { key: "today", label: "Today", checked: task.due === today, onSelect: () => reschedule(today) },
     { key: "tomorrow", label: "Tomorrow", checked: task.due === addDays(today, 1), onSelect: () => reschedule(addDays(today, 1)) },
     { key: "week", label: "In a week", checked: task.due === addDays(today, 7), onSelect: () => reschedule(addDays(today, 7)) },
-    ...(task.due ? [{ key: "nodate", label: "No deadline", icon: <CalendarX />, onSelect: () => reschedule(null) }] : []),
+    ...(task.due ? [{ key: "nodate", label: "No deadline", onSelect: () => reschedule(null) }] : []),
     { heading: "Priority" },
     ...PRIORITIES.map((p) => ({
       key: `p-${p.id}`,
@@ -48,17 +74,21 @@ function TaskRow({ task, onEdit, onDelete, flash }: { task: Task; onEdit: () => 
     { key: "delete", label: "Delete task", icon: <Trash2 />, danger: true, onSelect: onDelete },
   ];
   return (
-    <li data-task-id={task.id} className={clsx("group flex items-start gap-3 px-4 py-3 transition-colors", flash && "bg-active-row")}>
+    <li data-task-id={task.id} className={clsx("group flex items-start gap-3 px-4 py-3 transition-colors last:rounded-b-xl", flash && "bg-active-row")}>
       {/* a 24px target around an 18px circle */}
       <button
         type="button"
         role="checkbox"
         aria-checked={task.done}
         aria-label={task.done ? `Mark “${task.title}” as not done` : `Mark “${task.title}” as done`}
-        onClick={() => {
-          void setDone(task.id, !task.done);
-          // in the Open view a ticked row leaves, so say so and offer the way back
-          if (!task.done) toast.success("Marked done", undefined, { label: "Undo", onClick: () => void setDone(task.id, false) });
+        onClick={(e) => {
+          const row = e.currentTarget.closest<HTMLElement>("li");
+          const leaving = !task.done && leavesWhenDone;
+          if (leaving) focusAfterLeaving(row);
+          void setDone(task.id, !task.done).then((ok) => {
+            // only when the row leaves (otherwise it's in view), only once saved, and named
+            if (ok && leaving) toast.success("Marked done", task.title, { label: "Undo", onClick: () => void setDone(task.id, false) });
+          });
         }}
         className="group/check -m-[3px] flex size-6 shrink-0 items-center justify-center rounded-full"
       >
@@ -87,6 +117,13 @@ function TaskRow({ task, onEdit, onDelete, flash }: { task: Task; onEdit: () => 
         )}
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-faint">
           <DueChip due={task.due} dueText={task.dueText} done={task.done} onClick={onEdit} />
+          {!task.due && !task.dueText && !task.done && (
+            // a typed task has no date: one click to give it one
+            <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-muted hover:bg-hover hover:text-fg">
+              <CalendarPlus className="size-3" />
+              Add date
+            </button>
+          )}
           <CategoryBadge category={task.category} />
           {!task.done && <PriorityBadge priority={task.priority} />}
           {task.owner && (
@@ -172,7 +209,10 @@ export function TasksView({ focus }: { focus?: string }) {
 
   const openCount = tasks.filter((t) => !t.done).length;
   const doneCount = tasks.length - openCount;
-  const inShow = useMemo(() => filterTasks(tasks, { show, category: "all", query: "" }), [tasks, show]);
+  // kind counts follow the Show filter and the text, so they add up to what's listed
+  const inShow = useMemo(() => filterTasks(tasks, { show, category: "all", query }), [tasks, show, query]);
+  // the same kinds in every view (those the list has at all), so the control keeps its shape
+  const kinds = useMemo(() => CATEGORIES.filter((c) => tasks.some((t) => t.category === c.id)), [tasks]);
   const shown = useMemo(() => filterTasks(tasks, { show, category, query }), [tasks, show, category, query]);
   const groups = useMemo(() => groupTasks(shown), [shown]);
   const counts = useMemo(() => {
@@ -240,7 +280,8 @@ export function TasksView({ focus }: { focus?: string }) {
             </EmptyState>
           ) : (
             <>
-              <div className="mt-4 flex flex-wrap items-center gap-2">
+              {/* status and text on one row, kinds under them: nothing jumps between views */}
+              <div className="mt-4 flex items-center gap-2">
                 <Segmented<TaskShow>
                   label="Show"
                   size="sm"
@@ -252,6 +293,21 @@ export function TasksView({ focus }: { focus?: string }) {
                     { value: "all", label: "All" },
                   ]}
                 />
+                <div className="relative ml-auto w-48">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Filter…"
+                    aria-label="Filter tasks"
+                    dir="auto"
+                    // the small field: as tall as the segments beside it
+                    className={clsx(inputSmallClass, "w-full pl-8")}
+                  />
+                </div>
+              </div>
+              {kinds.length > 1 && (
+                <div className="mt-2 flex">
                 {/* the same control as Open / Done / All: one selection style on the page */}
                 <Segmented<TaskCategory | "all">
                   label="Kind"
@@ -260,7 +316,7 @@ export function TasksView({ focus }: { focus?: string }) {
                   onChange={setCategory}
                   options={[
                     { value: "all", label: "All kinds" },
-                    ...CATEGORIES.filter((c) => counts.get(c.id) || category === c.id).map((c) => ({
+                    ...kinds.map((c) => ({
                       value: c.id,
                       label: (
                         <span className="inline-flex items-center gap-1 [&>svg]:size-3">
@@ -272,19 +328,8 @@ export function TasksView({ focus }: { focus?: string }) {
                     })),
                   ]}
                 />
-                {/* next to the other filters, by the list it filters */}
-                <div className="relative ml-auto w-48">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-                  <input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Filter…"
-                    aria-label="Filter tasks"
-                    dir="auto"
-                    className={clsx(inputClass, "h-7 pl-8 text-[12.5px]")}
-                  />
                 </div>
-              </div>
+              )}
 
               {groups.length === 0 ? (
                 <div className="py-10 text-center text-[13px] text-muted">
@@ -320,7 +365,11 @@ export function TasksView({ focus }: { focus?: string }) {
                       </h2>
                       <ul className="divide-y divide-line">
                         {g.tasks.map((t) => (
-                          <TaskRow key={t.id} task={t} flash={t.id === revealing} onEdit={() => setEditing(t)} onDelete={() => void useTasks.getState().remove(t.id)} />
+                          <TaskRow key={t.id} task={t} flash={t.id === revealing} onEdit={() => setEditing(t)} leavesWhenDone={show === "open"}
+                            onDelete={() => {
+                              focusAfterLeaving(document.querySelector(`[data-task-id="${t.id}"]`));
+                              void useTasks.getState().remove(t.id);
+                            }} />
                         ))}
                       </ul>
                     </section>

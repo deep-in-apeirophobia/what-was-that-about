@@ -1352,6 +1352,17 @@ pub fn delete_task(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     Ok(())
 }
 
+/// Undo a delete: the task back exactly as it was.
+#[tauri::command]
+pub fn restore_task(state: State<'_, AppState>, task: Task) -> CmdResult<Task> {
+    state
+        .db
+        .lock()
+        .unwrap()
+        .restore_task(&task)
+        .map_err(anyhow_err)
+}
+
 // ------------------------------------------------------------------ search
 
 #[tauri::command]

@@ -1537,6 +1537,12 @@ export const handlers: Record<string, Handler> = {
     await sleep(80);
     tasks = tasks.filter((t) => t.id !== args.id);
   },
+  restore_task: async (args) => {
+    const t = args.task as Task;
+    await sleep(80);
+    tasks = [...tasks.filter((x) => x.id !== t.id), t];
+    return t;
+  },
 
   list_all_notes: async () => {
     await sleep(120);

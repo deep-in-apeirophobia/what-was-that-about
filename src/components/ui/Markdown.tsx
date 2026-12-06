@@ -5,6 +5,7 @@ import clsx from "clsx";
 import { linkifyCitations, parseCiteHref, type Citation } from "../../lib/citations";
 import { openExternal } from "../../lib/platform";
 import { toast } from "../../store/toasts";
+import { timePillClass } from "./misc";
 
 export interface MarkdownProps {
   content: string;
@@ -39,7 +40,7 @@ function MarkdownImpl({ content, className, onCite, renderCite, dir }: MarkdownP
               type="button"
               dir="ltr"
               onClick={() => onCite(cite)}
-              className="mx-0.5 inline-flex h-[18px] -translate-y-px items-center rounded-md bg-accent-soft px-1.5 align-middle text-[11px] font-semibold text-accent tabular-nums no-underline transition hover:brightness-95 dark:hover:brightness-125"
+              className={clsx(timePillClass, "mx-0.5 -translate-y-px align-middle")}
               title="Play this moment"
             >
               {renderCite ? renderCite(cite, children) : children}

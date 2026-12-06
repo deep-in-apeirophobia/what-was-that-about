@@ -169,6 +169,7 @@ export function TaskDialog({
           <Field label="Priority">
             {/* the regular size: about the height of the fields beside it */}
             <Segmented<TaskPriority>
+              fill
               label="Priority"
               value={f.priority}
               onChange={(priority) => set({ priority })}

@@ -13,7 +13,8 @@ interface TasksState {
   addFromRecording: (recordingId: string, texts: string[] | null) => Promise<number | undefined>;
   create: (fields: TaskFields, recordingId?: string | null, start?: number | null) => Promise<Task | undefined>;
   update: (id: string, fields: TaskFields) => Promise<Task | undefined>;
-  setDone: (id: string, done: boolean) => Promise<void>;
+  /** Ticks at once; true once saved (only that task is put back if saving fails). */
+  setDone: (id: string, done: boolean) => Promise<boolean>;
   /** Gone at once with an "Undo" toast, like a note; put back if deleting fails. */
   remove: (id: string) => Promise<void>;
 }
@@ -53,11 +54,13 @@ export const useTasks = create<TasksState>((set, get) => ({
   },
 
   setDone: async (id, done) => {
-    const before = get().tasks;
-    // tick at once; put it back if saving fails
-    set({ tasks: before.map((t) => (t.id === id ? { ...t, done, doneAt: done ? new Date().toISOString() : null } : t)) });
+    const prev = get().tasks.find((t) => t.id === id);
+    if (!prev) return false;
+    // tick at once; if saving fails, put back only this task (others may have changed meanwhile)
+    set({ tasks: put(get().tasks, { ...prev, done, doneAt: done ? new Date().toISOString() : null }) });
     const t = await attempt("Couldn't update the task", () => api.setTaskDone(id, done));
-    set({ tasks: t ? put(get().tasks, t) : before });
+    set({ tasks: put(get().tasks, t ?? prev) });
+    return !!t;
   },
 
   remove: async (id) => {
@@ -73,9 +76,8 @@ export const useTasks = create<TasksState>((set, get) => ({
   },
 }));
 
-/** Undo a delete: add the task again (it gets a new id), done if it was. */
+/** Undo a delete: the same task back (id, spoken deadline, source), not a copy. */
 async function restore(t: Task): Promise<void> {
-  const { title, details, category, priority, due, owner } = t;
-  const again = await useTasks.getState().create({ title, details, category, priority, due, owner }, t.recordingId, t.start);
-  if (again && t.done) await useTasks.getState().setDone(again.id, true);
+  const back = await attempt("Couldn't restore the task", () => api.restoreTask(t));
+  if (back) useTasks.setState({ tasks: put(useTasks.getState().tasks, back) });
 }

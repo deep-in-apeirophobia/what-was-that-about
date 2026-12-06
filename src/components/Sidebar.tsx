@@ -83,7 +83,10 @@ function TasksEntry({ collapsed, active, urgent, overdue, open }: { collapsed: b
     return (
       <RailButton icon={<ListTodo />} label="Tasks" current={active} onClick={() => navigate({ name: "tasks" })} aria-current={active ? "page" : undefined} aria-label={label} title={label}>
         {urgent > 0 && (
-          <span className={clsx("absolute top-1.5 right-2 size-2 rounded-full ring-2 ring-sunken", tone === "danger" ? "bg-danger" : "bg-warn")} aria-hidden />
+          <span
+            className={clsx("absolute top-1.5 right-2 size-2 rounded-full ring-2", active ? "ring-accent-soft" : "ring-sunken", tone === "danger" ? "bg-danger" : "bg-warn")}
+            aria-hidden
+          />
         )}
       </RailButton>
     );
@@ -288,7 +291,10 @@ function RecentMenu() {
           // On a recording page the open recording lives in this menu, so the button carries the "you are here" tint.
           <RailButton {...p} icon={<History />} label="Recent" current={!!currentId} aria-label={label} title={label}>
             {/* something is transcribing: the dot the Settings button uses while a model installs, ringed so it shows on the tint */}
-            {running && <span className="absolute top-1.5 right-2 size-2 animate-pulse rounded-full bg-accent ring-2 ring-sunken" aria-hidden />}
+            {/* ringed in the button's own colour: the tint when current */}
+            {running && (
+              <span className={clsx("absolute top-1.5 right-2 size-2 animate-pulse rounded-full bg-accent ring-2", currentId ? "ring-accent-soft" : "ring-sunken")} aria-hidden />
+            )}
           </RailButton>
         )}
       />
@@ -518,7 +524,7 @@ export function Sidebar() {
           {(needsSetup || installing) && collapsed && (
             <span
               aria-hidden
-              className={clsx("absolute top-1 right-1.5 size-2 rounded-full ring-2 ring-sunken", installing ? "animate-pulse bg-accent" : "bg-warn")}
+              className={clsx("absolute top-1 right-1.5 size-2 rounded-full ring-2", inSettings ? "ring-accent-soft" : "ring-sunken", installing ? "animate-pulse bg-accent" : "bg-warn")}
             />
           )}
         </button>
