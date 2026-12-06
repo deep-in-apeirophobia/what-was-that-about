@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import clsx from "clsx";
-import { Check, ListPlus, Plus, Sparkles, User } from "lucide-react";
+import { Check, ChevronRight, ListPlus, Plus, Sparkles, User } from "lucide-react";
 import { formatTime, pluralize } from "../../lib/format";
 import { findActiveIndex } from "../../lib/segments";
 import { addedKeys, categoryLabel, itemKey } from "../../lib/tasks";
@@ -142,7 +142,7 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                     </button>
                   )}
                   <DueChip due={it.due} dueText={it.dueText} />
-                  <span>{[categoryLabel(it.category), it.priority !== "medium" && `${it.priority === "high" ? "High" : "Low"} priority`].filter(Boolean).join(" · ")}</span>
+                  <span>{[categoryLabel(it.category), it.priority !== "medium" && (it.priority === "high" ? "High" : "Low")].filter(Boolean).join(" · ")}</span>
                   {it.owner && (
                     // the same owner mark as on the Tasks page
                     <span className="inline-flex items-center gap-1" title="Who should do it">
@@ -157,10 +157,12 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                 <button
                   type="button"
                   onClick={() => goToTasks(taskFor(it.text)?.id)}
-                  title="On your task list: show it on Tasks"
-                  className="flex h-7 shrink-0 items-center rounded-md px-1.5 text-[12px] font-medium text-muted hover:bg-hover hover:text-fg"
+                  title="It's on your task list: show it there"
+                  className="flex h-7 shrink-0 items-center gap-0.5 rounded-md ps-1.5 pe-1 text-[12px] font-medium text-accent hover:bg-accent-soft"
                 >
-                  Added
+                  {/* a verb and a chevron: it goes somewhere (it's already added) */}
+                  View task
+                  <ChevronRight className="size-3.5" />
                 </button>
               ) : (
                 <IconButton label="Add to tasks" size="sm" disabled={busy != null} onClick={() => void add([it.text], it.text)}>

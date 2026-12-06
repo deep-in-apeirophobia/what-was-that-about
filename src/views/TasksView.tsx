@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { CalendarPlus, Check, Ellipsis, FileAudio, ListTodo, Pencil, Plus, Search, Trash2, User } from "lucide-react";
 import { formatTime } from "../lib/format";
-import { CATEGORIES, PRIORITIES, addDays, filterTasks, groupTasks, isoDay, type TaskShow } from "../lib/tasks";
+import { CATEGORIES, PRIORITIES, addDays, filterTasks, groupTasks, type TaskShow } from "../lib/tasks";
 import { detectDirection } from "../lib/text";
 import type { Task, TaskCategory, TaskFields } from "../lib/types";
 import { useApp } from "../store/app";
 import { useLibrary } from "../store/library";
 import { useTasks } from "../store/tasks";
+import { useToday } from "../store/today";
 import { toast } from "../store/toasts";
 import { Button, IconButton } from "../components/ui/Button";
 import { Menu, type MenuEntry } from "../components/ui/Menu";
@@ -23,7 +24,7 @@ const fieldsOf = (t: Task): TaskFields => ({
   owner: t.owner,
 });
 
-/** The checkbox to move to when a row leaves the list (ticked in Open, or deleted): the
+/** The checkbox to move to when a row leaves the list (ticked or reopened, or deleted): the
  *  next one, else the one before, else the Show filter's current choice. */
 function focusAfterLeaving(row: HTMLElement | null): void {
   const boxes = Array.from(document.querySelectorAll<HTMLElement>("[data-task-id] button[role=checkbox]"));
@@ -40,28 +41,37 @@ function TaskRow({
   task,
   onEdit,
   onDelete,
-  leavesWhenDone,
+  onMoved,
+  leavesWhenToggled,
   flash,
 }: {
   task: Task;
-  onEdit: () => void;
+  /** `"due"`: open the dialog on the Due field (from a date chip). */
+  onEdit: (focus?: "due") => void;
   onDelete: () => void;
-  /** Ticking it removes the row (the Open view). */
-  leavesWhenDone: boolean;
+  /** Its date changed: the row may have moved to another group. */
+  onMoved: (t: Task) => void;
+  /** Ticking or reopening it removes the row (the Open and Done views). */
+  leavesWhenToggled: boolean;
   flash?: boolean;
 }) {
   const openRecording = useApp((s) => s.openRecording);
   const inLibrary = useLibrary((s) => !!task.recordingId && s.recordings.some((r) => r.id === task.recordingId));
   const { setDone, update } = useTasks.getState();
-  const reschedule = (due: string | null) => void update(task.id, { ...fieldsOf(task), due });
-  const today = isoDay();
-  const items: MenuEntry[] = [
-    { key: "edit", label: "Edit…", icon: <Pencil />, onSelect: onEdit },
-    { heading: "Due" },
+  // a new date can move the row to another group: show it there
+  const reschedule = (due: string | null) => void update(task.id, { ...fieldsOf(task), due }).then((t) => t && onMoved(t));
+  const today = useToday((s) => s.day);
+  const dueChoices = (withNone: boolean): MenuEntry[] => [
     { key: "today", label: "Today", checked: task.due === today, onSelect: () => reschedule(today) },
     { key: "tomorrow", label: "Tomorrow", checked: task.due === addDays(today, 1), onSelect: () => reschedule(addDays(today, 1)) },
     { key: "week", label: "In a week", checked: task.due === addDays(today, 7), onSelect: () => reschedule(addDays(today, 7)) },
-    ...(task.due ? [{ key: "nodate", label: "No deadline", onSelect: () => reschedule(null) }] : []),
+    // a choice like the others (so it lines up), checked when there's no date
+    ...(withNone ? [{ key: "nodate", label: "No due date", checked: !task.due, onSelect: () => reschedule(null) }] : []),
+  ];
+  const items: MenuEntry[] = [
+    { key: "edit", label: "Edit…", icon: <Pencil />, onSelect: () => onEdit() },
+    { heading: "Due date" },
+    ...dueChoices(true),
     { heading: "Priority" },
     ...PRIORITIES.map((p) => ({
       key: `p-${p.id}`,
@@ -83,11 +93,12 @@ function TaskRow({
         aria-label={task.done ? `Mark “${task.title}” as not done` : `Mark “${task.title}” as done`}
         onClick={(e) => {
           const row = e.currentTarget.closest<HTMLElement>("li");
-          const leaving = !task.done && leavesWhenDone;
-          if (leaving) focusAfterLeaving(row);
+          // in Open a ticked row leaves, in Done a reopened one does: keep the keyboard's place
+          if (leavesWhenToggled) focusAfterLeaving(row);
           void setDone(task.id, !task.done).then((ok) => {
-            // only when the row leaves (otherwise it's in view), only once saved, and named
-            if (ok && leaving) toast.success("Marked done", task.title, { label: "Undo", onClick: () => void setDone(task.id, false) });
+            // only when a done row leaves (otherwise it's in view), only once saved, and named
+            if (ok && leavesWhenToggled && !task.done)
+              toast.success("Marked done", task.title, { label: "Undo", onClick: () => void setDone(task.id, false) });
           });
         }}
         className="group/check -m-[3px] flex size-6 shrink-0 items-center justify-center rounded-full"
@@ -104,7 +115,7 @@ function TaskRow({
       <div className="min-w-0 flex-1" dir={detectDirection(task.title)}>
         <button
           type="button"
-          onClick={onEdit}
+          onClick={() => onEdit()}
           dir="auto"
           className={clsx("block max-w-full text-start text-[13.5px] leading-snug hover:underline", task.done ? "text-faint line-through" : "font-medium")}
         >
@@ -116,13 +127,27 @@ function TaskRow({
           </p>
         )}
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-faint">
-          <DueChip due={task.due} dueText={task.dueText} done={task.done} onClick={onEdit} />
+          <DueChip due={task.due} dueText={task.dueText} done={task.done} onClick={() => onEdit("due")} />
           {!task.due && !task.dueText && !task.done && (
-            // a typed task has no date: one click to give it one
-            <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-muted hover:bg-hover hover:text-fg">
-              <CalendarPlus className="size-3" />
-              Add date
-            </button>
+            // a typed task has no date: the quick choices, or the dialog on its Due field
+            <Menu
+              items={[
+                { heading: "Due date" },
+                ...dueChoices(false),
+                "separator",
+                { key: "pick", label: "Pick a date…", icon: <CalendarPlus />, onSelect: () => onEdit("due") },
+              ]}
+              trigger={(p) => (
+                <button
+                  {...p}
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-muted hover:bg-hover hover:text-fg"
+                >
+                  <CalendarPlus className="size-3" />
+                  Add due date
+                </button>
+              )}
+            />
           )}
           <CategoryBadge category={task.category} />
           {!task.done && <PriorityBadge priority={task.priority} />}
@@ -206,15 +231,20 @@ export function TasksView({ focus }: { focus?: string }) {
   const [category, setCategory] = useState<TaskCategory | "all">("all");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<Task | null>(null);
+  const [editFocus, setEditFocus] = useState<"due" | undefined>();
+  const today = useToday((s) => s.day);
 
-  const openCount = tasks.filter((t) => !t.done).length;
-  const doneCount = tasks.length - openCount;
+  // the Show counts follow the text filter too, like the kind counts: they match what's listed
+  const matching = useMemo(() => filterTasks(tasks, { show: "all", category, query }), [tasks, category, query]);
+  const openCount = matching.filter((t) => !t.done).length;
+  const doneCount = matching.length - openCount;
   // kind counts follow the Show filter and the text, so they add up to what's listed
   const inShow = useMemo(() => filterTasks(tasks, { show, category: "all", query }), [tasks, show, query]);
   // the same kinds in every view (those the list has at all), so the control keeps its shape
   const kinds = useMemo(() => CATEGORIES.filter((c) => tasks.some((t) => t.category === c.id)), [tasks]);
   const shown = useMemo(() => filterTasks(tasks, { show, category, query }), [tasks, show, category, query]);
-  const groups = useMemo(() => groupTasks(shown), [shown]);
+  // regrouped when the day changes (Today becomes Overdue at midnight)
+  const groups = useMemo(() => groupTasks(shown, today), [shown, today]);
   const counts = useMemo(() => {
     const c = new Map<TaskCategory, number>();
     for (const t of inShow) c.set(t.category, (c.get(t.category) ?? 0) + 1);
@@ -226,14 +256,21 @@ export function TasksView({ focus }: { focus?: string }) {
   // Show one task (a new one, or one picked in Search): clear any filter that hides it,
   // scroll to it and tint it for a moment.
   const [revealing, setRevealing] = useState<string | null>(null);
-  const reveal = (t: Task) => {
+  // `keepFocus`: it moved under the keyboard (rescheduled from its menu), so focus goes with it
+  const [focusRevealed, setFocusRevealed] = useState(false);
+  const reveal = (t: Task, keepFocus = false) => {
     if (!filterTasks([t], { show, category, query }).length) {
       setShow(t.done ? "done" : "open");
       setCategory("all");
       setQuery("");
     }
     setRevealing(t.id);
+    setFocusRevealed(keepFocus);
   };
+  // a chosen kind that's gone (its last task deleted) or no longer shown mustn't keep filtering
+  useEffect(() => {
+    if (category !== "all" && (kinds.length < 2 || !kinds.some((k) => k.id === category))) setCategory("all");
+  }, [category, kinds]);
   useEffect(() => {
     const t = focus ? tasks.find((x) => x.id === focus) : undefined;
     if (t) reveal(t);
@@ -241,7 +278,11 @@ export function TasksView({ focus }: { focus?: string }) {
   }, [focus, loaded]);
   useEffect(() => {
     if (!revealing) return;
-    requestAnimationFrame(() => document.querySelector(`[data-task-id="${revealing}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(`[data-task-id="${revealing}"]`);
+      row?.scrollIntoView({ block: "center", behavior: "smooth" });
+      if (focusRevealed) row?.querySelector<HTMLElement>('button[aria-label="Task actions"]')?.focus({ preventScroll: true });
+    });
     const t = setTimeout(() => setRevealing(null), 1600);
     return () => clearTimeout(t);
   }, [revealing]);
@@ -271,12 +312,12 @@ export function TasksView({ focus }: { focus?: string }) {
             </div>
           ) : tasks.length === 0 ? (
             <EmptyState icon={<ListTodo />} title="No tasks yet" className="pt-14">
-              Analyze a recording and its action items (homework, readings, deadlines, follow-ups) show up in its{" "}
-              <b className="font-medium text-fg">Summary</b>, ready to add here. To add them without asking, turn on{" "}
+              Homework, readings and other action items from a recording's <b className="font-medium text-fg">Summary</b> land
+              here. Add them there after analyzing a recording, or turn on{" "}
               <button type="button" className="text-accent hover:underline" onClick={() => navigate({ name: "settings" })}>
                 Add action items to Tasks
               </button>{" "}
-              in Settings.
+              in Settings. You can also type one above.
             </EmptyState>
           ) : (
             <>
@@ -319,10 +360,12 @@ export function TasksView({ focus }: { focus?: string }) {
                     ...kinds.map((c) => ({
                       value: c.id,
                       label: (
-                        <span className="inline-flex items-center gap-1 [&>svg]:size-3">
+                        <span className={clsx("inline-flex items-center gap-1 [&>svg]:size-3", !counts.get(c.id) && category !== c.id && "opacity-60")}>
                           {CATEGORY_ICONS[c.id]}
                           {c.plural}
-                          <span className="font-normal tabular-nums text-faint">{counts.get(c.id) ?? 0}</span>
+                          {/* counts in the label's own colour, like "Open 4" (faint fell under 4.5:1 on the
+                              chosen segment in dark); a kind with none here is dimmed but stays choosable */}
+                          <span className="font-normal tabular-nums">{counts.get(c.id) ?? 0}</span>
                         </span>
                       ),
                     })),
@@ -365,7 +408,12 @@ export function TasksView({ focus }: { focus?: string }) {
                       </h2>
                       <ul className="divide-y divide-line">
                         {g.tasks.map((t) => (
-                          <TaskRow key={t.id} task={t} flash={t.id === revealing} onEdit={() => setEditing(t)} leavesWhenDone={show === "open"}
+                          <TaskRow key={t.id} task={t} flash={t.id === revealing} onEdit={(focus) => {
+                              setEditFocus(focus);
+                              setEditing(t);
+                            }}
+                            onMoved={(moved) => reveal(moved, true)}
+                            leavesWhenToggled={show !== "all"}
                             onDelete={() => {
                               focusAfterLeaving(document.querySelector(`[data-task-id="${t.id}"]`));
                               void useTasks.getState().remove(t.id);
@@ -393,9 +441,15 @@ export function TasksView({ focus }: { focus?: string }) {
             <span dir="auto">From {editing.recordingTitle}</span>
           ) : undefined
         }
+        focus={editFocus}
         onClose={() => setEditing(null)}
         onSave={async (f) => {
-          if (editing && (await useTasks.getState().update(editing.id, f))) setEditing(null);
+          const saved = editing && (await useTasks.getState().update(editing.id, f));
+          if (saved) {
+            setEditing(null);
+            // a new date may have moved it to another group: show it there
+            if (saved.due !== editing.due) reveal(saved);
+          }
         }}
       />
     </div>

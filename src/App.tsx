@@ -10,6 +10,7 @@ import { RecordingView } from "./views/RecordingView";
 import { TopicsView } from "./views/TopicsView";
 import { NotesView } from "./views/NotesView";
 import { TasksView } from "./views/TasksView";
+import { useTodayClock } from "./store/today";
 import { AskLibraryView } from "./views/AskLibraryView";
 import { ModelsView } from "./views/ModelsView";
 import { SettingsView } from "./views/SettingsView";
@@ -54,6 +55,7 @@ export default function App() {
   useNarrowWindow();
   useFileDrop();
   useGlobalShortcuts();
+  useTodayClock();
 
   // the sidebar opened over a narrow window: the page behind it can't be reached, by pointer or Tab
   const sidebarOver = useApp((s) => s.narrow && s.narrowSidebarOpen);

@@ -138,7 +138,9 @@ const GROUP_TITLES: Record<TaskGroupId, string> = {
   today: "Today",
   week: "Next 7 days",
   later: "Later",
-  none: "No deadline",
+  // "due date" everywhere (Due, Add due date, No due date): one word for one idea; and a task
+  // can have a deadline in words without a date
+  none: "No due date",
   done: "Done",
 };
 

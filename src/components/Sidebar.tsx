@@ -10,6 +10,7 @@ import { hasReadyModel, useModels } from "../store/models";
 import { useUpdates } from "../store/updates";
 import { useTasks } from "../store/tasks";
 import { overdueCount, urgentCount } from "../lib/tasks";
+import { useToday } from "../store/today";
 import { IconButton } from "./ui/Button";
 import { Kbd } from "./ui/misc";
 import { Menu } from "./ui/Menu";
@@ -293,7 +294,8 @@ function RecentMenu() {
             {/* something is transcribing: the dot the Settings button uses while a model installs, ringed so it shows on the tint */}
             {/* ringed in the button's own colour: the tint when current */}
             {running && (
-              <span className={clsx("absolute top-1.5 right-2 size-2 animate-pulse rounded-full bg-accent ring-2", currentId ? "ring-accent-soft" : "ring-sunken")} aria-hidden />
+              // smaller than the Tasks dot just above: "working" is quieter than "due"
+              <span className={clsx("absolute top-2 right-2.5 size-1.5 animate-pulse rounded-full bg-accent ring-2", currentId ? "ring-accent-soft" : "ring-sunken")} aria-hidden />
             )}
           </RailButton>
         )}
@@ -409,8 +411,9 @@ export function Sidebar() {
   const installing = useModels((s) => Object.keys(s.progress).length > 0);
   // shown on every page, the Library's banner included, so the footer doesn't change as you move around
   const needsSetup = modelsLoaded && !hasReadyModel(models);
-  const urgent = useTasks((s) => urgentCount(s.tasks));
-  const overdue = useTasks((s) => overdueCount(s.tasks));
+  const today = useToday((s) => s.day);
+  const urgent = useTasks((s) => urgentCount(s.tasks, today));
+  const overdue = useTasks((s) => overdueCount(s.tasks, today));
   const openTasks = useTasks((s) => s.tasks.filter((t) => !t.done).length);
 
   // collapsed, the dot's meaning is in the button's own name and tooltip
