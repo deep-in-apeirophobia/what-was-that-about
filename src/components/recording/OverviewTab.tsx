@@ -15,7 +15,7 @@ import { usePlayer } from "../../store/player";
 import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { Markdown } from "../ui/Markdown";
-import { timePillClass } from "../ui/misc";
+import { Spinner, timePillClass } from "../ui/misc";
 import { NoKeyCta, PanelSection } from "./AiCta";
 import { seekToSegment } from "./actions";
 import { AnalyzeButton, shouldFixFirst } from "./AnalyzeButton";
@@ -109,8 +109,9 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
       title="Action items"
       action={
         missing.length > 1 ? (
+          // "all" only when none is added yet: otherwise say how many it adds
           <Button size="sm" variant="ghost" icon={<ListPlus className="size-3.5" />} loading={busy === "all"} onClick={() => void add(null, "all")}>
-            Add all to tasks
+            {missing.length === items.length ? "Add all to tasks" : `Add the other ${missing.length}`}
           </Button>
         ) : missing.length === 0 ? (
           <Button size="sm" variant="ghost" icon={<Check className="size-3.5" />} onClick={() => goToTasks()}>
@@ -169,12 +170,14 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                 // a worded action, like "View task" beside it
                 <button
                   type="button"
-                  disabled={busy != null}
+                  // only this one waits (with a spinner); the others stay as they are
+                  disabled={busy === it.text || busy === "all"}
+                  aria-busy={busy === it.text}
                   onClick={() => void add([it.text], it.text)}
                   title="Add to your task list"
                   className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-accent hover:bg-accent-soft disabled:opacity-50"
                 >
-                  <Plus className="size-3.5" />
+                  {busy === it.text ? <Spinner className="size-3.5" /> : <Plus className="size-3.5" />}
                   Add
                 </button>
               )}

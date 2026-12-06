@@ -2,6 +2,7 @@
 // Dates are local calendar days written as YYYY-MM-DD.
 
 import type { ActionItem, Task, TaskCategory, TaskPriority } from "./types";
+import { normalizeForMatch } from "./text";
 
 export const CATEGORIES: { id: TaskCategory; label: string; plural: string }[] = [
   { id: "assignment", label: "Assignment", plural: "Assignments" },
@@ -168,14 +169,18 @@ export interface TaskFilter {
   query: string;
 }
 
+/** The filter's text matches the way the Library's does: Arabic and Persian letter and digit
+ *  forms count as the same (ي/ی, ك/ک, ۳/3…), and case doesn't matter. */
 export function filterTasks(tasks: readonly Task[], f: TaskFilter): Task[] {
-  const q = f.query.trim().toLowerCase();
+  const q = normalizeForMatch(f.query.trim()).toLowerCase();
   return tasks.filter(
     (t) =>
       (f.show === "all" || (f.show === "done") === t.done) &&
       (f.category === "all" || t.category === f.category) &&
       (!q ||
-        [t.title, t.details, t.owner ?? "", t.recordingTitle ?? "", t.dueText ?? ""].some((s) => s.toLowerCase().includes(q))),
+        [t.title, t.details, t.owner ?? "", t.recordingTitle ?? "", t.dueText ?? ""].some((s) =>
+          normalizeForMatch(s).toLowerCase().includes(q),
+        )),
   );
 }
 

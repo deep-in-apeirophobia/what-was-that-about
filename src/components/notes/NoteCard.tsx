@@ -148,7 +148,9 @@ function ClampedBody({ note, oneLine }: { note: Note; oneLine?: boolean }) {
     <>
       <div
         ref={ref}
-        className={clsx("mt-1", !expanded && (oneLine ? "max-h-[1.75em] overflow-hidden" : "max-h-[7.5em] overflow-hidden"))}
+        // one line: a line clamp, which ends on a whole line (a height cut showed slivers of
+        // the next one under a heading or a list)
+        className={clsx("mt-1", !expanded && (oneLine ? "line-clamp-1" : "max-h-[7.5em] overflow-hidden"))}
         style={fade && !oneLine ? { maskImage: CLAMP_FADE, WebkitMaskImage: CLAMP_FADE } : undefined}
       >
         <NoteBody note={note} />

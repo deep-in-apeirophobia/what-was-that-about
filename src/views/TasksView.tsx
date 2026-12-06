@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
-import { CalendarPlus, Check, Ellipsis, FileAudio, ListTodo, Pencil, Plus, Search, Trash2, User } from "lucide-react";
+import { CalendarPlus, Check, ChevronDown, Ellipsis, FileAudio, ListTodo, Pencil, Plus, Search, Trash2, User } from "lucide-react";
 import { formatTime } from "../lib/format";
-import { CATEGORIES, PRIORITIES, addDays, filterTasks, groupTasks, type TaskShow } from "../lib/tasks";
+import { CATEGORIES, PRIORITIES, addDays, categoryLabel, filterTasks, formatDue, groupTasks, type TaskShow } from "../lib/tasks";
 import { detectDirection } from "../lib/text";
 import type { Task, TaskCategory, TaskFields } from "../lib/types";
 import { goToSettings, useApp } from "../store/app";
@@ -13,7 +13,7 @@ import { toast } from "../store/toasts";
 import { Button, IconButton } from "../components/ui/Button";
 import { Menu, type MenuEntry } from "../components/ui/Menu";
 import { EmptyState, Segmented, Spinner, inputClass, inputSmallClass } from "../components/ui/misc";
-import { CATEGORY_ICONS, CategoryBadge, DueChip, EMPTY_FIELDS, PriorityBadge, TaskDialog, dueChipParts } from "../components/tasks/TaskParts";
+import { CATEGORY_ICONS, DueChip, EMPTY_FIELDS, TaskDialog, dueChipParts } from "../components/tasks/TaskParts";
 
 const fieldsOf = (t: Task): TaskFields => ({
   title: t.title,
@@ -66,7 +66,7 @@ function TaskRow({
     { key: "tomorrow", label: "Tomorrow", checked: task.due === addDays(today, 1), onSelect: () => reschedule(addDays(today, 1)) },
     { key: "week", label: "In a week", checked: task.due === addDays(today, 7), onSelect: () => reschedule(addDays(today, 7)) },
     // a choice like the others (so it lines up), checked when there's no date
-    ...(withNone ? [{ key: "nodate", label: "No due date", checked: !task.due, onSelect: () => reschedule(null) }] : []),
+    ...(withNone ? [{ key: "nodate", label: "No due date", checked: false, onSelect: () => reschedule(null) }] : []),
   ];
   // the due date has one control, its chip; the ⋯ menu keeps the rest
   const items: MenuEntry[] = [
@@ -94,7 +94,11 @@ function TaskRow({
           const row = e.currentTarget.closest<HTMLElement>("li");
           // in Open a ticked row leaves, in Done a reopened one does: keep the keyboard's place
           if (leavesWhenToggled) focusAfterLeaving(row);
+          const fromKeyboard = e.detail === 0;
           void setDone(task.id, !task.done).then((ok) => {
+            // in All the row moves between groups (it's remounted): the keyboard follows it
+            if (ok && !leavesWhenToggled && fromKeyboard)
+              requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-task-id="${task.id}"] button[role=checkbox]`)?.focus());
             // only when the row leaves (otherwise it's in view), only once saved, and named;
             // either way: done in Open, reopened in Done
             if (ok && leavesWhenToggled)
@@ -137,7 +141,8 @@ function TaskRow({
                 { heading: "Due date" },
                 ...dueChoices(!!task.due),
                 "separator",
-                { key: "pick", label: "Pick a date…", icon: <CalendarPlus />, onSelect: () => onEdit("due") },
+                // the current date when it isn't one of the quick choices
+                { key: "pick", label: "Pick a date…", icon: <CalendarPlus />, hint: task.due ? formatDue(task.due, today) : undefined, onSelect: () => onEdit("due") },
               ]}
               trigger={(p) => {
                 if (!task.due && !task.dueText)
@@ -145,6 +150,7 @@ function TaskRow({
                     <button
                       {...p}
                       type="button"
+                      data-due-control
                       className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-muted hover:bg-hover hover:text-fg"
                     >
                       <CalendarPlus className="size-3" />
@@ -153,15 +159,30 @@ function TaskRow({
                   );
                 const chip = dueChipParts(task.due, task.dueText, false, today);
                 return (
-                  <button {...p} type="button" title={chip.title} className={clsx(chip.className, "hover:brightness-95 dark:hover:brightness-125")}>
+                  // a control, not a badge: a chevron, and a name that says what it does
+                  <button
+                    {...p}
+                    type="button"
+                    data-due-control
+                    title={chip.title}
+                    aria-label={`Change due date: ${chip.title}`}
+                    className={clsx(chip.className, "hover:brightness-95 dark:hover:brightness-125")}
+                  >
                     {chip.body}
+                    <ChevronDown className="!size-2.5 opacity-70" />
                   </button>
                 );
               }}
             />
           )}
-          <CategoryBadge category={task.category} />
-          {!task.done && <PriorityBadge priority={task.priority} />}
+          {/* kind and priority as plain text, as in the Summary: the date is the one pill, and the
+              one control, on the row */}
+          <span className="inline-flex items-center gap-1 [&>svg]:size-3">
+            {CATEGORY_ICONS[task.category]}
+            {[categoryLabel(task.category), !task.done && task.priority !== "medium" && (task.priority === "high" ? "High" : "Low")]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
           {task.owner && (
             <span className="inline-flex items-center gap-1" title="Who should do it">
               <User className="size-3 shrink-0" />
@@ -189,7 +210,8 @@ function TaskRow({
         align="end"
         items={items}
         trigger={(p) => (
-          <IconButton {...p} label="Task actions" size="sm" className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100">
+          // full strength: dimmed it fell under 3:1 against the card
+          <IconButton {...p} label="Task actions" size="sm">
             <Ellipsis className="size-4" />
           </IconButton>
         )}
@@ -266,16 +288,16 @@ export function TasksView({ focus }: { focus?: string }) {
   // Show one task (a new one, or one picked in Search): clear any filter that hides it,
   // scroll to it and tint it for a moment.
   const [revealing, setRevealing] = useState<string | null>(null);
-  // `keepFocus`: it moved under the keyboard (rescheduled from its menu), so focus goes with it
-  const [focusRevealed, setFocusRevealed] = useState(false);
-  const reveal = (t: Task, keepFocus = false) => {
-    if (!filterTasks([t], { show, category, query }).length) {
-      setShow(t.done ? "done" : "open");
-      setCategory("all");
-      setQuery("");
-    }
+  // `focusOn`: which of the row's controls gets focus (it moved under the keyboard, or was
+  // opened from Search or the Summary); none keeps focus where it is (quick add's input)
+  const [focusRevealed, setFocusRevealed] = useState<"due" | "row" | null>(null);
+  const reveal = (t: Task, focusOn: "due" | "row" | null = null) => {
+    // clear only the filters that hide it; the rest of the user's place stays
+    if (show !== "all" && (show === "done") !== t.done) setShow(t.done ? "done" : "open");
+    if (category !== "all" && category !== t.category) setCategory("all");
+    if (query.trim() && !filterTasks([t], { show: "all", category: "all", query }).length) setQuery("");
     setRevealing(t.id);
-    setFocusRevealed(keepFocus);
+    setFocusRevealed(focusOn);
   };
   // a chosen kind that's gone (its last task deleted) or no longer shown mustn't keep filtering
   useEffect(() => {
@@ -283,15 +305,23 @@ export function TasksView({ focus }: { focus?: string }) {
   }, [category, kinds]);
   useEffect(() => {
     const t = focus ? tasks.find((x) => x.id === focus) : undefined;
-    if (t) reveal(t);
+    // picked in Search or "View task": the keyboard goes there too
+    if (t) reveal(t, "row");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus, loaded]);
   useEffect(() => {
     if (!revealing) return;
     requestAnimationFrame(() => {
       const row = document.querySelector<HTMLElement>(`[data-task-id="${revealing}"]`);
-      row?.scrollIntoView({ block: "center", behavior: "smooth" });
-      if (focusRevealed) row?.querySelector<HTMLElement>('button[aria-label="Task actions"]')?.focus({ preventScroll: true });
+      // nearest: rescheduling a few in a row shouldn't drag the page about
+      row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      const target =
+        focusRevealed === "due"
+          ? row?.querySelector<HTMLElement>("[data-due-control]")
+          : focusRevealed === "row"
+            ? row?.querySelector<HTMLElement>("button[role=checkbox]")
+            : null;
+      target?.focus({ preventScroll: true });
     });
     const t = setTimeout(() => setRevealing(null), 1600);
     return () => clearTimeout(t);
@@ -315,7 +345,12 @@ export function TasksView({ focus }: { focus?: string }) {
         <div className="mx-auto max-w-3xl">
           <QuickAdd onAdded={reveal} />
           {error ? (
-            <div className="mt-4 rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">Couldn't load tasks: {error}</div>
+            <div className="mt-4 flex items-center gap-3 rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">
+              <span className="min-w-0 flex-1">Couldn't load tasks: {error}</span>
+              <Button size="sm" onClick={() => void useTasks.getState().load()}>
+                Try again
+              </Button>
+            </div>
           ) : !loaded ? (
             <div className="flex justify-center py-10">
               <Spinner />
@@ -407,7 +442,8 @@ export function TasksView({ focus }: { focus?: string }) {
                   {groups.map((g) => (
                     // no overflow-hidden: a row's ⋯ menu has to open past the card's edge
                     <section key={g.id} className="rounded-xl border border-line bg-surface shadow-card">
-                      <h2
+                      {/* in the Done view the one group's header would repeat "Done 1" from just above */}
+                      {show !== "done" && <h2
                         className={clsx(
                           "flex items-center gap-2 rounded-t-xl border-b border-line bg-sunken/50 px-4 py-2 text-[12.5px] font-semibold",
                           g.id === "overdue" ? "text-danger" : g.id === "today" ? "text-warn" : "text-muted",
@@ -415,14 +451,14 @@ export function TasksView({ focus }: { focus?: string }) {
                       >
                         {g.title}
                         <span className="font-normal text-faint">{g.tasks.length}</span>
-                      </h2>
+                      </h2>}
                       <ul className="divide-y divide-line">
                         {g.tasks.map((t) => (
                           <TaskRow key={t.id} task={t} flash={t.id === revealing} onEdit={(focus) => {
                               setEditFocus(focus);
                               setEditing(t);
                             }}
-                            onMoved={(moved) => reveal(moved, true)}
+                            onMoved={(moved) => reveal(moved, "due")}
                             leavesWhenToggled={show !== "all"}
                             onDelete={() => {
                               focusAfterLeaving(document.querySelector(`[data-task-id="${t.id}"]`));
@@ -459,7 +495,7 @@ export function TasksView({ focus }: { focus?: string }) {
             setEditing(null);
             // a new date may move it to another group, a new kind or wording may filter it out:
             // show it either way, with focus on its row (the dialog's opener may be gone)
-            reveal(saved, true);
+            reveal(saved, "row");
           }
         }}
       />

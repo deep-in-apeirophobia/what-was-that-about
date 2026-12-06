@@ -117,6 +117,9 @@ describe("grouping and filtering", () => {
     expect(titles("done", "all")).toEqual(["done old", "done new"]);
     expect(titles("open", "reading")).toEqual(["this week"]);
     expect(titles("all", "all", "sara")).toEqual(["this week"]);
+    // Arabic and Persian forms match each other, like the Library's search
+    const fa = [task("کتاب ۳ را بخوان"), task("other")];
+    expect(filterTasks(fa, { show: "all", category: "all", query: "كتاب 3" }).map((t) => t.title)).toEqual(["کتاب ۳ را بخوان"]);
     expect(urgentCount(tasks, TODAY)).toBe(2);
   });
 });
