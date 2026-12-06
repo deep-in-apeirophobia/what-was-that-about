@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import type { Task, TaskFields } from "../lib/types";
-import { attempt } from "./toasts";
+import { attempt, toast } from "./toasts";
 
 interface TasksState {
   tasks: Task[];
@@ -14,6 +14,7 @@ interface TasksState {
   create: (fields: TaskFields, recordingId?: string | null, start?: number | null) => Promise<Task | undefined>;
   update: (id: string, fields: TaskFields) => Promise<Task | undefined>;
   setDone: (id: string, done: boolean) => Promise<void>;
+  /** Gone at once with an "Undo" toast, like a note; put back if deleting fails. */
   remove: (id: string) => Promise<void>;
 }
 
@@ -60,7 +61,21 @@ export const useTasks = create<TasksState>((set, get) => ({
   },
 
   remove: async (id) => {
+    const prev = get().tasks.find((t) => t.id === id);
+    if (!prev) return;
+    set({ tasks: get().tasks.filter((t) => t.id !== id) });
     const ok = await attempt("Couldn't delete the task", () => api.deleteTask(id).then(() => true));
-    if (ok) set({ tasks: get().tasks.filter((t) => t.id !== id) });
+    if (!ok) {
+      set({ tasks: put(get().tasks, prev) });
+      return;
+    }
+    toast.success("Task deleted", prev.title, { label: "Undo", onClick: () => void restore(prev) });
   },
 }));
+
+/** Undo a delete: add the task again (it gets a new id), done if it was. */
+async function restore(t: Task): Promise<void> {
+  const { title, details, category, priority, due, owner } = t;
+  const again = await useTasks.getState().create({ title, details, category, priority, due, owner }, t.recordingId, t.start);
+  if (again && t.done) await useTasks.getState().setDone(again.id, true);
+}

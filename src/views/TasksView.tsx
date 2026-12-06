@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
-import { CalendarX, Check, Ellipsis, FileAudio, ListTodo, Pencil, Plus, Search, Trash2 } from "lucide-react";
-import { formatTime, pluralize } from "../lib/format";
+import { CalendarX, Check, Ellipsis, FileAudio, ListTodo, Pencil, Plus, Search, Trash2, User } from "lucide-react";
+import { formatTime } from "../lib/format";
 import { CATEGORIES, PRIORITIES, addDays, filterTasks, groupTasks, isoDay, type TaskShow } from "../lib/tasks";
 import { detectDirection } from "../lib/text";
 import type { Task, TaskCategory, TaskFields } from "../lib/types";
@@ -10,7 +10,6 @@ import { useLibrary } from "../store/library";
 import { useTasks } from "../store/tasks";
 import { toast } from "../store/toasts";
 import { Button, IconButton } from "../components/ui/Button";
-import { ConfirmDialog } from "../components/ui/Dialog";
 import { Menu, type MenuEntry } from "../components/ui/Menu";
 import { EmptyState, Segmented, Spinner, inputClass } from "../components/ui/misc";
 import { CATEGORY_ICONS, CategoryBadge, DueChip, EMPTY_FIELDS, PriorityBadge, TaskDialog } from "../components/tasks/TaskParts";
@@ -24,7 +23,7 @@ const fieldsOf = (t: Task): TaskFields => ({
   owner: t.owner,
 });
 
-function TaskRow({ task, onEdit, onDelete }: { task: Task; onEdit: () => void; onDelete: () => void }) {
+function TaskRow({ task, onEdit, onDelete, flash }: { task: Task; onEdit: () => void; onDelete: () => void; flash?: boolean }) {
   const openRecording = useApp((s) => s.openRecording);
   const inLibrary = useLibrary((s) => !!task.recordingId && s.recordings.some((r) => r.id === task.recordingId));
   const { setDone, update } = useTasks.getState();
@@ -45,22 +44,32 @@ function TaskRow({ task, onEdit, onDelete }: { task: Task; onEdit: () => void; o
       onSelect: () => void update(task.id, { ...fieldsOf(task), priority: p.id }),
     })),
     "separator",
+    // no confirmation: it goes with an Undo toast, like a note
     { key: "delete", label: "Delete task", icon: <Trash2 />, danger: true, onSelect: onDelete },
   ];
   return (
-    <li className="group flex items-start gap-3 px-4 py-3">
+    <li data-task-id={task.id} className={clsx("group flex items-start gap-3 px-4 py-3 transition-colors", flash && "bg-active-row")}>
+      {/* a 24px target around an 18px circle */}
       <button
         type="button"
         role="checkbox"
         aria-checked={task.done}
         aria-label={task.done ? `Mark “${task.title}” as not done` : `Mark “${task.title}” as done`}
-        onClick={() => void setDone(task.id, !task.done)}
-        className={clsx(
-          "mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full border transition-colors",
-          task.done ? "border-ok bg-ok text-white" : "border-line-strong hover:border-accent hover:bg-accent-soft",
-        )}
+        onClick={() => {
+          void setDone(task.id, !task.done);
+          // in the Open view a ticked row leaves, so say so and offer the way back
+          if (!task.done) toast.success("Marked done", undefined, { label: "Undo", onClick: () => void setDone(task.id, false) });
+        }}
+        className="group/check -m-[3px] flex size-6 shrink-0 items-center justify-center rounded-full"
       >
-        {task.done && <Check className="size-3" strokeWidth={3} />}
+        <span
+          className={clsx(
+            "flex size-[18px] items-center justify-center rounded-full border-[1.5px] transition-colors",
+            task.done ? "border-ok bg-ok text-white" : "border-faint group-hover/check:border-accent group-hover/check:bg-accent-soft",
+          )}
+        >
+          {task.done && <Check className="size-3" strokeWidth={3} />}
+        </span>
       </button>
       <div className="min-w-0 flex-1" dir={detectDirection(task.title)}>
         <button
@@ -81,8 +90,9 @@ function TaskRow({ task, onEdit, onDelete }: { task: Task; onEdit: () => void; o
           <CategoryBadge category={task.category} />
           {!task.done && <PriorityBadge priority={task.priority} />}
           {task.owner && (
-            <span dir="auto" title="Who should do it">
-              · {task.owner}
+            <span className="inline-flex items-center gap-1" title="Who should do it">
+              <User className="size-3 shrink-0" />
+              <span dir="auto">{task.owner}</span>
             </span>
           )}
           {task.recordingTitle && (
@@ -115,7 +125,7 @@ function TaskRow({ task, onEdit, onDelete }: { task: Task; onEdit: () => void; o
   );
 }
 
-function QuickAdd() {
+function QuickAdd({ onAdded }: { onAdded: (t: Task) => void }) {
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const add = async () => {
@@ -124,7 +134,10 @@ function QuickAdd() {
     setBusy(true);
     const created = await useTasks.getState().create({ ...EMPTY_FIELDS, title: t });
     setBusy(false);
-    if (created) setTitle("");
+    if (created) {
+      setTitle("");
+      onAdded(created);
+    }
   };
   return (
     <form
@@ -149,14 +162,13 @@ function QuickAdd() {
   );
 }
 
-export function TasksView() {
+export function TasksView({ focus }: { focus?: string }) {
   const { tasks, loaded, error } = useTasks();
   const navigate = useApp((s) => s.navigate);
   const [show, setShow] = useState<TaskShow>("open");
   const [category, setCategory] = useState<TaskCategory | "all">("all");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<Task | null>(null);
-  const [deleting, setDeleting] = useState<Task | null>(null);
 
   const openCount = tasks.filter((t) => !t.done).length;
   const doneCount = tasks.length - openCount;
@@ -171,6 +183,34 @@ export function TasksView() {
 
   const editingFields = useMemo(() => (editing ? fieldsOf(editing) : EMPTY_FIELDS), [editing]);
 
+  // Show one task (a new one, or one picked in Search): clear any filter that hides it,
+  // scroll to it and tint it for a moment.
+  const [revealing, setRevealing] = useState<string | null>(null);
+  const reveal = (t: Task) => {
+    if (!filterTasks([t], { show, category, query }).length) {
+      setShow(t.done ? "done" : "open");
+      setCategory("all");
+      setQuery("");
+    }
+    setRevealing(t.id);
+  };
+  useEffect(() => {
+    const t = focus ? tasks.find((x) => x.id === focus) : undefined;
+    if (t) reveal(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus, loaded]);
+  useEffect(() => {
+    if (!revealing) return;
+    requestAnimationFrame(() => document.querySelector(`[data-task-id="${revealing}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    const t = setTimeout(() => setRevealing(null), 1600);
+    return () => clearTimeout(t);
+  }, [revealing]);
+  const filtered = category !== "all" || !!query.trim();
+  const clearFilters = () => {
+    setCategory("all");
+    setQuery("");
+  };
+
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-3 border-b border-line px-6 py-3.5">
@@ -178,24 +218,11 @@ export function TasksView() {
           <h1 className="text-[17px] font-semibold">Tasks</h1>
           <p className="text-[12.5px] text-muted">Assignments, readings and follow-ups from your recordings, and anything you add yourself.</p>
         </div>
-        {tasks.length > 0 && (
-          <div className="relative w-64">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter tasks…"
-              aria-label="Filter tasks"
-              dir="auto"
-              className={clsx(inputClass, "pl-8")}
-            />
-          </div>
-        )}
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-6">
         <div className="mx-auto max-w-3xl">
-          <QuickAdd />
+          <QuickAdd onAdded={reveal} />
           {error ? (
             <div className="mt-4 rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">Couldn't load tasks: {error}</div>
           ) : !loaded ? (
@@ -225,35 +252,54 @@ export function TasksView() {
                     { value: "all", label: "All" },
                   ]}
                 />
-                <div role="radiogroup" aria-label="Kind" className="flex flex-wrap gap-1">
-                  {[{ id: "all" as const, plural: "All kinds" }, ...CATEGORIES.filter((c) => counts.get(c.id) || category === c.id)].map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={category === c.id}
-                      onClick={() => setCategory(c.id)}
-                      className={clsx(
-                        "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[12px] transition-colors [&>svg]:size-3",
-                        category === c.id ? "border-accent bg-accent-soft text-accent" : "border-line text-muted hover:border-line-strong hover:text-fg",
-                      )}
-                    >
-                      {c.id !== "all" && CATEGORY_ICONS[c.id]}
-                      {c.plural}
-                      {c.id !== "all" && <span className="tabular-nums text-faint">{counts.get(c.id) ?? 0}</span>}
-                    </button>
-                  ))}
+                {/* the same control as Open / Done / All: one selection style on the page */}
+                <Segmented<TaskCategory | "all">
+                  label="Kind"
+                  size="sm"
+                  value={category}
+                  onChange={setCategory}
+                  options={[
+                    { value: "all", label: "All kinds" },
+                    ...CATEGORIES.filter((c) => counts.get(c.id) || category === c.id).map((c) => ({
+                      value: c.id,
+                      label: (
+                        <span className="inline-flex items-center gap-1 [&>svg]:size-3">
+                          {CATEGORY_ICONS[c.id]}
+                          {c.plural}
+                          <span className="font-normal tabular-nums text-faint">{counts.get(c.id) ?? 0}</span>
+                        </span>
+                      ),
+                    })),
+                  ]}
+                />
+                {/* next to the other filters, by the list it filters */}
+                <div className="relative ml-auto w-48">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Filter…"
+                    aria-label="Filter tasks"
+                    dir="auto"
+                    className={clsx(inputClass, "h-7 pl-8 text-[12.5px]")}
+                  />
                 </div>
               </div>
 
               {groups.length === 0 ? (
                 <div className="py-10 text-center text-[13px] text-muted">
-                  {query.trim() ? (
+                  {/* filtered empty isn't "all done": say which, and offer the way out */}
+                  {filtered ? (
                     <>
-                      No task matches “<span dir="auto">{query}</span>”.
+                      No {show === "all" ? "" : `${show} `}tasks match these filters.{" "}
+                      <button type="button" onClick={clearFilters} className="text-accent hover:underline">
+                        Clear filters
+                      </button>
                     </>
                   ) : show === "open" ? (
-                    "Nothing left to do here."
+                    "Nothing left to do."
+                  ) : show === "done" ? (
+                    "Nothing done yet."
                   ) : (
                     "No tasks here."
                   )}
@@ -261,10 +307,11 @@ export function TasksView() {
               ) : (
                 <div className="mt-4 space-y-4">
                   {groups.map((g) => (
-                    <section key={g.id} className="overflow-hidden rounded-xl border border-line bg-surface shadow-card">
+                    // no overflow-hidden: a row's ⋯ menu has to open past the card's edge
+                    <section key={g.id} className="rounded-xl border border-line bg-surface shadow-card">
                       <h2
                         className={clsx(
-                          "flex items-center gap-2 border-b border-line bg-sunken/50 px-4 py-2 text-[12.5px] font-semibold",
+                          "flex items-center gap-2 rounded-t-xl border-b border-line bg-sunken/50 px-4 py-2 text-[12.5px] font-semibold",
                           g.id === "overdue" ? "text-danger" : g.id === "today" ? "text-warn" : "text-muted",
                         )}
                       >
@@ -273,12 +320,11 @@ export function TasksView() {
                       </h2>
                       <ul className="divide-y divide-line">
                         {g.tasks.map((t) => (
-                          <TaskRow key={t.id} task={t} onEdit={() => setEditing(t)} onDelete={() => setDeleting(t)} />
+                          <TaskRow key={t.id} task={t} flash={t.id === revealing} onEdit={() => setEditing(t)} onDelete={() => void useTasks.getState().remove(t.id)} />
                         ))}
                       </ul>
                     </section>
                   ))}
-                  <p className="text-center text-[12px] text-faint">{pluralize(shown.length, "task")}</p>
                 </div>
               )}
             </>
@@ -301,19 +347,6 @@ export function TasksView() {
         onClose={() => setEditing(null)}
         onSave={async (f) => {
           if (editing && (await useTasks.getState().update(editing.id, f))) setEditing(null);
-        }}
-      />
-      <ConfirmDialog
-        open={!!deleting}
-        title="Delete task?"
-        message={<span dir="auto">“{deleting?.title}” will be removed from your task list.</span>}
-        confirmLabel="Delete"
-        danger
-        onCancel={() => setDeleting(null)}
-        onConfirm={() => {
-          const t = deleting;
-          setDeleting(null);
-          if (t) void useTasks.getState().remove(t.id).then(() => toast.success("Task deleted"));
         }}
       />
     </div>

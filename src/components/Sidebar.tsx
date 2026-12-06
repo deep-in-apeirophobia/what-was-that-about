@@ -9,7 +9,7 @@ import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
 import { useUpdates } from "../store/updates";
 import { useTasks } from "../store/tasks";
-import { urgentCount } from "../lib/tasks";
+import { overdueCount, urgentCount } from "../lib/tasks";
 import { IconButton } from "./ui/Button";
 import { Kbd } from "./ui/misc";
 import { Menu } from "./ui/Menu";
@@ -72,14 +72,19 @@ const RailButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButton
 
 /** Tasks: a place below Library and Ask. Its badge says what's due (today or overdue), else
  *  how many are open; on the rail, a dot says something is due. */
-function TasksEntry({ collapsed, active, urgent, open }: { collapsed: boolean; active: boolean; urgent: number; open: number }) {
+function TasksEntry({ collapsed, active, urgent, overdue, open }: { collapsed: boolean; active: boolean; urgent: number; overdue: number; open: number }) {
   const navigate = useApp((s) => s.navigate);
-  const status = urgent ? `${urgent} due today or overdue` : open ? `${open} open` : "";
+  // the page's colours: red once something is overdue, amber while it's only today
+  const tone = overdue ? "danger" : "warn";
+  // say the page's group: Overdue (red) wins over Today (amber)
+  const status = overdue ? `${overdue} overdue` : urgent ? `${urgent} due today` : open ? `${open} open` : "";
   const label = status ? `Tasks (${status})` : "Tasks";
   if (collapsed)
     return (
       <RailButton icon={<ListTodo />} label="Tasks" current={active} onClick={() => navigate({ name: "tasks" })} aria-current={active ? "page" : undefined} aria-label={label} title={label}>
-        {urgent > 0 && <span className="absolute top-1.5 right-2 size-2 rounded-full bg-danger ring-2 ring-sunken" aria-hidden />}
+        {urgent > 0 && (
+          <span className={clsx("absolute top-1.5 right-2 size-2 rounded-full ring-2 ring-sunken", tone === "danger" ? "bg-danger" : "bg-warn")} aria-hidden />
+        )}
       </RailButton>
     );
   return (
@@ -99,8 +104,14 @@ function TasksEntry({ collapsed, active, urgent, open }: { collapsed: boolean; a
       <ListTodo />
       <span className="flex-1 text-left">Tasks</span>
       {urgent > 0 ? (
-        <span aria-hidden className="rounded bg-danger-soft px-1.5 py-px text-[10.5px] font-semibold tabular-nums text-danger">
-          {urgent} due
+        <span
+          aria-hidden
+          className={clsx(
+            "rounded px-1.5 py-px text-[10.5px] font-semibold tabular-nums",
+            tone === "danger" ? "bg-danger-soft text-danger" : "bg-warn-soft text-warn",
+          )}
+        >
+          {overdue ? `${overdue} overdue` : `${urgent} today`}
         </span>
       ) : open > 0 ? (
         <span aria-hidden className="text-[11.5px] tabular-nums text-faint">
@@ -393,6 +404,7 @@ export function Sidebar() {
   // shown on every page, the Library's banner included, so the footer doesn't change as you move around
   const needsSetup = modelsLoaded && !hasReadyModel(models);
   const urgent = useTasks((s) => urgentCount(s.tasks));
+  const overdue = useTasks((s) => overdueCount(s.tasks));
   const openTasks = useTasks((s) => s.tasks.filter((t) => !t.done).length);
 
   // collapsed, the dot's meaning is in the button's own name and tooltip
@@ -467,7 +479,7 @@ export function Sidebar() {
           <MainAction icon={<Library />} label="Library" route={{ name: "library" }} active={inLibrary} collapsed={collapsed} />
           <MainAction icon={<MessagesSquare />} label="Ask" route={{ name: "ask" }} active={route.name === "ask"} collapsed={collapsed} />
         </div>
-        <TasksEntry collapsed={collapsed} active={route.name === "tasks"} urgent={urgent} open={openTasks} />
+        <TasksEntry collapsed={collapsed} active={route.name === "tasks"} urgent={urgent} overdue={overdue} open={openTasks} />
       </nav>
 
       {/* rail: the places (Library, Ask, Recent, labelled) above the line, the actions below */}

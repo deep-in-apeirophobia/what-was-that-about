@@ -36,7 +36,7 @@ function CurrentView() {
     case "notes":
       return <NotesView />;
     case "tasks":
-      return <TasksView />;
+      return <TasksView focus={route.focus} />;
     case "ask":
       return <AskLibraryView />;
     case "models":

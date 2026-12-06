@@ -24,6 +24,7 @@ export function SelectMenu<T extends string>({
   icon,
   align = "start",
   inDialog = false,
+  fill = false,
   className,
 }: {
   id?: string;
@@ -36,6 +37,8 @@ export function SelectMenu<T extends string>({
   align?: "start" | "end";
   /** Inside a scrolling dialog: a shorter list that stays within it. */
   inDialog?: boolean;
+  /** As wide as its container (a form column), instead of the usual fixed width. */
+  fill?: boolean;
   className?: string;
 }) {
   const current = options.find((o) => o.value === value);
@@ -49,6 +52,7 @@ export function SelectMenu<T extends string>({
   return (
     <Menu
       align={align}
+      className={fill ? "w-full" : undefined}
       maxHeightClass={inDialog ? "max-h-[min(60vh,300px)]" : undefined}
       items={items}
       trigger={(p) => (
@@ -57,7 +61,7 @@ export function SelectMenu<T extends string>({
           id={id}
           type="button"
           aria-label={`${ariaLabel}: ${current?.label ?? ""}`}
-          className={clsx(inputBaseClass, "flex w-60 items-center gap-2 text-left", className)}
+          className={clsx(inputBaseClass, "flex items-center gap-2 text-left", fill ? "w-full" : "w-60", className)}
         >
           {icon && <span className="shrink-0 text-faint [&>svg]:size-3.5">{icon}</span>}
           <span className="min-w-0 flex-1 truncate">{current?.label}</span>

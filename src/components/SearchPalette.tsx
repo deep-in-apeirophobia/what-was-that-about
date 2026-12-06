@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { CornerDownLeft, FileAudio, Search, Sparkles, StickyNote, Tag, Type } from "lucide-react";
+import { CornerDownLeft, FileAudio, ListTodo, Search, Sparkles, StickyNote, Tag, Type } from "lucide-react";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatDuration, formatTime } from "../lib/format";
 import { readableCitations, type Citation } from "../lib/citations";
 import { snippetAround } from "../lib/text";
+import { categoryLabel, filterTasks, formatDue } from "../lib/tasks";
 import type { SearchHit } from "../lib/types";
 import { useApp } from "../store/app";
 import { useLibrary } from "../store/library";
+import { useTasks } from "../store/tasks";
 import { citationTime, useSegmentTimes } from "../store/segmentTimes";
 import { Dialog } from "./ui/Dialog";
 import { Badge, Kbd, Spinner } from "./ui/misc";
@@ -24,7 +26,8 @@ const KIND: Record<SearchHit["kind"], { label: string; icon: React.ReactNode; to
 
 type Row =
   | { kind: "hit"; hit: SearchHit }
-  | { kind: "recording"; id: string; title: string; meta: string };
+  | { kind: "recording"; id: string; title: string; meta: string }
+  | { kind: "task"; id: string; title: string; meta: string };
 
 /** "حافظ 0:27" for a citation inside a note (the time once it's known). */
 function citeLabel(c: Citation, noteRecordingId: string): string {
@@ -41,6 +44,7 @@ export function SearchPalette() {
   // Re-render note snippets once cited sentence times have loaded.
   useSegmentTimes((s) => s.starts);
   const recordings = useLibrary((s) => s.recordings);
+  const tasks = useTasks((s) => s.tasks);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
@@ -106,6 +110,12 @@ export function SearchPalette() {
     return list.slice(0, q ? 4 : 6);
   }, [recordings, query]);
 
+  // "Search everything" covers the task list too: title, details and who.
+  const taskMatches = useMemo(() => {
+    const q = query.trim();
+    return q ? filterTasks(tasks, { show: "all", category: "all", query: q }).slice(0, 4) : [];
+  }, [tasks, query]);
+
   const rows: Row[] = useMemo(() => {
     const out: Row[] = titleMatches.map((r) => ({
       kind: "recording",
@@ -113,14 +123,17 @@ export function SearchPalette() {
       title: r.title,
       meta: formatDuration(r.durationSec),
     }));
+    for (const t of taskMatches)
+      out.push({ kind: "task", id: t.id, title: t.title, meta: t.done ? "Done" : t.due ? formatDue(t.due) : categoryLabel(t.category) });
     for (const g of groups) for (const h of g.hits) out.push({ kind: "hit", hit: h });
     return out;
-  }, [groups, titleMatches]);
+  }, [groups, titleMatches, taskMatches]);
 
   const choose = (row: Row | undefined) => {
     if (!row) return;
     setOpen(false);
     if (row.kind === "recording") openRecording(row.id);
+    else if (row.kind === "task") useApp.getState().navigate({ name: "tasks", focus: row.id });
     else if (row.hit.kind === "note")
       openRecording(row.hit.recordingId, { time: row.hit.start, noteId: row.hit.noteId ?? undefined });
     else openRecording(row.hit.recordingId, { segmentId: row.hit.segmentId, time: row.hit.start });
@@ -156,7 +169,7 @@ export function SearchPalette() {
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search transcripts, notes, topics and recordings…"
+            placeholder="Search transcripts, notes, tasks and recordings…"
             aria-label="Search"
             dir="auto"
             role="combobox"
@@ -201,6 +214,32 @@ export function SearchPalette() {
                 </span>
                 {rec && rec.status !== "ready" && <StatusBadge recording={rec} />}
                 <span className="shrink-0 text-[12px] text-faint tabular-nums">{row.meta}</span>
+              </button>
+            );
+          })}
+
+          {taskMatches.length > 0 && <div className="mt-1 px-2.5 pt-2.5 pb-1 eyebrow">Tasks</div>}
+          {rows.map((row) => {
+            if (row.kind !== "task") return null;
+            rowIndex++;
+            const i = rowIndex;
+            return (
+              <button
+                key={`t-${row.id}`}
+                id={`search-row-${i}`}
+                data-row={i}
+                type="button"
+                role="option"
+                aria-selected={sel === i}
+                onMouseMove={() => setSel(i)}
+                onClick={() => choose(row)}
+                className={clsx("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px]", sel === i ? "bg-hover" : "")}
+              >
+                <ListTodo className="size-4 shrink-0 text-faint" />
+                <span className="min-w-0 flex-1 truncate" dir="auto">
+                  {row.title}
+                </span>
+                <span className="shrink-0 text-[12px] text-faint">{row.meta}</span>
               </button>
             );
           })}
@@ -262,7 +301,7 @@ export function SearchPalette() {
             </div>
           ))}
 
-          {q && !loading && !error && hits.length === 0 && (
+          {q && !loading && !error && hits.length === 0 && taskMatches.length === 0 && recordingRows.length === 0 && (
             <div className="px-4 py-10 text-center text-[13px] text-muted">
               No matches for “<span dir="auto">{q}</span>”.
               <div className="mt-1 text-[12px] text-faint">Enable semantic search on a recording to also find related wording.</div>
@@ -280,7 +319,7 @@ export function SearchPalette() {
             <Kbd>↓</Kbd> navigate
           </span>
           <span className="flex items-center gap-1">
-            <Kbd>↵</Kbd> {rows[sel]?.kind === "recording" ? "open recording" : "open at this moment"}
+            <Kbd>↵</Kbd> {rows[sel]?.kind === "recording" ? "open recording" : rows[sel]?.kind === "task" ? "show task" : "open at this moment"}
           </span>
         </div>
       </div>

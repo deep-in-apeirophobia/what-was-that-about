@@ -31,20 +31,25 @@ export function CategoryBadge({ category }: { category: TaskCategory }) {
 /** Shown for high and low priority; medium is the unmarked default. */
 export function PriorityBadge({ priority }: { priority: TaskPriority }) {
   if (priority === "medium") return null;
+  // neutral, not red: red is for what's overdue, and a flag says "high" without shouting
   return priority === "high" ? (
-    <span className={clsx(chip, "bg-danger-soft text-danger")}>
+    <span className={clsx(chip, "bg-sunken text-fg")}>
       <Flag />
       High
     </span>
   ) : (
-    <span className={clsx(chip, "text-faint")}>Low priority</span>
+    <span className={clsx(chip, "text-faint")}>
+      <Flag />
+      Low
+    </span>
   );
 }
 
 const DUE_TONES: Record<DueState, string> = {
   overdue: "bg-danger-soft text-danger",
   today: "bg-warn-soft text-warn",
-  soon: "bg-accent-soft text-accent",
+  // only overdue and today are coloured; accent here read as "selected"
+  soon: "bg-sunken text-muted",
   later: "bg-sunken text-muted",
   none: "bg-sunken text-muted",
 };
@@ -155,15 +160,16 @@ export function TaskDialog({
               id="task-category"
               ariaLabel="Kind"
               inDialog
+              fill
               value={f.category}
               onChange={(category) => set({ category })}
               options={CATEGORIES.map((c) => ({ value: c.id, label: c.label }))}
             />
           </Field>
           <Field label="Priority">
+            {/* the regular size: about the height of the fields beside it */}
             <Segmented<TaskPriority>
               label="Priority"
-              size="sm"
               value={f.priority}
               onChange={(priority) => set({ priority })}
               options={PRIORITIES.map((p) => ({ value: p.id, label: p.label }))}

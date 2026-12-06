@@ -72,6 +72,9 @@ export function Menu({ trigger, items, align = "start", side = "bottom", classNa
 }
 
 function MenuEntries({ items, close }: { items: MenuEntry[]; close: () => void }) {
+  // A menu of choices opens on the current one; a menu that mixes actions with choices
+  // (Edit…, then Due: Today ✓) opens on its first item, like any action menu.
+  const choicesOnly = items.every((i) => i === "separator" || "heading" in i || i.checked !== undefined || i.current !== undefined);
   return (
     <>
       {items.map((item, i) => {
@@ -81,6 +84,7 @@ function MenuEntries({ items, close }: { items: MenuEntry[]; close: () => void }
           <MenuRow
             key={item.key}
             item={item}
+            autofocus={choicesOnly && (!!item.checked || !!item.current)}
             onSelect={() => {
               if (!item.keepOpen) close();
               item.onSelect();
@@ -203,15 +207,15 @@ export const focusOnPointer = (e: React.MouseEvent<HTMLElement>): void => {
 // scroll-margin: a row moved to with the keys stops clear of the panel's edge fades
 export const menuRowClass = "flex w-full scroll-my-8 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none disabled:opacity-40";
 
-export function MenuRow({ item, onSelect }: { item: Omit<MenuItem, "key" | "onSelect">; onSelect: () => void }) {
+export function MenuRow({ item, onSelect, autofocus }: { item: Omit<MenuItem, "key" | "onSelect">; onSelect: () => void; autofocus?: boolean }) {
   return (
     <button
       type="button"
       role={item.checked === undefined ? "menuitem" : item.multi ? "menuitemcheckbox" : "menuitemradio"}
       aria-checked={item.checked}
       aria-current={item.current ? "page" : undefined}
-      // a menu opens on its current choice
-      data-autofocus={item.checked || item.current ? "" : undefined}
+      // a menu of choices opens on its current one (see MenuEntries)
+      data-autofocus={autofocus ? "" : undefined}
       disabled={item.disabled}
       title={item.title}
       data-typeahead={item.description && typeof item.label === "string" ? item.label : undefined}

@@ -5,7 +5,8 @@ export type Route =
   | { name: "recording"; id: string }
   | { name: "topics"; tag?: string }
   | { name: "notes" }
-  | { name: "tasks" }
+  /** `focus`: a task to show (picked in Search). */
+  | { name: "tasks"; focus?: string }
   | { name: "ask" }
   | { name: "models" }
   | { name: "settings" };
