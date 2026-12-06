@@ -9,7 +9,8 @@ export const CATEGORIES: { id: TaskCategory; label: string; plural: string }[] =
   { id: "project", label: "Project", plural: "Projects" },
   { id: "exam", label: "Exam prep", plural: "Exam prep" },
   { id: "follow-up", label: "Follow-up", plural: "Follow-ups" },
-  { id: "task", label: "Task", plural: "Other tasks" },
+  // "Other" on the badge too: a "Task" badge on a task says nothing
+  { id: "task", label: "Other", plural: "Other" },
 ];
 
 export const PRIORITIES: { id: TaskPriority; label: string }[] = [
@@ -174,6 +175,11 @@ export function filterTasks(tasks: readonly Task[], f: TaskFilter): Task[] {
       (!q ||
         [t.title, t.details, t.owner ?? "", t.recordingTitle ?? "", t.dueText ?? ""].some((s) => s.toLowerCase().includes(q))),
   );
+}
+
+/** Open tasks past their day: the sidebar badge turns red for these (amber for today only). */
+export function overdueCount(tasks: readonly Task[], today: string = isoDay()): number {
+  return tasks.filter((t) => !t.done && t.due != null && t.due < today).length;
 }
 
 /** Open tasks due today or earlier: what the sidebar badge counts. */

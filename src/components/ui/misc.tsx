@@ -147,13 +147,30 @@ export function Segmented<T extends string>({
   size?: "sm" | "md";
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-lg bg-sunken p-0.5">
+    // a radio group: one Tab stop (the current choice), arrow keys move and choose
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="inline-flex rounded-lg bg-sunken p-0.5"
+      onKeyDown={(e) => {
+        const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const i = options.findIndex((o) => o.value === value);
+        const next = options[(i + step + options.length) % options.length];
+        const group = e.currentTarget;
+        onChange(next.value);
+        requestAnimationFrame(() => group.querySelector<HTMLElement>(`[data-value="${CSS.escape(next.value)}"]`)?.focus());
+      }}
+    >
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           role="radio"
+          data-value={o.value}
           aria-checked={value === o.value}
+          tabIndex={value === o.value ? 0 : -1}
           onClick={() => onChange(o.value)}
           className={clsx(
             "rounded-md font-medium transition-colors",
@@ -168,8 +185,10 @@ export function Segmented<T extends string>({
   );
 }
 
-export const inputClass =
-  "h-8 w-full rounded-lg border border-line bg-surface px-2.5 text-[13px] text-fg placeholder:text-faint outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/20 disabled:opacity-50";
+/** A field's look without its width; `inputClass` adds full width. */
+export const inputBaseClass =
+  "h-8 rounded-lg border border-line bg-surface px-2.5 text-[13px] text-fg placeholder:text-faint outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/20 disabled:opacity-50";
+export const inputClass = `${inputBaseClass} w-full`;
 
 export const textareaClass =
   "w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13px] text-fg placeholder:text-faint outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/20 resize-none";

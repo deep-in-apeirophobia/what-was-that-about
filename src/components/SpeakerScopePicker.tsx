@@ -91,6 +91,7 @@ export function SpeakerScopePicker({
             </span>
           ),
           checked: live.includes(o.key),
+          multi: true,
           keepOpen: true,
           onSelect: () => toggle(o.key),
         })),

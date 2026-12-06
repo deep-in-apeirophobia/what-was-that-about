@@ -1,24 +1,26 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronUp, Crosshair, Highlighter, Search, StickyNote, Tag as TagIcon, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronUp, Crosshair, Highlighter, PanelRight, Search, StickyNote, Tag as TagIcon, X } from "lucide-react";
 import { api } from "../../lib/api";
-import { formatTime, pluralize } from "../../lib/format";
+import { formatTime, formatTimeRange, pluralize } from "../../lib/format";
 import { layoutNotes, spanOfSegments } from "../../lib/notes";
 import { findActiveIndex } from "../../lib/segments";
 import { nextAllowedTime, otherSpeakersIn, passesFilter } from "../../lib/speakers";
 import { segmentIdsInRange } from "../../lib/selection";
 import { detectDirection, findMatches } from "../../lib/text";
 import type { Chapter, Note, Segment, Speaker } from "../../lib/types";
-import { MOD } from "../../lib/platform";
+import { isTypingTarget, shortcut } from "../../lib/platform";
+import { useApp } from "../../store/app";
 import { useLibrary } from "../../store/library";
 import { usePlayer } from "../../store/player";
 import { FONT_SIZES, useRecording } from "../../store/recording";
 import { attempt, toast } from "../../store/toasts";
-import { IconButton } from "../ui/Button";
+import { Button, IconButton } from "../ui/Button";
 import { Spinner } from "../ui/misc";
+import { isPageCovered } from "../ui/Dialog";
 import { NoteComposer } from "../notes/NoteComposer";
 import { NoteCard } from "../notes/NoteCard";
-import { NO_RANGES, SegmentRow, type SegmentHandlers } from "./SegmentRow";
+import { NO_RANGES, SegmentRow, speakerItems, type SegmentHandlers } from "./SegmentRow";
 import {
   cancelFixTranscript,
   changeSpeakers,
@@ -38,7 +40,7 @@ import {
   useAutoDetectSpeakers,
   useSpeakerModelReady,
 } from "./SpeakersBar";
-import { ContextMenu } from "../ui/Menu";
+import { ContextMenu, type MenuPoint } from "../ui/Menu";
 
 function FindBar({
   query,
@@ -141,6 +143,8 @@ function ChapterHeading({ chapter }: { chapter: Chapter }) {
         onClick={() => usePlayer.getState().seek(chapter.start, true)}
         className="group flex w-full items-baseline gap-2 text-start"
         title="Play this chapter"
+        // Chapters are reachable from the waveform and Summary; keep the transcript one Tab stop.
+        tabIndex={-1}
       >
         <span className="text-[15px] font-semibold group-hover:text-accent">{chapter.title}</span>
         <span className="shrink-0 text-[11.5px] text-faint tabular-nums" dir="ltr">
@@ -260,9 +264,8 @@ function NoteSlot({ children }: { children: React.ReactNode }) {
 }
 
 interface SelectionAction {
+  /** Sentences the selection touches. */
   ids: number[];
-  x: number;
-  y: number;
 }
 
 const NO_IDS: number[] = [];
@@ -297,7 +300,10 @@ export function Transcript() {
   const activeIndex = usePlayer((s) => findActiveIndex(segments, s.time));
   const scrollRef = useRef<HTMLDivElement>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [rowMenu, setRowMenu] = useState<{ seg: Segment; at: { x: number; y: number } } | null>(null);
+  /** The open sentence menu; `speakers` swaps it for the list of speakers to reassign to. */
+  const [rowMenu, setRowMenu] = useState<{ seg: Segment; at: MenuPoint; fromKeyboard: boolean; speakers?: boolean } | null>(null);
+  const rowMenuRef = useRef(rowMenu);
+  rowMenuRef.current = rowMenu;
   const [renamingSpeaker, setRenamingSpeaker] = useState<Speaker | null>(null);
   const speakerModelReady = useSpeakerModelReady();
   const [suspended, setSuspended] = useState(false);
@@ -307,6 +313,8 @@ export function Transcript() {
   const contentRef = useRef<HTMLDivElement>(null);
   const [flashNoteId, setFlashNoteId] = useState<string | null>(null);
   const [selAction, setSelAction] = useState<SelectionAction | null>(null);
+  /** Sentence that holds the transcript's single Tab stop (the last one focused). */
+  const [rovingId, setRovingId] = useState<number | null>(null);
 
   const noteLayout = useMemo(() => layoutNotes(segments, notes), [segments, notes]);
   const noteLayoutRef = useRef(noteLayout);
@@ -440,10 +448,9 @@ export function Transcript() {
     return () => clearTimeout(t);
   }, [noteReveal]);
 
-  // ---- "Add note" for a text selection
-  const onContentMouseUp = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest("[data-note-ui], [data-selection-action]")) return;
-    const clientX = e.clientX;
+  // ---- "Add note" for a text selection (mouse or keyboard)
+  /** Show the "Add note" bar for the current text selection (or hide it). */
+  const updateSelAction = useCallback(() => {
     // Let the browser settle the selection first.
     requestAnimationFrame(() => {
       const content = contentRef.current;
@@ -453,13 +460,62 @@ export function Transcript() {
       if (!content.contains(range.commonAncestorContainer)) return setSelAction(null);
       const ids = segmentIdsInRange(range, content);
       if (!ids.length) return setSelAction(null);
-      const rects = range.getClientRects();
-      const last = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
-      const box = content.getBoundingClientRect();
-      const x = Math.max(56, Math.min(box.width - 56, clientX - box.left));
-      setSelAction({ ids, x, y: last.bottom - box.top + 6 });
+      setSelAction({ ids });
     });
+  }, []);
+  /** On a focused sentence: Up/Down move between sentences, Shift+Up/Down select whole ones. */
+  const onContentKeyDown = (e: React.KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    const content = contentRef.current;
+    const here = (e.target as HTMLElement).closest<HTMLElement>("[data-seg-text]");
+    const sel = window.getSelection();
+    if (!content || !here || !sel) return;
+    e.preventDefault();
+    const texts = Array.from(content.querySelectorAll<HTMLElement>("[data-seg-text]"));
+    if (!e.shiftKey) {
+      // Up/Down move between sentences; the transcript is a single Tab stop.
+      const next = texts[texts.indexOf(here) + (e.key === "ArrowDown" ? 1 : -1)];
+      if (next) {
+        next.focus({ preventScroll: true });
+        next.scrollIntoView({ block: "nearest" });
+      }
+      return;
+    }
+    const textOf = (n: Node | null) => (n instanceof Element ? n : n?.parentElement)?.closest<HTMLElement>("[data-seg-text]") ?? null;
+    const down = e.key === "ArrowDown";
+    const end = (el: HTMLElement) => [el, el.childNodes.length] as const;
+    const extending = !sel.isCollapsed && textOf(sel.anchorNode) && textOf(sel.focusNode) && content.contains(sel.anchorNode);
+    let target: HTMLElement;
+    if (!extending) {
+      // Start by selecting the focused sentence itself.
+      target = here;
+      sel.setBaseAndExtent(here, 0, ...end(here));
+    } else {
+      const anchorIdx = texts.indexOf(textOf(sel.anchorNode)!);
+      const focusIdx = texts.indexOf(textOf(sel.focusNode)!);
+      const next = Math.max(0, Math.min(texts.length - 1, focusIdx + (down ? 1 : -1)));
+      target = texts[next];
+      const anchor = texts[anchorIdx];
+      if (next >= anchorIdx) sel.setBaseAndExtent(anchor, 0, ...end(target));
+      else sel.setBaseAndExtent(anchor, anchor.childNodes.length, target, 0);
+    }
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "nearest" });
+    updateSelAction();
   };
+
+  const onContentMouseUp = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest("[data-note-ui], [data-selection-action]")) return;
+    updateSelAction();
+  };
+  useEffect(() => {
+    const onKeyUp = (e: KeyboardEvent) => {
+      const selecting = e.shiftKey || e.key === "Shift" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a");
+      if (selecting && !isTypingTarget(e.target)) updateSelAction();
+    };
+    window.addEventListener("keyup", onKeyUp);
+    return () => window.removeEventListener("keyup", onKeyUp);
+  }, [updateSelAction]);
 
   useEffect(() => {
     if (!selAction) return;
@@ -480,12 +536,35 @@ export function Transcript() {
 
   useEffect(() => setSelAction(null), [segments]);
 
+  const tabStopId =
+    rovingId != null && segments.some((x) => x.id === rovingId) ? rovingId : segments[Math.max(0, activeIndex)]?.id;
+  const selSpan = selAction && spanOfSegments(segments, selAction.ids);
   const addNoteFromSelection = () => {
     const span = selAction && spanOfSegments(segments, selAction.ids);
     setSelAction(null);
     window.getSelection()?.removeAllRanges();
     if (span) useRecording.getState().startNote({ start: span.start, end: span.end, anchorSegmentId: span.lastId });
   };
+
+  // N: add a note to the selected text, or else to the sentence that's playing.
+  const noteKey = useRef<() => void>(() => {});
+  noteKey.current = () => {
+    if (selAction) return addNoteFromSelection();
+    const focused = (document.activeElement as HTMLElement | null)?.closest?.("[data-seg-id]")?.getAttribute("data-seg-id");
+    const seg =
+      (focused != null ? segments.find((x) => String(x.id) === focused) : undefined) ?? segments[activeIndex >= 0 ? activeIndex : 0];
+    if (seg) useRecording.getState().startNote({ start: seg.start, end: seg.end, anchorSegmentId: seg.id });
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key.toLowerCase() !== "n" || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isTypingTarget(e.target) || isPageCovered()) return;
+      e.preventDefault();
+      noteKey.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const handlers = useMemo<SegmentHandlers>(
     () => ({
@@ -517,21 +596,33 @@ export function Transcript() {
         const id = useRecording.getState().id;
         if (id) copyMomentLink(id, seg.id);
       },
-      showNote: (note: Note) => useRecording.getState().revealNote(note.id),
       restoreOriginal: (seg: Segment) => {
         const id = useRecording.getState().id;
         if (id) void revertTranscriptFixes(id, [seg.id]);
       },
+      focus: (seg: Segment) => setRovingId(seg.id),
+      renameSpeaker: (speaker: Speaker) => setRenamingSpeaker(speaker),
       setSpeaker: (seg: Segment, speaker: number | null) => {
         const id = useRecording.getState().id;
         if (id)
           void changeSpeakers(id, "Couldn't change the speaker", () => api.setSegmentSpeaker(id, seg.id, speaker));
       },
-      contextMenu: (seg: Segment, at: { x: number; y: number }) => setRowMenu({ seg, at }),
+      contextMenu: (seg: Segment, at: MenuPoint, fromKeyboard = false) => setRowMenu({ seg, at, fromKeyboard }),
     }),
     [],
   );
-  const closeRowMenu = useCallback(() => setRowMenu(null), []);
+  /** From the speaker list back to the sentence menu (a new `at` re-measures and re-focuses it). */
+  // (read from the ref: choosing "Back" closes the menu first, in the same tick)
+  const rowMenuBack = () => {
+    const m = rowMenuRef.current;
+    if (m) setRowMenu({ ...m, at: { ...m.at }, speakers: false });
+  };
+  const closeRowMenu = useCallback((reason?: "tab") => {
+    const m = rowMenuRef.current;
+    setRowMenu(null);
+    // Opened from the keyboard, or left with Tab: give focus back to the sentence (an action may move it on).
+    if (m && (m.fromKeyboard || reason === "tab")) document.querySelector<HTMLElement>(`[data-seg-id="${m.seg.id}"] [data-seg-text]`)?.focus();
+  }, []);
 
   const renderNote = (note: Note) => {
     const store = useRecording.getState();
@@ -554,6 +645,7 @@ export function Transcript() {
       <NoteSlot key={note.id}>
         <NoteCard
           note={note}
+          clamp="line"
           flash={flashNoteId === note.id}
           onPlay={() => goToNote(note)}
           onEdit={() => store.editNote({ id: note.id, where: "transcript" })}
@@ -576,6 +668,8 @@ export function Transcript() {
     </NoteSlot>
   );
 
+  const panelHidden = useApp((s) => s.panelHidden);
+  const togglePanel = useApp((s) => s.togglePanel);
   const fontIdx = FONT_SIZES.indexOf(fontSize as (typeof FONT_SIZES)[number]);
   const running = recording.status === "queued" || recording.status === "transcribing";
 
@@ -606,7 +700,7 @@ export function Transcript() {
           )}
           {hasText && <div className="mx-1 h-4 w-px bg-line" />}
           <IconButton
-            label={`Find in transcript (${MOD}+F)`}
+            label={`Find in transcript (${shortcut("F")})`}
             size="sm"
             active={findOpen}
             onClick={() => setFindOpen(!findOpen)}
@@ -631,6 +725,10 @@ export function Transcript() {
           >
             <span className="text-[13px] font-semibold">A+</span>
           </IconButton>
+          <div className="mx-1 h-4 w-px bg-line" />
+          <IconButton label={panelHidden ? "Show side panel" : "Hide side panel"} size="sm" active={!panelHidden} onClick={togglePanel}>
+            <PanelRight className="size-3.5" />
+          </IconButton>
         </div>
       </div>
 
@@ -639,16 +737,24 @@ export function Transcript() {
       <ContextMenu
         at={rowMenu?.at ?? null}
         onClose={closeRowMenu}
+        onBack={rowMenu?.speakers ? rowMenuBack : undefined}
         label="Sentence"
         items={
-          rowMenu
+          rowMenu?.speakers
+            ? [
+                { key: "back", label: "Back", icon: <ChevronLeft />, onSelect: rowMenuBack },
+                "separator" as const,
+                ...speakerItems(rowMenu.seg, speakers.filter((s) => s.segmentCount > 0), handlers),
+              ]
+            : rowMenu
             ? sentenceMenu({
                 seg: rowMenu.seg,
                 speakers: speakers.filter((s) => s.segmentCount > 0),
                 filter: speakerFilter,
                 handlers,
                 edit: () => setEditingId(rowMenu.seg.id),
-                rename: setRenamingSpeaker,
+                // a new `at` object re-measures and re-focuses the menu for its new contents
+                reassign: () => setRowMenu({ ...rowMenu, at: { ...rowMenu.at }, speakers: true }),
                 detect:
                   recording.status === "ready" && !useLibrary.getState().speakerProgress[recording.id]
                     ? () => startDetection(recording.id, speakerModelReady)
@@ -688,9 +794,11 @@ export function Transcript() {
           <div
             ref={contentRef}
             dir={dir}
+            data-selecting={selAction ? "" : undefined}
             className="relative mx-auto max-w-3xl px-4 pt-3 pb-28"
             style={{ fontSize }}
             onMouseUp={onContentMouseUp}
+            onKeyDown={onContentKeyDown}
           >
             {noteLayout.before.map(renderNote)}
             {segments.map((seg, i) => {
@@ -721,34 +829,43 @@ export function Transcript() {
                     setEditing={setEditingId}
                     handlers={handlers}
                     notes={noteLayout.bySegment.get(seg.id)}
-                    noteBadge={noteLayout.badgeAt.has(seg.id)}
                     highlightFixes={highlightFixes}
+                    tabbable={seg.id === tabStopId}
+                    rtl={dir === "rtl"}
+                    menuOpen={rowMenu?.seg.id === seg.id}
                   />
                   {noteLayout.after.get(seg.id)?.map(renderNote)}
                   {noteDraft?.anchorSegmentId === seg.id && draftComposer}
                 </Fragment>
               );
             })}
-            {selAction && (
-              <button
-                type="button"
-                data-selection-action
-                dir="ltr"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={addNoteFromSelection}
-                style={{ left: selAction.x, top: selAction.y }}
-                className="absolute z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 font-sans text-[12.5px] font-medium text-fg shadow-pop animate-pop-in hover:bg-hover"
-              >
-                <StickyNote className="size-3.5 text-accent" aria-hidden />
-                Add note
-                {selAction.ids.length > 1 && <span className="text-faint">· {pluralize(selAction.ids.length, "sentence")}</span>}
-              </button>
-            )}
           </div>
         )}
       </div>
 
-      {suspended && follow && (
+      {/* A footer that takes its own space while text is selected, so it never covers the text. */}
+      {selAction && (
+        <div
+          data-selection-action
+          className="flex shrink-0 items-center gap-3 border-t border-line bg-surface px-4 py-2 text-[12.5px] animate-slide-up"
+        >
+          <span className="min-w-0 flex-1 truncate text-muted">
+            Selected {pluralize(selAction.ids.length, "sentence")}
+            {selSpan && <span className="tabular-nums"> · {formatTimeRange(selSpan.start, selSpan.end)}</span>}
+          </span>
+          <Button
+            size="sm"
+            variant="primary"
+            icon={<StickyNote className="size-3.5" />}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={addNoteFromSelection}
+          >
+            Add note
+            <kbd className="ms-1 rounded border border-accent-fg/40 px-1 font-sans text-[11px] leading-4 text-accent-fg">N</kbd>
+          </Button>
+        </div>
+      )}
+      {suspended && follow && !selAction && (
         <button
           type="button"
           onClick={() => setSuspended(false)}

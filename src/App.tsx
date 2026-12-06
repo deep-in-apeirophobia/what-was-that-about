@@ -20,6 +20,7 @@ import {
   useGlobalShortcuts,
   useHardwareProfile,
   useInitialLoad,
+  useNarrowWindow,
   useTheme,
 } from "./hooks/useAppEffects";
 
@@ -35,7 +36,7 @@ function CurrentView() {
     case "notes":
       return <NotesView />;
     case "tasks":
-      return <TasksView />;
+      return <TasksView focus={route.focus} />;
     case "ask":
       return <AskLibraryView />;
     case "models":
@@ -50,13 +51,17 @@ export default function App() {
   useHardwareProfile();
   useBackendEvents();
   useTheme();
+  useNarrowWindow();
   useFileDrop();
   useGlobalShortcuts();
+
+  // the sidebar opened over a narrow window: the page behind it can't be reached, by pointer or Tab
+  const sidebarOver = useApp((s) => s.narrow && s.narrowSidebarOpen);
 
   return (
     <div className="flex h-full bg-canvas text-fg">
       <Sidebar />
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main inert={sidebarOver} className="flex min-w-0 flex-1 flex-col">
         <CurrentView />
       </main>
       <SearchPalette />

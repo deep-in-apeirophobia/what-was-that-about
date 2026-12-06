@@ -58,7 +58,7 @@ const openDropdown = () => fireEvent.click(screen.getByRole("button", { name: "A
 describe("AnalyzeButton", () => {
   it("fixes the transcript before analyzing on a plain click", async () => {
     render(<AnalyzeButton detail={detail} />);
-    fireEvent.click(screen.getByRole("button", { name: /Analyze with AI/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Fix transcript & analyze/ }));
     expect(mocked.fixTranscript).toHaveBeenCalledWith("r1");
     expect(mocked.analyze).not.toHaveBeenCalled();
   });

@@ -166,7 +166,7 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
     let live = true;
     api
       .pdfUnsupported(recording.id, JSON.parse(pdfOptionsKey) as ExportOptions)
-      .then((c) => live && setPdfBlocked(c ? "Not for this script yet; use Word" : null))
+      .then((c) => live && setPdfBlocked(c ? "Can't show this language yet; use Word" : null))
       .catch(() => live && setPdfBlocked(null));
     return () => {
       live = false;
@@ -254,7 +254,7 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
           >
             {GROUPS.map((g) => (
               <div key={g.title}>
-                <div className="mb-1 px-1 text-[11px] font-medium uppercase tracking-wide text-faint">{g.title}</div>
+                <div className="mb-1 px-1 eyebrow">{g.title}</div>
                 <div className="flex flex-col gap-0.5">
                   {g.formats.map((f) => (
                     <button
@@ -269,7 +269,7 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
                       disabled={f.format === "pdf" && !!pdfBlocked}
                       className={clsx(
                         "flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
-                        format === f.format ? "bg-accent/10 text-fg ring-1 ring-accent/40" : "text-muted hover:bg-hover hover:text-fg",
+                        format === f.format ? "bg-accent-soft text-fg ring-1 ring-accent/40" : "text-muted hover:bg-hover hover:text-fg",
                       )}
                     >
                       <span className={format === f.format ? "text-accent" : "text-faint"}>{f.icon}</span>
@@ -290,7 +290,7 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
           </div>
 
           <div>
-            <div className="mb-1.5 px-1 text-[11px] font-medium uppercase tracking-wide text-faint">Include</div>
+            <div className="mb-1.5 px-1 eyebrow">Include</div>
             <div className="flex flex-col gap-2 px-1">
               {ALL.map((k) => {
                 const blocker = optionBlocker(k, format, detail);

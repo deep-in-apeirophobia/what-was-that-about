@@ -14,6 +14,17 @@ export function detectDirection(text: string): "rtl" | "ltr" {
   return "ltr";
 }
 
+/** Direction of the script most of the text is written in (counts strong letters). */
+export function mainDirection(text: string): "rtl" | "ltr" {
+  let rtl = 0;
+  let ltr = 0;
+  for (const ch of text) {
+    if (RTL_RE.test(ch)) rtl++;
+    else if (LTR_RE.test(ch)) ltr++;
+  }
+  return rtl > ltr ? "rtl" : "ltr";
+}
+
 export function containsPersian(text: string): boolean {
   return PERSIAN_RE.test(text);
 }

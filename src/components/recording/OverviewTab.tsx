@@ -1,24 +1,22 @@
 import { useMemo, useState } from "react";
 import clsx from "clsx";
-import { Check, ListPlus, Plus, RefreshCw, Sparkles } from "lucide-react";
+import { Check, ListPlus, Plus, Sparkles, User } from "lucide-react";
 import { formatTime, pluralize } from "../../lib/format";
 import { findActiveIndex } from "../../lib/segments";
 import { addedKeys, itemKey } from "../../lib/tasks";
 import { detectDirection } from "../../lib/text";
-import type { ActionItem, Chapter } from "../../lib/types";
+import type { ActionItem, Chapter, Tag } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { useTasks } from "../../store/tasks";
 import { toast } from "../../store/toasts";
-import { CATEGORY_ICONS, CategoryBadge, DueChip, PriorityBadge } from "../tasks/TaskParts";
-import { IconButton } from "../ui/Button";
+import { CategoryBadge, DueChip, PriorityBadge } from "../tasks/TaskParts";
+import { Button, IconButton } from "../ui/Button";
 import { usePlayer } from "../../store/player";
-import { useLibrary } from "../../store/library";
 import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
-import { Button } from "../ui/Button";
 import { Markdown } from "../ui/Markdown";
 import { NoKeyCta, PanelSection } from "./AiCta";
-import { analyzeRecording, seekToSegment } from "./actions";
+import { seekToSegment } from "./actions";
 import { AnalyzeButton, shouldFixFirst } from "./AnalyzeButton";
 
 function ChapterList({ chapters }: { chapters: Chapter[] }) {
@@ -31,7 +29,7 @@ function ChapterList({ chapters }: { chapters: Chapter[] }) {
             type="button"
             onClick={() => usePlayer.getState().seek(c.start, true)}
             className={clsx(
-              "flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors",
+              "flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors",
               i === active ? "bg-active-row" : "hover:bg-hover",
             )}
           >
@@ -52,6 +50,38 @@ function ChapterList({ chapters }: { chapters: Chapter[] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+function TopicChips({ tags }: { tags: Tag[] }) {
+  const selectedTag = useRecording((s) => s.selectedTag);
+  const selectTag = useRecording((s) => s.selectTag);
+  const sorted = [...tags].sort((a, b) => b.segments.length - a.segments.length);
+  return (
+    <>
+      <div className="flex flex-wrap gap-1.5">
+        {sorted.map((t) => {
+          const on = t.name === selectedTag;
+          return (
+            <button
+              key={t.name}
+              type="button"
+              aria-pressed={on}
+              onClick={() => selectTag(on ? null : t.name)}
+              title={t.description}
+              className={clsx(
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px] transition-colors",
+                on ? "border-ok bg-ok-soft text-ok" : "border-line bg-surface text-muted hover:border-line-strong hover:text-fg",
+              )}
+            >
+              <span dir="auto">{t.name}</span>
+              <span className={clsx("text-[11px] tabular-nums", on ? "text-ok" : "text-faint")}>{t.segments.length}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-2.5 text-[12px] text-faint">Pick a topic to highlight where it comes up in the transcript.</p>
+    </>
   );
 }
 
@@ -90,9 +120,6 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
           const isAdded = added.has(itemKey(it.text));
           return (
             <li key={it.text} className="group flex gap-2 rounded-lg px-1.5 py-1.5 hover:bg-hover">
-              <span className="mt-0.5 shrink-0 text-faint [&>svg]:size-3.5" title={it.category}>
-                {CATEGORY_ICONS[it.category]}
-              </span>
               <div className="min-w-0 flex-1" dir={detectDirection(it.text)}>
                 <div className="font-fa text-[13px] leading-relaxed" dir="auto">
                   {it.text}
@@ -106,7 +133,13 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                   <DueChip due={it.due} dueText={it.dueText} />
                   <CategoryBadge category={it.category} />
                   <PriorityBadge priority={it.priority} />
-                  {it.owner && <span dir="auto">· {it.owner}</span>}
+                  {it.owner && (
+                    // the same owner mark as on the Tasks page
+                    <span className="inline-flex items-center gap-1" title="Who should do it">
+                      <User className="size-3 shrink-0" />
+                      <span dir="auto">{it.owner}</span>
+                    </span>
+                  )}
                   {it.start != null && it.segments.length > 0 && (
                     <button
                       type="button"
@@ -120,17 +153,17 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                 </div>
               </div>
               {isAdded ? (
-                <IconButton label="In your tasks — open Tasks" size="xs" onClick={goToTasks} className="text-ok">
-                  <Check className="size-3.5" />
-                </IconButton>
-              ) : (
-                <IconButton
-                  label="Add to tasks"
-                  size="xs"
-                  disabled={busy != null}
-                  onClick={() => void add([it.text], it.text)}
-                  className="opacity-70 group-hover:opacity-100"
+                // words, not a green check: on the Tasks page a check means "done"
+                <button
+                  type="button"
+                  onClick={goToTasks}
+                  title="On your task list: open Tasks"
+                  className="shrink-0 self-start rounded px-1.5 py-0.5 text-[12px] font-medium text-muted hover:bg-hover hover:text-fg"
                 >
+                  Added
+                </button>
+              ) : (
+                <IconButton label="Add to tasks" size="sm" disabled={busy != null} onClick={() => void add([it.text], it.text)}>
                   <Plus className="size-3.5" />
                 </IconButton>
               )}
@@ -145,13 +178,10 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
 export function OverviewTab() {
   const detail = useRecording((s) => s.detail)!;
   const settings = useSettings((s) => s.settings);
-  const busy = useLibrary((s) => !!s.analyzing[detail.recording.id]);
-  const fixing = useLibrary((s) => !!s.fixing[detail.recording.id]);
   const { analysis, recording, segments } = detail;
   const keyOk = hasApiKey(settings);
   const canAnalyze = recording.status === "ready" && segments.length > 0;
 
-  const run = () => void analyzeRecording(recording.id, { fixFirst: shouldFixFirst(detail) });
 
   if (!analysis) {
     if (!keyOk) return <NoKeyCta what="get a summary, chapters and topics" />;
@@ -163,7 +193,9 @@ export function OverviewTab() {
         <div className="mt-3 text-[13.5px] font-semibold">No AI overview yet</div>
         <p className="mx-auto mt-1 max-w-xs text-[12.5px] text-muted">
           {canAnalyze
-            ? "Get a summary, key points, action items, chapters and topics for this recording."
+            ? `Get a summary, key points, action items, chapters and topics for this recording.${
+                shouldFixFirst(detail) ? " Speech recognition errors in the transcript are corrected first; you can undo that." : ""
+              }`
             : "Once the transcript is ready you can get a summary, chapters and topics."}
         </p>
         <div className="mt-4">
@@ -178,11 +210,7 @@ export function OverviewTab() {
       <PanelSection
         title="Summary"
         action={
-          keyOk && canAnalyze ? (
-            <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3" />} loading={busy} disabled={fixing} onClick={run}>
-              Refresh
-            </Button>
-          ) : undefined
+          keyOk && canAnalyze ? <AnalyzeButton detail={detail} size="sm" variant="secondary" /> : undefined
         }
       >
         {analysis.title && (
@@ -192,6 +220,9 @@ export function OverviewTab() {
         )}
         <Markdown content={analysis.summary} className="font-fa text-[13px] text-fg/90" />
       </PanelSection>
+
+      {/* what to do first: it's what the Tasks page is fed from */}
+      {analysis.actionItems.length > 0 && <ActionItems recordingId={recording.id} items={analysis.actionItems} />}
 
       {analysis.keyPoints.length > 0 && (
         <PanelSection title="Key points">
@@ -206,11 +237,16 @@ export function OverviewTab() {
         </PanelSection>
       )}
 
-      {analysis.actionItems.length > 0 && <ActionItems recordingId={recording.id} items={analysis.actionItems} />}
 
       {analysis.chapters.length > 0 && (
         <PanelSection title="Chapters">
           <ChapterList chapters={analysis.chapters} />
+        </PanelSection>
+      )}
+
+      {analysis.tags.length > 0 && (
+        <PanelSection title="Topics">
+          <TopicChips tags={analysis.tags} />
         </PanelSection>
       )}
 

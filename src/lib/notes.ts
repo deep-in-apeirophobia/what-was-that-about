@@ -42,8 +42,6 @@ export interface NoteLayout {
   before: Note[];
   /** Where each note starts in the transcript (first covered or anchor segment id). */
   firstSegment: Map<string, number>;
-  /** Segments that begin a run of rows with the same notes (where the count badge goes). */
-  badgeAt: Set<number>;
 }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
@@ -59,7 +57,6 @@ export function layoutNotes(segments: readonly (Timed & { id: number })[], notes
     after: new Map(),
     before: [],
     firstSegment: new Map(),
-    badgeAt: new Set(),
   };
   if (!segments.length) return layout;
   for (const note of notes) {
@@ -87,12 +84,6 @@ export function layoutNotes(segments: readonly (Timed & { id: number })[], notes
     }
     push(layout.after, segments[last].id, note);
     layout.firstSegment.set(note.id, segments[first].id);
-  }
-  let prevKey = "";
-  for (const seg of segments) {
-    const key = layout.bySegment.get(seg.id)?.map((n) => n.id).join("\n") ?? "";
-    if (key && key !== prevKey) layout.badgeAt.add(seg.id);
-    prevKey = key;
   }
   return layout;
 }

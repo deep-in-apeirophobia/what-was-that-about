@@ -6,7 +6,7 @@ import { rankModels, supports } from "../lib/modelRanking";
 import { languageName } from "../lib/languages";
 import { useHardware } from "../store/hardware";
 import { LanguageSelect } from "./LanguageSelect";
-import { AccuracyLine, EstimateLine } from "./ModelCard";
+import { EstimateLine } from "./ModelCard";
 import { formatBytes } from "../lib/format";
 import { api } from "../lib/api";
 import { openExternal } from "../lib/platform";
@@ -19,7 +19,7 @@ import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { Badge, inputClass, Spinner, Switch } from "./ui/misc";
 import { ManualInstall, ModelProgressView } from "./ModelCard";
-import { importViaDialog } from "./Sidebar";
+import { importViaDialog } from "./LibraryHeader";
 
 type Step = "model" | "ai" | "done";
 
@@ -42,6 +42,7 @@ function ModelChoice({
       type="button"
       role="radio"
       aria-checked={selected}
+      title={ranked.score?.errorRate != null ? `${ranked.score.errorRate.toFixed(1)}% error rate in ${languageName(language)} (${ranked.score.benchmark})` : undefined}
       onClick={onSelect}
       className={clsx(
         "relative flex w-full flex-col rounded-xl border p-4 text-left transition-[border-color,box-shadow]",
@@ -56,11 +57,11 @@ function ModelChoice({
           <div className="text-[14px] font-semibold">{model.name}</div>
           <div className="text-[12px] text-muted">{model.recommendedFor}</div>
         </div>
-        {ranked.recommended && <Badge tone="warn">Recommended</Badge>}
       </div>
+      {ranked.recommended && <Badge tone="accent" className="mt-2 self-start">Recommended for this computer</Badge>}
+      {/* first run: how long it takes and how big it is; accuracy figures are on Speech models */}
       <div className="mt-2.5 space-y-1">
-        <AccuracyLine score={ranked.score} language={language} />
-        <EstimateLine estimate={ranked.estimate} />
+        <EstimateLine estimate={ranked.estimate} plain />
       </div>
       <div className="mt-3 flex items-center gap-3 text-[12px] text-faint">
         <span>{formatBytes(model.downloadBytes)} download</span>
@@ -80,7 +81,6 @@ function ModelStep({ onNext }: { onNext: () => void }) {
   const progress = useModels((s) => s.progress);
   const install = useModels((s) => s.install);
   const cancel = useModels((s) => s.cancel);
-  const system = useSettings((s) => s.system);
   const settings = useSettings((s) => s.settings);
   const patch = useSettings((s) => s.patch);
   const report = useHardware((s) => s.report);
@@ -92,7 +92,7 @@ function ModelStep({ onNext }: { onNext: () => void }) {
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   const [manual, setManual] = useState(false);
   const selected = ranked.find((r) => r.model.id === selectedId)?.model ?? models.find((m) => m.id === recommendedId);
-  const visible = showAll ? ranked : ranked.slice(0, 4);
+  const visible = showAll ? ranked : ranked.slice(0, 2);
   const selProgress = selected ? progress[selected.id] : undefined;
   const installing = !!selected && (selected.status === "downloading" || selected.status === "converting" || !!selProgress);
   // ready for the chosen language (a model for another language doesn't help here)
@@ -115,12 +115,12 @@ function ModelStep({ onNext }: { onNext: () => void }) {
         <label htmlFor="onboarding-language" className="text-[13px] font-medium">
           Which language are your recordings in?
         </label>
-        <LanguageSelect id="onboarding-language" />
+        <LanguageSelect id="onboarding-language" inDialog />
       </div>
       <p className="text-[13px] leading-relaxed text-muted">
         Transcription runs entirely on this computer. These models handle {languageName(language)}, ranked by accuracy and by what
-        runs well here{system?.gpuAvailable && system.gpuDevices[0] ? ` (we found a GPU: ${system.gpuDevices[0].name})` : system ? " (no usable GPU was found, so CPU models fit best)" : ""}. You can add others later from{" "}
-        <b className="font-medium text-fg">Models</b>.
+        runs well here. You can add others later from{" "}
+        <b className="font-medium text-fg">Settings → Speech models</b>.
       </p>
       {!models.length || (!report && !hardwareFailed) ? (
         <div className="flex items-center justify-center gap-2 py-6 text-[12.5px] text-muted">
@@ -135,7 +135,7 @@ function ModelStep({ onNext }: { onNext: () => void }) {
           </div>
           {ranked.length > visible.length && (
             <button type="button" onClick={() => setShowAll(true)} className="text-[12.5px] font-medium text-accent hover:underline">
-              Show all {ranked.length} models for {languageName(language)}
+              Show all {ranked.length} models for {languageName(language)}…
             </button>
           )}
         </>
@@ -145,10 +145,11 @@ function ModelStep({ onNext }: { onNext: () => void }) {
 
       {selected && manual && !installing && selected.status !== "ready" && <ManualInstall model={selected} />}
 
-      <div className="flex items-center justify-between gap-3 pt-1">
+      {/* Pinned to the dialog's bottom edge: the model list can be taller than the window. */}
+      <div className="sticky -bottom-6 z-[1] -mx-6 -mb-6 flex items-center justify-between gap-3 border-t border-line bg-surface px-6 py-3">
         {selected && selected.status !== "ready" && !installing ? (
-          <button type="button" onClick={() => setManual((m) => !m)} className="text-[12.5px] font-medium text-muted hover:text-fg">
-            {manual ? "Hide manual install" : "I already downloaded the files"}
+          <button type="button" onClick={() => setManual((m) => !m)} className="text-[12.5px] font-medium text-accent hover:underline">
+            {manual ? "Hide manual install" : "I already downloaded the files…"}
           </button>
         ) : (
           <span className="text-[12px] text-faint">{installing ? "You can continue while it downloads." : ""}</span>
@@ -195,9 +196,19 @@ function AiStep({ onNext }: { onNext: () => void }) {
     }
   };
 
+  const [saving, setSaving] = useState(false);
+  // Only move on once the key is really saved; on failure stay here with the key still typed in.
   const save = async () => {
-    if (key.trim() && (await patch({ openrouterApiKey: key.trim() }))) toast.success("API key saved");
-    onNext();
+    if (!key.trim()) return;
+    setSaving(true);
+    const ok = await patch({ openrouterApiKey: key.trim() });
+    setSaving(false);
+    if (ok) {
+      toast.success("API key saved");
+      onNext();
+    } else {
+      setResult({ ok: false, text: "Couldn't save the key. Try again, or skip for now and add it later in Settings." });
+    }
   };
 
   return (
@@ -206,8 +217,8 @@ function AiStep({ onNext }: { onNext: () => void }) {
         <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" />
         <div className="text-[13px] leading-relaxed text-muted">
           With an <b className="font-medium text-fg">OpenRouter</b> API key, a low-cost language model can summarize recordings, split them
-          into chapters, answer questions with citations and build interactive study docs. Only transcript text is sent — never audio.
-          This is optional.
+          into chapters, answer questions with citations and build interactive study docs. Recordings are always transcribed on this
+          computer; OpenRouter receives transcript text, plus any images or voice messages you attach to a question. This is optional.
         </div>
       </div>
       <label className="block">
@@ -248,7 +259,7 @@ function AiStep({ onNext }: { onNext: () => void }) {
         <Button variant="ghost" onClick={onNext}>
           Skip for now
         </Button>
-        <Button variant="primary" icon={<KeyRound className="size-3.5" />} onClick={() => void save()} disabled={!key.trim()}>
+        <Button variant="primary" icon={<KeyRound className="size-3.5" />} onClick={() => void save()} loading={saving} disabled={!key.trim()}>
           Save key
         </Button>
       </div>
@@ -347,14 +358,16 @@ export function Onboarding() {
   };
 
   return (
-    <Dialog open={open} onClose={close} size="lg" bare>
+    <Dialog open={open} onClose={close} size="lg" bare labelledBy="onboarding-title">
       <div className="flex flex-col">
         <div className="flex items-center gap-3 border-b border-line px-6 py-4">
-          <div className="flex size-9 items-center justify-center rounded-xl bg-accent text-accent-fg">
+          <div className="flex size-9 items-center justify-center rounded-xl bg-accent-solid text-accent-fg">
             <AudioLines className="size-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <h2 className="text-[15px] font-semibold">Welcome to What Was That About</h2>
+            <h2 id="onboarding-title" className="text-[15px] font-semibold">
+              Welcome to What Was That About
+            </h2>
             <p className="text-[12.5px] text-muted">Transcribe recordings on this computer, then search them, skim them and ask them questions.</p>
           </div>
           <Button variant="ghost" size="sm" onClick={close}>

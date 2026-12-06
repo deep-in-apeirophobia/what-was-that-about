@@ -1,10 +1,9 @@
 import { useMemo } from "react";
-import clsx from "clsx";
 import { Languages } from "lucide-react";
 import { availableLanguages, languageLabel } from "../lib/languages";
 import { useModels } from "../store/models";
 import { useSettings } from "../store/settings";
-import { inputClass } from "./ui/misc";
+import { SelectMenu, type SelectOption } from "./ui/SelectMenu";
 
 /**
  * Change the transcription language. The default model is kept: it applies again whenever the
@@ -20,40 +19,41 @@ export function useSetLanguage(): (lang: string) => Promise<boolean> {
 }
 
 /** Picker for the language the user transcribes in; main languages first. */
-export function LanguageSelect({ id, className }: { id?: string; className?: string }) {
+export function LanguageSelect({
+  id,
+  align,
+  inDialog,
+}: {
+  id?: string;
+  align?: "start" | "end";
+  inDialog?: boolean;
+}) {
   const models = useModels((s) => s.models);
   const language = useSettings((s) => s.settings?.transcriptionLanguage ?? "en");
   const setLanguage = useSetLanguage();
-  const { main, other } = useMemo(() => availableLanguages(models), [models]);
+  // each group in alphabetical order, so a name is where you expect it
+  const { main, other } = useMemo(() => {
+    const byName = (a: string, b: string) => languageLabel(a).localeCompare(languageLabel(b));
+    const { main, other } = availableLanguages(models);
+    return { main: [...main].sort(byName), other: [...other].sort(byName) };
+  }, [models]);
   const known = main.includes(language) || other.includes(language);
+  const options: SelectOption<string>[] = [
+    ...(known ? [] : [{ value: language, label: languageLabel(language) }]),
+    ...main.map((c) => ({ value: c, label: languageLabel(c), group: "Main languages" })),
+    // multilingual models handle these
+    ...other.map((c) => ({ value: c, label: languageLabel(c), group: "More languages" })),
+  ];
   return (
-    <div className={clsx("relative inline-flex items-center", className)}>
-      <Languages className="pointer-events-none absolute left-2.5 size-3.5 text-faint" aria-hidden />
-      <select
-        id={id}
-        aria-label="Transcription language"
-        value={language}
-        onChange={(e) => void setLanguage(e.target.value)}
-        className={clsx(inputClass, "w-60 pl-8")}
-      >
-        {!known && <option value={language}>{languageLabel(language)}</option>}
-        <optgroup label="Main languages">
-          {main.map((c) => (
-            <option key={c} value={c}>
-              {languageLabel(c)}
-            </option>
-          ))}
-        </optgroup>
-        {other.length > 0 && (
-          <optgroup label="More languages (multilingual models)">
-            {other.map((c) => (
-              <option key={c} value={c}>
-                {languageLabel(c)}
-              </option>
-            ))}
-          </optgroup>
-        )}
-      </select>
-    </div>
+    <SelectMenu
+      id={id}
+      value={language}
+      options={options}
+      onChange={(c) => void setLanguage(c)}
+      ariaLabel="Transcription language"
+      icon={<Languages />}
+      align={align}
+      inDialog={inDialog}
+    />
   );
 }
