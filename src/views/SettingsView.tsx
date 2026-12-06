@@ -67,12 +67,15 @@ function Section({
 }
 
 function Row({
+  id,
   label,
   description,
   htmlFor,
   children,
   stacked,
 }: {
+  /** For links straight to this setting (`goToSettings`). */
+  id?: string;
   label: string;
   description?: ReactNode;
   htmlFor?: string;
@@ -80,7 +83,7 @@ function Row({
   stacked?: boolean;
 }) {
   return (
-    <div className={clsx("px-5 py-3.5", stacked ? "space-y-2.5" : "flex items-center gap-6")}>
+    <div id={id} className={clsx("px-5 py-3.5", stacked ? "space-y-2.5" : "flex items-center gap-6")}>
       <div className="min-w-0 flex-1">
         <label htmlFor={htmlFor} className="block text-[13px] font-medium">
           {label}
@@ -694,6 +697,7 @@ export function SettingsView() {
               />
             </Row>
             <Row
+              id="auto-add-tasks"
               label="Add action items to Tasks"
               description="Put the assignments, readings and other to-dos an analysis finds straight on your task list. Otherwise you pick them from a recording's Summary."
             >

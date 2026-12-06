@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { BookOpen, CalendarClock, Flag, FolderKanban, Forward, GraduationCap, ListChecks, NotebookPen } from "lucide-react";
-import { CATEGORIES, PRIORITIES, categoryLabel, dueHint, dueState, formatDue, isoDay, type DueState } from "../../lib/tasks";
+import { CATEGORIES, PRIORITIES, categoryLabel, dueHint, dueState, formatDue, type DueState } from "../../lib/tasks";
 import type { TaskCategory, TaskFields, TaskPriority } from "../../lib/types";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Segmented, inputClass, textareaClass } from "../ui/misc";
 import { SelectMenu } from "../ui/SelectMenu";
+import { useToday } from "../../store/today";
 
 export const CATEGORY_ICONS: Record<TaskCategory, ReactNode> = {
   assignment: <NotebookPen />,
@@ -54,28 +55,32 @@ const DUE_TONES: Record<DueState, string> = {
   none: "bg-sunken text-muted",
 };
 
-/** The deadline: a date colored by urgency, or the words it was said in when there's no date. */
-export function DueChip({ due, dueText, done, onClick }: { due: string | null; dueText: string | null; done?: boolean; onClick?: () => void }) {
-  if (!due && !dueText) return null;
-  const today = isoDay();
+/** A deadline chip's look, words and tooltip; `today` comes from the shared day (useToday),
+ *  so chips roll over at midnight with the groups and the sidebar. */
+export function dueChipParts(due: string | null, dueText: string | null, done: boolean | undefined, today: string) {
   const state = done ? "later" : dueState(due, today);
   const hint = due ? dueHint(due, today) : null;
   const said = dueText ? `Said in the recording: “${dueText}”` : null;
-  const title = [due && `Due ${due}`, hint, said].filter(Boolean).join(" · ");
-  const body = (
-    <>
-      <CalendarClock />
-      {due ? formatDue(due, today) : <span dir="auto">{dueText}</span>}
-    </>
-  );
-  const cls = clsx(chip, DUE_TONES[state], done && "opacity-70");
-  return onClick ? (
-    <button type="button" onClick={onClick} title={title} className={clsx(cls, "hover:brightness-95 dark:hover:brightness-125")}>
-      {body}
-    </button>
-  ) : (
-    <span title={title} className={cls}>
-      {body}
+  return {
+    title: [due && `Due ${due}`, hint, said].filter(Boolean).join(" · "),
+    className: clsx(chip, DUE_TONES[state], done && "opacity-70"),
+    body: (
+      <>
+        <CalendarClock />
+        {due ? formatDue(due, today) : <span dir="auto">{dueText}</span>}
+      </>
+    ),
+  };
+}
+
+/** The deadline: a date colored by urgency, or the words it was said in when there's no date. */
+export function DueChip({ due, dueText, done }: { due: string | null; dueText: string | null; done?: boolean }) {
+  const today = useToday((s) => s.day);
+  if (!due && !dueText) return null;
+  const p = dueChipParts(due, dueText, done, today);
+  return (
+    <span title={p.title} className={p.className}>
+      {p.body}
     </span>
   );
 }
@@ -181,7 +186,7 @@ export function TaskDialog({
               options={PRIORITIES.map((p) => ({ value: p.id, label: p.label }))}
             />
           </Field>
-          <Field label="Due" htmlFor="task-due">
+          <Field label="Due date" htmlFor="task-due">
             <input ref={dueRef} id="task-due" type="date" value={f.due ?? ""} onChange={(e) => set({ due: e.target.value || null })} className={inputClass} />
           </Field>
           <Field label="Who" htmlFor="task-owner">

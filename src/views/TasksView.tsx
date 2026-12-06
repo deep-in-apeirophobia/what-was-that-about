@@ -5,7 +5,7 @@ import { formatTime } from "../lib/format";
 import { CATEGORIES, PRIORITIES, addDays, filterTasks, groupTasks, type TaskShow } from "../lib/tasks";
 import { detectDirection } from "../lib/text";
 import type { Task, TaskCategory, TaskFields } from "../lib/types";
-import { useApp } from "../store/app";
+import { goToSettings, useApp } from "../store/app";
 import { useLibrary } from "../store/library";
 import { useTasks } from "../store/tasks";
 import { useToday } from "../store/today";
@@ -13,7 +13,7 @@ import { toast } from "../store/toasts";
 import { Button, IconButton } from "../components/ui/Button";
 import { Menu, type MenuEntry } from "../components/ui/Menu";
 import { EmptyState, Segmented, Spinner, inputClass, inputSmallClass } from "../components/ui/misc";
-import { CATEGORY_ICONS, CategoryBadge, DueChip, EMPTY_FIELDS, PriorityBadge, TaskDialog } from "../components/tasks/TaskParts";
+import { CATEGORY_ICONS, CategoryBadge, DueChip, EMPTY_FIELDS, PriorityBadge, TaskDialog, dueChipParts } from "../components/tasks/TaskParts";
 
 const fieldsOf = (t: Task): TaskFields => ({
   title: t.title,
@@ -68,10 +68,9 @@ function TaskRow({
     // a choice like the others (so it lines up), checked when there's no date
     ...(withNone ? [{ key: "nodate", label: "No due date", checked: !task.due, onSelect: () => reschedule(null) }] : []),
   ];
+  // the due date has one control, its chip; the ⋯ menu keeps the rest
   const items: MenuEntry[] = [
     { key: "edit", label: "Edit…", icon: <Pencil />, onSelect: () => onEdit() },
-    { heading: "Due date" },
-    ...dueChoices(true),
     { heading: "Priority" },
     ...PRIORITIES.map((p) => ({
       key: `p-${p.id}`,
@@ -96,9 +95,10 @@ function TaskRow({
           // in Open a ticked row leaves, in Done a reopened one does: keep the keyboard's place
           if (leavesWhenToggled) focusAfterLeaving(row);
           void setDone(task.id, !task.done).then((ok) => {
-            // only when a done row leaves (otherwise it's in view), only once saved, and named
-            if (ok && leavesWhenToggled && !task.done)
-              toast.success("Marked done", task.title, { label: "Undo", onClick: () => void setDone(task.id, false) });
+            // only when the row leaves (otherwise it's in view), only once saved, and named;
+            // either way: done in Open, reopened in Done
+            if (ok && leavesWhenToggled)
+              toast.success(task.done ? "Reopened" : "Marked done", task.title, { label: "Undo", onClick: () => void setDone(task.id, task.done) });
           });
         }}
         className="group/check -m-[3px] flex size-6 shrink-0 items-center justify-center rounded-full"
@@ -127,26 +127,37 @@ function TaskRow({
           </p>
         )}
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-faint">
-          <DueChip due={task.due} dueText={task.dueText} done={task.done} onClick={() => onEdit("due")} />
-          {!task.due && !task.dueText && !task.done && (
-            // a typed task has no date: the quick choices, or the dialog on its Due field
+          {/* one due-date control: the chip (or "Add due date") opens the quick choices and
+              "Pick a date…"; a done task's chip just shows when it was due */}
+          {task.done ? (
+            <DueChip due={task.due} dueText={task.dueText} done />
+          ) : (
             <Menu
               items={[
                 { heading: "Due date" },
-                ...dueChoices(false),
+                ...dueChoices(!!task.due),
                 "separator",
                 { key: "pick", label: "Pick a date…", icon: <CalendarPlus />, onSelect: () => onEdit("due") },
               ]}
-              trigger={(p) => (
-                <button
-                  {...p}
-                  type="button"
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-muted hover:bg-hover hover:text-fg"
-                >
-                  <CalendarPlus className="size-3" />
-                  Add due date
-                </button>
-              )}
+              trigger={(p) => {
+                if (!task.due && !task.dueText)
+                  return (
+                    <button
+                      {...p}
+                      type="button"
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-muted hover:bg-hover hover:text-fg"
+                    >
+                      <CalendarPlus className="size-3" />
+                      Add due date
+                    </button>
+                  );
+                const chip = dueChipParts(task.due, task.dueText, false, today);
+                return (
+                  <button {...p} type="button" title={chip.title} className={clsx(chip.className, "hover:brightness-95 dark:hover:brightness-125")}>
+                    {chip.body}
+                  </button>
+                );
+              }}
             />
           )}
           <CategoryBadge category={task.category} />
@@ -226,7 +237,6 @@ function QuickAdd({ onAdded }: { onAdded: (t: Task) => void }) {
 
 export function TasksView({ focus }: { focus?: string }) {
   const { tasks, loaded, error } = useTasks();
-  const navigate = useApp((s) => s.navigate);
   const [show, setShow] = useState<TaskShow>("open");
   const [category, setCategory] = useState<TaskCategory | "all">("all");
   const [query, setQuery] = useState("");
@@ -314,7 +324,7 @@ export function TasksView({ focus }: { focus?: string }) {
             <EmptyState icon={<ListTodo />} title="No tasks yet" className="pt-14">
               Homework, readings and other action items from a recording's <b className="font-medium text-fg">Summary</b> land
               here. Add them there after analyzing a recording, or turn on{" "}
-              <button type="button" className="text-accent hover:underline" onClick={() => navigate({ name: "settings" })}>
+              <button type="button" className="text-accent hover:underline" onClick={() => goToSettings("auto-add-tasks", true)}>
                 Add action items to Tasks
               </button>{" "}
               in Settings. You can also type one above.
@@ -360,11 +370,11 @@ export function TasksView({ focus }: { focus?: string }) {
                     ...kinds.map((c) => ({
                       value: c.id,
                       label: (
-                        <span className={clsx("inline-flex items-center gap-1 [&>svg]:size-3", !counts.get(c.id) && category !== c.id && "opacity-60")}>
+                        <span className="inline-flex items-center gap-1 [&>svg]:size-3">
                           {CATEGORY_ICONS[c.id]}
                           {c.plural}
                           {/* counts in the label's own colour, like "Open 4" (faint fell under 4.5:1 on the
-                              chosen segment in dark); a kind with none here is dimmed but stays choosable */}
+                              chosen segment in dark); a "0" says a kind is empty here, no dimming needed */}
                           <span className="font-normal tabular-nums">{counts.get(c.id) ?? 0}</span>
                         </span>
                       ),
@@ -447,8 +457,9 @@ export function TasksView({ focus }: { focus?: string }) {
           const saved = editing && (await useTasks.getState().update(editing.id, f));
           if (saved) {
             setEditing(null);
-            // a new date may have moved it to another group: show it there
-            if (saved.due !== editing.due) reveal(saved);
+            // a new date may move it to another group, a new kind or wording may filter it out:
+            // show it either way, with focus on its row (the dialog's opener may be gone)
+            reveal(saved, true);
           }
         }}
       />

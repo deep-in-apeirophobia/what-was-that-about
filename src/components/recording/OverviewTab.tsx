@@ -10,7 +10,7 @@ import { useApp } from "../../store/app";
 import { useTasks } from "../../store/tasks";
 import { toast } from "../../store/toasts";
 import { DueChip } from "../tasks/TaskParts";
-import { Button, IconButton } from "../ui/Button";
+import { Button } from "../ui/Button";
 import { usePlayer } from "../../store/player";
 import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
@@ -158,16 +158,25 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                   type="button"
                   onClick={() => goToTasks(taskFor(it.text)?.id)}
                   title="It's on your task list: show it there"
-                  className="flex h-7 shrink-0 items-center gap-0.5 rounded-md ps-1.5 pe-1 text-[12px] font-medium text-accent hover:bg-accent-soft"
+                  // muted: the accent stays on what's left to add
+                  className="flex h-7 shrink-0 items-center gap-0.5 rounded-md ps-1.5 pe-1 text-[12px] font-medium text-muted hover:bg-hover hover:text-fg"
                 >
                   {/* a verb and a chevron: it goes somewhere (it's already added) */}
                   View task
                   <ChevronRight className="size-3.5" />
                 </button>
               ) : (
-                <IconButton label="Add to tasks" size="sm" disabled={busy != null} onClick={() => void add([it.text], it.text)}>
+                // a worded action, like "View task" beside it
+                <button
+                  type="button"
+                  disabled={busy != null}
+                  onClick={() => void add([it.text], it.text)}
+                  title="Add to your task list"
+                  className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-accent hover:bg-accent-soft disabled:opacity-50"
+                >
                   <Plus className="size-3.5" />
-                </IconButton>
+                  Add
+                </button>
               )}
             </li>
           );

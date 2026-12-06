@@ -77,8 +77,8 @@ function TasksEntry({ collapsed, active, urgent, overdue, open }: { collapsed: b
   const navigate = useApp((s) => s.navigate);
   // the page's colours: red once something is overdue, amber while it's only today
   const tone = overdue ? "danger" : "warn";
-  // say the page's group: Overdue (red) wins over Today (amber)
-  const status = overdue ? `${overdue} overdue` : urgent ? `${urgent} due today` : open ? `${open} open` : "";
+  // all that's due (today and overdue), so ticking one always lowers it; red while any is overdue
+  const status = urgent ? `${urgent} due${overdue ? `, ${overdue} overdue` : " today"}` : open ? `${open} open` : "";
   const label = status ? `Tasks (${status})` : "Tasks";
   if (collapsed)
     return (
@@ -115,7 +115,7 @@ function TasksEntry({ collapsed, active, urgent, overdue, open }: { collapsed: b
             tone === "danger" ? "bg-danger-soft text-danger" : "bg-warn-soft text-warn",
           )}
         >
-          {overdue ? `${overdue} overdue` : `${urgent} today`}
+          {urgent} due
         </span>
       ) : open > 0 ? (
         <span aria-hidden className="text-[11.5px] tabular-nums text-faint">
