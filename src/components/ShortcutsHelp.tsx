@@ -31,6 +31,7 @@ const GROUPS: { title: string; column?: 2; items: [string[], string][] }[] = [
     column: 2,
     items: [
       [["↑", "/", "↓"], "Move between recordings"],
+      [["A–Z · ا–ی"], "Jump to a title"],
       [["Enter"], "Open the recording"],
     ],
   },

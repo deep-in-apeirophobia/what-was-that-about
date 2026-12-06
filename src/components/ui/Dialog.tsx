@@ -8,13 +8,17 @@ import { pushEscape } from "./escapeStack";
 let openCount = 0;
 /** True while any modal overlay is open (global shortcuts back off). */
 export const isOverlayOpen = () => openCount > 0;
-/** Something modal that isn't a Dialog (the sidebar over a narrow window): the page's own
- *  shortcuts (play, seek, N for a note) back off until the returned release is called. */
-export function holdOverlay(): () => void {
-  openCount++;
+let pageHolds = 0;
+/** True while the page is covered: by a dialog, or by the sidebar opened over a narrow window.
+ *  The page's own shortcuts (play, seek, N for a note) back off; app-wide ones (search, help)
+ *  only back off for dialogs (`isOverlayOpen`), so they still work from the sidebar. */
+export const isPageCovered = () => openCount > 0 || pageHolds > 0;
+/** Cover the page until the returned release is called. */
+export function holdPage(): () => void {
+  pageHolds++;
   let held = true;
   return () => {
-    if (held) openCount--;
+    if (held) pageHolds--;
     held = false;
   };
 }

@@ -59,13 +59,16 @@ export function typeAhead(e: React.KeyboardEvent, root: HTMLElement | null, sele
   typedAt = now;
   const els = Array.from(root?.querySelectorAll<HTMLElement>(selector) ?? []);
   const start = els.indexOf(document.activeElement as HTMLElement);
-  // a repeated single letter cycles through its matches
-  const from = typed.length === 1 ? start + 1 : Math.max(start, 0);
+  // one letter, even pressed again and again ("l", "l"…), cycles through the titles it starts
+  const cycling = [...typed].every((c) => c === typed[0]);
+  const query = cycling ? typed[0] : typed;
+  const from = cycling ? start + 1 : Math.max(start, 0);
   for (let k = 0; k < els.length; k++) {
     const el = els[(from + k) % els.length];
-    // "Persian · فارسی" matches typing either name
-    const parts = (el.textContent ?? "").toLowerCase().split("·").map((t) => t.trim());
-    if (parts.some((t) => t.startsWith(typed))) {
+    // "Persian · فارسی" matches typing either name; a row with a second line (a date, a
+    // status) names what it matches on in data-typeahead, so "t" doesn't find "Today"
+    const parts = (el.dataset.typeahead ?? el.textContent ?? "").toLowerCase().split("·").map((t) => t.trim());
+    if (parts.some((t) => t.startsWith(query))) {
       e.preventDefault();
       el.focus();
       return;

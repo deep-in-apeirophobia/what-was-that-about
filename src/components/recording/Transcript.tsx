@@ -17,7 +17,7 @@ import { FONT_SIZES, useRecording } from "../../store/recording";
 import { attempt, toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
 import { Spinner } from "../ui/misc";
-import { isOverlayOpen } from "../ui/Dialog";
+import { isPageCovered } from "../ui/Dialog";
 import { NoteComposer } from "../notes/NoteComposer";
 import { NoteCard } from "../notes/NoteCard";
 import { NO_RANGES, SegmentRow, speakerItems, type SegmentHandlers } from "./SegmentRow";
@@ -558,7 +558,7 @@ export function Transcript() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.key.toLowerCase() !== "n" || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (isTypingTarget(e.target) || isOverlayOpen()) return;
+      if (isTypingTarget(e.target) || isPageCovered()) return;
       e.preventDefault();
       noteKey.current();
     };

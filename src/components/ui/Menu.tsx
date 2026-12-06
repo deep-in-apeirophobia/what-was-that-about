@@ -214,9 +214,12 @@ export function MenuRow({ item, onSelect }: { item: Omit<MenuItem, "key" | "onSe
       data-autofocus={item.checked || item.current ? "" : undefined}
       disabled={item.disabled}
       title={item.title}
+      data-typeahead={item.description && typeof item.label === "string" ? item.label : undefined}
       onClick={onSelect}
       onMouseMove={focusOnPointer}
       className={clsx(
+        // group: the second line reads muted on the focus grey (faint falls under 4.5:1 there in dark)
+        "group",
         menuRowClass,
         item.danger
           ? "text-danger focus:bg-danger-soft"
@@ -239,7 +242,9 @@ export function MenuRow({ item, onSelect }: { item: Omit<MenuItem, "key" | "onSe
             {item.label}
           </span>
           {/* on the current row's tint, faint text falls under 4.5:1 in dark */}
-          <span className={clsx("block truncate text-[11.5px] tabular-nums", item.current ? "text-muted" : "text-faint")}>{item.description}</span>
+          <span className={clsx("block truncate text-[11.5px] tabular-nums", item.current ? "text-muted" : "text-faint group-focus:text-muted")}>
+            {item.description}
+          </span>
         </span>
       ) : (
         <span className="min-w-0 flex-1 truncate text-left" dir="auto">

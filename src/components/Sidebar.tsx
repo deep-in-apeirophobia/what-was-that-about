@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import clsx from "clsx";
-import { ArrowDownToLine, AudioLines, Import, CircleHelp, History, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
+import { AudioLines, Import, RotateCw, CircleHelp, History, Library, Link2, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDay, formatDuration } from "../lib/format";
 import { isTauri } from "../lib/api";
 import { shortcut } from "../lib/platform";
@@ -13,7 +13,7 @@ import { Kbd } from "./ui/misc";
 import { Menu } from "./ui/Menu";
 import { useScrollFade } from "./ui/scrollFade";
 import { pushEscape } from "./ui/escapeStack";
-import { holdOverlay } from "./ui/Dialog";
+import { holdPage } from "./ui/Dialog";
 import { navigateWithArrows, typeAhead } from "./ui/Popover";
 import { importViaDialog } from "./LibraryHeader";
 import { STATUS_WORDS, overallProgress } from "./RecordingStatus";
@@ -38,7 +38,8 @@ function UpdateReady({ collapsed }: { collapsed: boolean }) {
         collapsed ? "size-7 justify-center" : "mt-2 h-8 w-full gap-2 rounded-lg px-2.5 text-[13px]",
       )}
     >
-      <ArrowDownToLine className={clsx("shrink-0", collapsed ? "size-3.5" : "size-4")} />
+      {/* restart, not a download arrow: the rail's Import icon already points down */}
+      <RotateCw className={clsx("shrink-0", collapsed ? "size-3.5" : "size-4")} />
       {!collapsed && label}
     </button>
   );
@@ -96,7 +97,8 @@ function MainAction({
         active
           ? // the current place is the one that stands out
             "border-accent/50 bg-accent-soft text-accent shadow-card"
-          : "border-line bg-surface text-fg hover:border-line-strong hover:bg-hover [&_svg]:text-muted",
+          : // in dark, the surface barely differs from the sidebar, so the border carries the shape
+            "border-line bg-surface text-fg hover:border-line-strong hover:bg-hover dark:border-line-strong [&_svg]:text-muted",
       )}
     >
       {icon}
@@ -122,7 +124,7 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
         aria-label={collapsed ? "Search everything" : undefined}
         aria-keyshortcuts="Control+K Meta+K"
         // expanded, it looks like a search field: the fastest way to an older recording
-        className={clsx(item, !collapsed && "border border-line bg-surface hover:border-line-strong hover:bg-surface")}
+        className={clsx(item, !collapsed && "border border-line bg-surface hover:border-line-strong hover:bg-surface dark:border-line-strong")}
       >
         <Search />
         {!collapsed && (
@@ -249,6 +251,12 @@ function RecentList() {
   const currentId = route.name === "recording" ? route.id : null;
   // the Tab stop: the row last moved to with the arrows, else the open recording, else the first
   const [lastFocused, setLastFocused] = useState<string | null>(null);
+  const [hintFor, setHintFor] = useState<string | null>(null);
+  // a row's tooltip carries its full title only when two lines cut it off (hover or focus)
+  const fullTitleIfCut = (e: React.SyntheticEvent<HTMLButtonElement>) => {
+    const t = e.currentTarget.querySelector<HTMLElement>("[data-title]");
+    e.currentTarget.title = t && t.scrollHeight > t.clientHeight + 1 ? (t.textContent ?? "") : "";
+  };
   const has = (id: string | null) => !!id && recordings.some((r) => r.id === id);
   const tabStop = has(lastFocused) ? lastFocused : has(currentId) ? currentId : recordings[0]?.id;
   const list = useRef<HTMLUListElement>(null);
@@ -262,7 +270,7 @@ function RecentList() {
     <div className="mt-4 flex min-h-0 flex-1 flex-col">
       <h2 className="px-2.5 pb-1.5 eyebrow">Recent</h2>
       <p id="recent-keys" className="sr-only">
-        Arrow keys move between recordings, Enter opens one.
+        Arrows move, letters jump to a title, Enter opens.
       </p>
       {loaded && !recordings.length ? (
         <p className="px-2.5 text-[12.5px] text-muted">Recordings you import show up here.</p>
@@ -273,8 +281,10 @@ function RecentList() {
           aria-label="Recent recordings"
           onKeyDown={(e) => {
             navigateWithArrows(e, list.current, "button");
-            // type a title's first letters to jump to it, as in the rail's menu
+            // type a title's first letters to jump to it, as in the rail's menu; Recent keeps every
+            // letter typed here, matched or not, so N doesn't start a note on the page behind
             typeAhead(e, list.current, "button");
+            if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
           }}
           onScroll={fade.onScroll}
           style={fade.style}
@@ -289,14 +299,16 @@ function RecentList() {
                   type="button"
                   onClick={() => openRecording(r.id)}
                   aria-current={active ? "page" : undefined}
+                  data-typeahead={r.title}
                   tabIndex={r.id === tabStop ? 0 : -1}
-                  onFocus={() => setLastFocused(r.id)}
-                  aria-describedby={r.id === tabStop ? "recent-keys" : undefined}
-                  // the full title only when two lines cut it off
-                  onMouseEnter={(e) => {
-                    const t = e.currentTarget.querySelector<HTMLElement>("[data-title]");
-                    e.currentTarget.title = t && t.scrollHeight > t.clientHeight + 1 ? r.title : "";
+                  onFocus={(e) => {
+                    setLastFocused(r.id);
+                    // the key hint is read once, on entering the list, not on every arrow press
+                    setHintFor(list.current?.contains(e.relatedTarget as Node | null) ? null : r.id);
+                    fullTitleIfCut(e);
                   }}
+                  aria-describedby={r.id === hintFor ? "recent-keys" : undefined}
+                  onMouseEnter={fullTitleIfCut}
                   className={clsx(
                     // scroll-margin: a row scrolled or arrowed to stops clear of the list's edge fades
                     "group relative flex w-full scroll-my-8 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
@@ -348,7 +360,7 @@ export function Sidebar() {
   const overlay = useApp((s) => s.narrow && s.narrowSidebarOpen);
   useEffect(() => (overlay ? pushEscape(toggle) : undefined), [overlay, toggle]);
   // and while it's open, the recording behind it doesn't take keys (arrows seek, N adds a note)
-  useEffect(() => (overlay ? holdOverlay() : undefined), [overlay]);
+  useEffect(() => (overlay ? holdPage() : undefined), [overlay]);
   // focus: into the list when it opens over the page; back to the rail's toggle when it closes,
   // unless something else already took focus (a recording opened from it keeps the page's focus)
   const aside = useRef<HTMLElement>(null);
@@ -392,7 +404,15 @@ export function Sidebar() {
             {!isTauri() && <div className="text-[11px] text-faint">Browser preview (mock)</div>}
           </div>
         )}
-        <IconButton label={`${collapsed ? "Expand" : "Collapse"} sidebar (${shortcut("B")})`} onClick={toggle} size="xs" aria-keyshortcuts="Control+B Meta+B">
+        <IconButton
+          label={`${collapsed ? "Expand" : "Collapse"} sidebar (${shortcut("B")})`}
+          onClick={toggle}
+          size="xs"
+          aria-keyshortcuts="Control+B Meta+B"
+          // on the rail it sits above the logo, so expanding never puts Library under the pointer
+          // (a second click then lands on the logo, not on a place)
+          className={collapsed ? "order-first" : undefined}
+        >
           {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
         </IconButton>
       </div>
@@ -442,7 +462,8 @@ export function Sidebar() {
             />
           )}
         </button>
-        {(needsSetup || installing) && !collapsed && (
+        {/* not on Speech models itself, which says it in full */}
+        {(needsSetup || installing) && !collapsed && route.name !== "models" && (
           // Expanded: say it in words, and go straight to Speech models (one hop, not two)
           <button
             type="button"
@@ -450,7 +471,8 @@ export function Sidebar() {
             title={installing ? "See the speech model's progress" : "Install a speech model to transcribe"}
             aria-label={installing ? "See the speech model's progress" : "Install a speech model"}
             className={clsx(
-              "rounded px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors",
+              // a gap from the Settings row, so the chip doesn't read as part of its tint
+              "ml-1 rounded px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors",
               installing ? "bg-accent-soft text-accent hover:bg-accent-soft/70" : "bg-warn-soft text-warn hover:bg-warn-soft/70",
             )}
           >

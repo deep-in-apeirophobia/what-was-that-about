@@ -6,7 +6,7 @@ import { useApp } from "../store/app";
 import { usePlayer } from "../store/player";
 import { useRecording } from "../store/recording";
 import { Button } from "../components/ui/Button";
-import { isOverlayOpen } from "../components/ui/Dialog";
+import { isPageCovered } from "../components/ui/Dialog";
 import { Spinner } from "../components/ui/misc";
 import { PlayerBar } from "../components/recording/PlayerBar";
 import { RecordingHeader } from "../components/recording/RecordingHeader";
@@ -25,7 +25,7 @@ const CONTROLS =
 function usePlayerShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isOverlayOpen()) return;
+      if (e.defaultPrevented || isPageCovered()) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
         const rec = useRecording.getState();
