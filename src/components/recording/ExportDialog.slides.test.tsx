@@ -77,6 +77,16 @@ describe("slide export", () => {
     expect(options).toEqual({ format: "pdf", layout: "timeline", includeTranscript: false });
   });
 
+  it("stores each image once in a ZIP, so it offers no once-or-each-time choice there", () => {
+    useSlides.setState({ info: { r1: { scan: null, slides: SLIDES, running: false, sourceMissing: false } } });
+    render(<ExportDialog detail={detail("/x/talk.mp4")} open slidesFirst onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Each time" }));
+    expect(screen.getByText("3 pages")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /^Slide images/ }));
+    expect(screen.queryByRole("radiogroup", { name: "Slides shown more than once" })).toBeNull();
+    expect(screen.getByText("2 images")).toBeTruthy();
+  });
+
   it("opens on the slides when there is no transcript, with the transcript formats off", () => {
     useSlides.setState({ info: { r1: { scan: null, slides: [], running: false, sourceMissing: false } } });
     render(<ExportDialog detail={detail("/x/talk.mp4", 0)} open onClose={() => {}} />);

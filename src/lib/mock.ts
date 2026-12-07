@@ -938,7 +938,7 @@ function mockExportPreview(s: RecState, format: ExportFormat, o: ExportOptions, 
     else if (b.kind === "speaker") out.push(`**${b.name}:**`);
     else if (b.kind === "para") out.push(runs(b.runs));
     else if (b.kind === "slide")
-      out.push(`![${b.caption}](${`${s.rec.title} slides`.replace(/ /g, "%20")}/slide-${String(b.number).padStart(2, "0")}.jpg)\n\n*${b.caption}*`);
+      out.push(`![${b.caption}](${`${s.rec.title} slides`.replace(/[\s"#%<>?[\\\]^`{|}()']/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`)}/slide-${String(b.number).padStart(2, "0")}.jpg)\n\n*${b.caption}*`);
     else out.push(`- ${b.task ? "[ ] " : ""}${runs(b.runs)}`);
   }
   return text(out.join("\n\n") + "\n");

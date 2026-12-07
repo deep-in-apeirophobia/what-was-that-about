@@ -141,11 +141,10 @@ pub fn scan(
         frames_seen += frames.len() as u32;
         for mut f in detect::detect(&frames, params) {
             f.source = si;
-            for a in &mut f.appearances {
-                a.0 += src.offset;
-                a.1 += src.offset;
+            f.appearances = on_timeline(&f.appearances, src.offset);
+            if !f.appearances.is_empty() {
+                found.push(f);
             }
-            found.push(f);
         }
     }
     // fold repeats across sources (Connect: one presenter sharing several times)
@@ -166,6 +165,15 @@ pub fn scan(
     out.sort_by(|a, b| a.appearances[0].start.total_cmp(&b.appearances[0].start));
     progress(1.0);
     Ok((out, frames_seen))
+}
+
+/// Appearances in a source's own time moved onto the recording's timeline: shifted by the
+/// source's offset, and cut at 0 (a Connect share can begin before the audio does).
+fn on_timeline(apps: &[(f64, f64)], offset: f64) -> Vec<(f64, f64)> {
+    apps.iter()
+        .map(|&(a, b)| ((a + offset).max(0.0), b + offset))
+        .filter(|&(a, b)| b > a)
+        .collect()
 }
 
 /// Where a recording's video is: the file itself, or for an Adobe Connect archive its
@@ -331,6 +339,16 @@ pub fn jpeg_components(bytes: &[u8]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appearances_before_the_audio_are_cut() {
+        // a share that began 30 s before the audio
+        assert_eq!(
+            on_timeline(&[(0.0, 20.0), (25.0, 40.0), (50.0, 70.0)], -30.0),
+            [(0.0, 10.0), (20.0, 40.0)]
+        );
+        assert_eq!(on_timeline(&[(0.0, 5.0)], 12.0), [(12.0, 17.0)]);
+    }
 
     #[test]
     fn crop_is_kept_inside_the_frame() {

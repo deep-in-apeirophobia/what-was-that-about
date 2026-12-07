@@ -110,8 +110,9 @@ export const useSlides = create<SlidesState>((set, get) => ({
   applyProgress: (p) => {
     set((s) => ({ progress: { ...s.progress, [p.recordingId]: p } }));
     if (p.stage === "running") return;
+    // done, cancelled or failed: the loaded info still says it's running until reloaded
+    void get().load(p.recordingId);
     if (p.stage === "done") {
-      void get().load(p.recordingId);
       const n = p.slideCount ?? 0;
       if (n === 0) toast.info("No slides found", "Nothing stayed on screen long enough to count as a slide.");
     } else if (p.stage === "error") {

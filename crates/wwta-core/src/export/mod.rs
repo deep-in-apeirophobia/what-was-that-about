@@ -180,6 +180,21 @@ pub fn slide_dir_name(md_stem: &str) -> String {
     format!("{} slides", md_stem.trim())
 }
 
+/// A path segment as it goes in a Markdown link: characters that would end the link or start
+/// a fragment or query (space, `#`, `?`, `%`, brackets…) percent-encoded. Other letters,
+/// Persian included, stay as they are, which Markdown readers accept.
+fn link_segment(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii_control() || " \"#%<>?[\\]^`{|}()'".contains(c) {
+            let _ = write!(o, "%{:02X}", c as u32);
+        } else {
+            o.push(c);
+        }
+    }
+    o
+}
+
 /// A slide's image file inside that folder.
 fn slide_file(number: u32) -> String {
     format!("slide-{number:02}.jpg")
@@ -793,8 +808,7 @@ fn markdown(doc: &Doc, slide_dir: &str) -> String {
             Block::Slide {
                 number, caption, ..
             } => {
-                // spaces as %20: every Markdown reader takes that in a link
-                let link = format!("{slide_dir}/{}", slide_file(*number)).replace(' ', "%20");
+                let link = format!("{}/{}", link_segment(slide_dir), slide_file(*number));
                 let _ = write!(
                     o,
                     "![{caption}]({link})
@@ -1360,6 +1374,15 @@ mod tests {
         // the preview (a cut transcript) leaves out slides after the last sentence it shows
         s.limit = 2;
         assert_eq!(outline(&build_doc(&s, &on)), ["Slide 1 · 0:00", "s0", "s1"]);
+    }
+
+    #[test]
+    fn markdown_links_survive_any_file_name() {
+        assert_eq!(
+            link_segment("Lecture #1 (draft) 100%? slides"),
+            "Lecture%20%231%20%28draft%29%20100%25%3F%20slides"
+        );
+        assert_eq!(link_segment("جلسه slides"), "جلسه%20slides");
     }
 
     #[test]

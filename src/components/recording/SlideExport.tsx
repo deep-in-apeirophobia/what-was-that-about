@@ -119,6 +119,8 @@ export function SlideOptions({
   const saidBlocker = format !== "md" ? "Only in Markdown" : !hasTranscript ? "Transcribe first" : null;
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line bg-surface px-3 py-2">
+      {/* a ZIP of images holds each slide once; its CSV lists every time it was shown */}
+      {format !== "images" && (
       <div className="flex items-center gap-2">
         <span className="text-[12.5px] text-muted">Shown more than once</span>
         <Segmented
@@ -132,6 +134,7 @@ export function SlideOptions({
           onChange={onLayout}
         />
       </div>
+      )}
       <div className="flex items-center gap-2">
         <Switch
           id="export-slides-said"
@@ -151,10 +154,11 @@ export function SlideOptions({
   );
 }
 
-/** Pages (PDF) or images the export will have. */
+/** Pages (PDF) or images (a ZIP stores each slide's image once) the export will have. */
 export function slideExportCount(chosen: Slide[], format: SlideExportFormat, layout: SlideExportLayout): string {
+  if (format !== "pdf") return pluralize(chosen.length, "image");
   const n = layout === "unique" ? chosen.length : chosen.reduce((sum, s) => sum + s.appearances.length, 0);
-  return format === "pdf" ? pluralize(n, "page") : pluralize(n, "image");
+  return pluralize(n, "page");
 }
 
 /** Ask where to save, then write the export. True when it was written. */

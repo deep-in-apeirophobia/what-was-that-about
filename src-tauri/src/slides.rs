@@ -122,19 +122,33 @@ fn require_ffmpeg(state: &AppState) -> CmdResult<Ffmpeg> {
     })
 }
 
-/// Sources of a recording's video on its timeline (Connect screen shares are extracted to
-/// a scratch folder that the caller removes).
+/// A folder of extracted Connect screen shares, removed when dropped. Each preview, scan and
+/// capture gets its own, so one finishing never deletes another's files.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if self.0.exists() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+/// Sources of a recording's video on its timeline. Connect screen shares are extracted to
+/// the returned scratch folder; keep it alive while the sources are in use.
 fn sources(
     app: &AppHandle,
     rec: &Recording,
-) -> anyhow::Result<(Vec<slides::VideoSource>, &'static str, PathBuf)> {
+) -> anyhow::Result<(Vec<slides::VideoSource>, &'static str, Scratch)> {
     let state = app.state::<AppState>();
-    let scratch = state
-        .paths
-        .recording_dir(&rec.id)
-        .join("slides")
-        .join("streams");
-    let (v, kind) = slides::video_sources(&video_file(rec), &scratch)?;
+    let scratch = Scratch(
+        state
+            .paths
+            .recording_dir(&rec.id)
+            .join("slides")
+            .join(format!("streams-{}", uuid::Uuid::new_v4().simple())),
+    );
+    let (v, kind) = slides::video_sources(&video_file(rec), &scratch.0)?;
     Ok((v, kind, scratch))
 }
 
@@ -150,7 +164,7 @@ pub async fn slide_preview_frame(app: AppHandle, id: String, time: f64) -> CmdRe
             .unwrap()
             .recording(&id)
             .map_err(anyhow_err)?;
-        let (srcs, _, scratch) = sources(&app, &rec).map_err(anyhow_err)?;
+        let (srcs, _, _scratch) = sources(&app, &rec).map_err(anyhow_err)?;
         // the share that is on screen at `time`, or the first one
         let src = srcs
             .iter()
@@ -174,9 +188,6 @@ pub async fn slide_preview_frame(app: AppHandle, id: String, time: f64) -> CmdRe
         let out = dir.join(format!("preview-{}.jpg", uuid::Uuid::new_v4().simple()));
         ff.grab(&src.file, local, None, 1280, &out)
             .map_err(anyhow_err)?;
-        if scratch.starts_with(state.paths.recording_dir(&id)) {
-            let _ = std::fs::remove_dir_all(&scratch);
-        }
         let (width, height) = std::fs::read(&out)
             .ok()
             .and_then(|b| slides::jpeg_size(&b))
@@ -317,9 +328,7 @@ fn run_scan(
             }
         },
     );
-    if kind == "connect-screenshare" {
-        let _ = std::fs::remove_dir_all(&scratch);
-    }
+    drop(scratch);
     let (found, frames) = result?;
     let scan = SlideScan {
         recording_id: rec.id.clone(),
@@ -378,9 +387,7 @@ pub async fn add_slide_at(app: AppHandle, id: String, time: f64) -> CmdResult<Sl
             slides::IMAGE_MAX_WIDTH,
             &path,
         );
-        if srcs.len() > 1 || scratch.exists() {
-            let _ = std::fs::remove_dir_all(&scratch);
-        }
+        drop(scratch);
         grabbed.map_err(anyhow_err)?;
         let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
         let (width, height) = slides::jpeg_size(&bytes).unwrap_or((0, 0));

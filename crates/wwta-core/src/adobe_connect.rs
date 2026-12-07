@@ -124,8 +124,14 @@ fn decode_entry(name: &str, reader: impl Read) -> Result<Option<Vec<f32>>> {
 
 /// Mix decoded tracks onto one timeline. Tracks without a known start are appended after the
 /// previous track (sorted by their stream numbers).
+/// Does a decoded stream have sound? Silent ones (a muted microphone) are left out of the mix,
+/// and so don't decide where its timeline starts.
+fn audible(pcm: &[f32]) -> bool {
+    pcm.iter().any(|s| s.abs() > 1e-4)
+}
+
 fn mix(mut tracks: Vec<Track>) -> Result<Vec<f32>> {
-    tracks.retain(|t| t.pcm.iter().any(|s| s.abs() > 1e-4));
+    tracks.retain(|t| audible(&t.pcm));
     if tracks.is_empty() {
         bail!("this Adobe Connect recording has no voice audio");
     }
@@ -283,7 +289,8 @@ pub fn decode_dir(
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScreenShare {
     pub file: PathBuf,
-    /// Seconds from the start of the mixed audio (the recording's timeline).
+    /// Seconds from the start of the mixed audio (the recording's timeline); negative when the
+    /// share began before the audio.
     pub offset: f64,
 }
 
@@ -297,25 +304,42 @@ fn stem(name: &str) -> String {
     b.rsplit_once('.').map(|p| p.0.to_string()).unwrap_or(b)
 }
 
-/// Place screen shares on the audio timeline: the mix starts at the earliest voice stream
-/// (see [`mix`]), so a share's offset is its start minus that. Shares without a start time
-/// are placed at 0.
-fn place_shares(
+/// Where the mixed audio starts (ms on the meeting clock), as [`mix`] decides it: the earliest
+/// start of a voice stream that decodes and has sound. `decode` decodes one stream by name;
+/// streams are tried in start order, so usually only the first is decoded. When none can be
+/// decoded, the earliest voice stream's start.
+fn audio_origin(
     starts: &HashMap<String, u64>,
     voice: &[String],
+    mut decode: impl FnMut(&str) -> Result<Option<Vec<f32>>>,
+) -> u64 {
+    let mut timed: Vec<(u64, &String)> = voice
+        .iter()
+        .filter_map(|n| Some((starts.get(&stem(n)).copied()?, n)))
+        .collect();
+    timed.sort();
+    timed
+        .iter()
+        .find(|(_, n)| matches!(decode(n), Ok(Some(pcm)) if audible(&pcm)))
+        .or(timed.first())
+        .map(|(ms, _)| *ms)
+        .unwrap_or(0)
+}
+
+/// Place screen shares on the audio timeline, which starts at `zero` (ms, see
+/// [`audio_origin`]): a share's offset is its start minus that, negative when sharing began
+/// before anyone's audio. Shares without a start time are placed at 0.
+fn place_shares(
+    starts: &HashMap<String, u64>,
+    zero: u64,
     shares: Vec<(String, PathBuf)>,
 ) -> Vec<ScreenShare> {
-    let zero = voice
-        .iter()
-        .filter_map(|n| starts.get(&stem(n)).copied())
-        .min()
-        .unwrap_or(0);
     let mut out: Vec<ScreenShare> = shares
         .into_iter()
         .map(|(name, file)| ScreenShare {
             offset: starts
                 .get(&stem(&name))
-                .map(|ms| ms.saturating_sub(zero) as f64 / 1000.0)
+                .map(|&ms| (ms as i64 - zero as i64) as f64 / 1000.0)
                 .unwrap_or(0.0),
             file,
         })
@@ -341,7 +365,10 @@ pub fn screen_shares(path: &Path, scratch: &Path) -> Result<Vec<ScreenShare>> {
                 voice.push(name);
             }
         }
-        return Ok(place_shares(&starts, &voice, shares));
+        let zero = audio_origin(&starts, &voice, |name| {
+            decode_entry(name, std::fs::File::open(path.join(name))?)
+        });
+        return Ok(place_shares(&starts, zero, shares));
     }
     let f = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut z =
@@ -373,7 +400,10 @@ pub fn screen_shares(path: &Path, scratch: &Path) -> Result<Vec<ScreenShare>> {
         std::io::copy(&mut entry, &mut out)?;
         shares.push((name, dest));
     }
-    Ok(place_shares(&starts, &voice, shares))
+    let zero = audio_origin(&starts, &voice, |name| {
+        decode_entry(&base_name(name), z.by_name(name)?)
+    });
+    Ok(place_shares(&starts, zero, shares))
 }
 
 pub fn is_connect_dir(path: &Path) -> bool {
@@ -622,9 +652,10 @@ mod tests {
             "cameraVoip_1_3.flv".to_string(),
             "x/cameraVoip_2_5.flv".to_string(),
         ];
+        let sound = |_: &str| Ok(Some(vec![0.5f32]));
         let shares = place_shares(
             &starts,
-            &voice,
+            audio_origin(&starts, &voice, sound),
             vec![
                 ("screenshare_1_2.flv".into(), PathBuf::from("/s/b.flv")),
                 ("screenshare_9_9.flv".into(), PathBuf::from("/s/a.flv")),
@@ -644,6 +675,47 @@ mod tests {
                 offset: 60.0
             }
         );
+    }
+
+    #[test]
+    fn the_timeline_starts_where_the_mix_does() {
+        let starts: HashMap<String, u64> = [
+            ("cameraVoip_1_1".to_string(), 0u64),
+            ("cameraVoip_2_2".to_string(), 60_000),
+            ("cameraVoip_3_3".to_string(), 90_000),
+            ("screenshare_1_4".to_string(), 30_000),
+        ]
+        .into_iter()
+        .collect();
+        let voice: Vec<String> = [
+            "cameraVoip_3_3.flv",
+            "cameraVoip_1_1.flv",
+            "cameraVoip_2_2.flv",
+        ]
+        .map(String::from)
+        .to_vec();
+        // the stream at 0 is silent, so the mix (and the slides) start at 60 s
+        let mut decoded = vec![];
+        let zero = audio_origin(&starts, &voice, |n| {
+            decoded.push(n.to_string());
+            Ok(Some(if n.contains("_1_1") {
+                vec![0.0; 8]
+            } else {
+                vec![0.3; 8]
+            }))
+        });
+        assert_eq!(zero, 60_000);
+        // tried in start order, stopping at the first with sound
+        assert_eq!(decoded, ["cameraVoip_1_1.flv", "cameraVoip_2_2.flv"]);
+        // a share that began before that sits before the audio's start
+        let shares = place_shares(
+            &starts,
+            zero,
+            vec![("screenshare_1_4.flv".into(), "/s.flv".into())],
+        );
+        assert_eq!(shares[0].offset, -30.0);
+        // nothing decodes: the earliest voice stream, as before
+        assert_eq!(audio_origin(&starts, &voice, |_| anyhow::bail!("bad")), 0);
     }
 
     #[test]
