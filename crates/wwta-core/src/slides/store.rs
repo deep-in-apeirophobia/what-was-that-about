@@ -40,6 +40,18 @@ fn end_at_next_start(conn: &Connection, recording_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Number the recording's slides in order of first appearance.
+fn renumber(conn: &Connection, recording_id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE slides SET idx = (SELECT COUNT(*) FROM slides o WHERE o.recording_id = slides.recording_id AND \
+         ((SELECT MIN(start) FROM slide_appearances WHERE slide_id = o.id), o.created_at, o.id) < \
+         ((SELECT MIN(start) FROM slide_appearances WHERE slide_id = slides.id), slides.created_at, slides.id)) \
+         WHERE recording_id = ?1",
+        [recording_id],
+    )?;
+    Ok(())
+}
+
 fn insert_slide(conn: &Connection, s: &Slide) -> Result<()> {
     conn.execute(
         "INSERT INTO slides (id, recording_id, idx, image_path, width, height, hash, origin, hidden, created_at) \
@@ -78,18 +90,6 @@ impl Db {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// Number the recording's slides by first appearance.
-    fn renumber_slides(&self, recording_id: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE slides SET idx = (SELECT COUNT(*) FROM slides o WHERE o.recording_id = slides.recording_id AND \
-             ((SELECT MIN(start) FROM slide_appearances WHERE slide_id = o.id), o.created_at, o.id) < \
-             ((SELECT MIN(start) FROM slide_appearances WHERE slide_id = slides.id), slides.created_at, slides.id)) \
-             WHERE recording_id = ?1",
-            [recording_id],
-        )?;
-        Ok(())
     }
 
     /// Replace the detected slides of a recording (slides added by hand stay). Returns the
@@ -138,8 +138,8 @@ impl Db {
             [rid],
         )?;
         end_at_next_start(&tx, rid)?;
+        renumber(&tx, rid)?;
         tx.commit()?;
-        self.renumber_slides(rid)?;
         let kept: std::collections::HashSet<String> =
             slides.iter().map(|s| s.image_path.clone()).collect();
         Ok(old.into_iter().filter(|p| !kept.contains(p)).collect())
@@ -191,9 +191,12 @@ impl Db {
     /// Add a slide the user captured. It takes over from the slide that was on screen when it
     /// starts, and gives way to the next one (see [`end_at_next_start`]).
     pub fn add_slide(&self, s: &Slide) -> Result<Slide> {
-        insert_slide(&self.conn, s)?;
-        end_at_next_start(&self.conn, &s.recording_id)?;
-        self.renumber_slides(&s.recording_id)?;
+        // all or nothing: a failed add leaves no slide without its times
+        let tx = self.conn.unchecked_transaction()?;
+        insert_slide(&tx, s)?;
+        end_at_next_start(&tx, &s.recording_id)?;
+        renumber(&tx, &s.recording_id)?;
+        tx.commit()?;
         self.slide(&s.id)
     }
 
@@ -215,11 +218,13 @@ impl Db {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
+        let appearances = self.slide_appearances(id)?;
+        let tx = self.conn.unchecked_transaction()?;
         // a slide the user added gives its time back to the slide it cut short
         if let Some((_, rid, origin)) = &found {
             if origin == "manual" {
-                for a in self.slide_appearances(id)? {
-                    self.conn.execute(
+                for a in appearances {
+                    tx.execute(
                         "UPDATE slide_appearances SET \"end\" = ?3 \
                          WHERE recording_id = ?1 AND slide_id != ?4 AND \"end\" = ?2",
                         params![rid, a.start, a.end, id],
@@ -227,13 +232,13 @@ impl Db {
                 }
             }
         }
-        self.conn
-            .execute("DELETE FROM slides WHERE id = ?1", [id])?;
+        tx.execute("DELETE FROM slides WHERE id = ?1", [id])?;
         if let Some((_, rid, _)) = &found {
             // ...but never past the next slide (one that starts where the capture did)
-            end_at_next_start(&self.conn, rid)?;
-            self.renumber_slides(rid)?;
+            end_at_next_start(&tx, rid)?;
+            renumber(&tx, rid)?;
         }
+        tx.commit()?;
         Ok(found.map(|f| f.0))
     }
 }
@@ -282,6 +287,30 @@ mod tests {
                 .collect(),
             created_at: now_iso(),
         }
+    }
+
+    #[test]
+    fn relinking_follows_the_file_played() {
+        let db = Db::open_in_memory().unwrap();
+        rec(&db);
+        // played from the original: both move
+        db.relink_source("r", "/moved/v.mp4", false).unwrap();
+        let r = db.recording("r").unwrap();
+        assert_eq!(
+            (r.source_path.as_str(), r.audio_path.as_str()),
+            ("/moved/v.mp4", "/moved/v.mp4")
+        );
+        // played from a library copy: it stays, unless it's gone too
+        db.conn
+            .execute(
+                "UPDATE recordings SET audio_path = '/lib/v.mp4' WHERE id = 'r'",
+                [],
+            )
+            .unwrap();
+        db.relink_source("r", "/again/v.mp4", false).unwrap();
+        assert_eq!(db.recording("r").unwrap().audio_path, "/lib/v.mp4");
+        db.relink_source("r", "/again/v.mp4", true).unwrap();
+        assert_eq!(db.recording("r").unwrap().audio_path, "/again/v.mp4");
     }
 
     #[test]

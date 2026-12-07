@@ -72,12 +72,15 @@ pub async fn set_ffmpeg_path(app: AppHandle, path: Option<String>) -> CmdResult<
 }
 
 /// The file to read video from: the copy in the library if there is one, else the original.
+/// Audio the app decoded itself (an Adobe Connect mix, a format the player can't read).
+fn is_decoded_audio(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with("pcm16k"))
+}
+
 fn video_file(rec: &Recording) -> PathBuf {
     let audio = PathBuf::from(&rec.audio_path);
-    let is_pcm = audio
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().starts_with("pcm16k"));
-    if !is_pcm && audio.is_file() {
+    if !is_decoded_audio(&audio) && audio.is_file() {
         audio
     } else {
         PathBuf::from(&rec.source_path)
@@ -344,11 +347,21 @@ fn run_scan(
         frames,
         created_at: now_iso(),
     };
-    let removed = state
+    let saved = state
         .db
         .lock()
         .unwrap()
-        .replace_detected_slides(&scan, &found)?;
+        .replace_detected_slides(&scan, &found);
+    let removed = match saved {
+        Ok(r) => r,
+        Err(e) => {
+            // not saved (the recording was deleted meanwhile): its new images go too
+            for s in &found {
+                let _ = std::fs::remove_file(&s.image_path);
+            }
+            return Err(e);
+        }
+    };
     for p in removed {
         let _ = std::fs::remove_file(p);
     }
@@ -506,7 +519,13 @@ pub fn relink_source(app: AppHandle, id: String, path: String) -> CmdResult<Reco
     }
     let state = app.state::<AppState>();
     let db = state.db.lock().unwrap();
-    db.relink_source(&id, &path).map_err(anyhow_err)?;
+    let rec = db.recording(&id).map_err(anyhow_err)?;
+    // a library copy of the video that's gone too is replaced (playback uses it); a Connect
+    // recording's decoded audio is its own file and stays
+    let audio = Path::new(&rec.audio_path);
+    let replace_audio = !is_decoded_audio(audio) && !audio.exists();
+    db.relink_source(&id, &path, replace_audio)
+        .map_err(anyhow_err)?;
     let _ = app.asset_protocol_scope().allow_file(&path);
     events::recording_updated(&app, &db, &id);
     db.recording(&id).map_err(anyhow_err)

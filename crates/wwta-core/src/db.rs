@@ -475,11 +475,13 @@ impl Db {
 
     /// Point a recording at its original file in a new place. When the recording plays
     /// straight from that file (not copied into the library), playback follows it.
-    pub fn relink_source(&self, id: &str, path: &str) -> Result<()> {
+    /// Point a recording at its moved original. The file played changes with it when it was
+    /// the original, or when `replace_audio` (the library copy is gone too).
+    pub fn relink_source(&self, id: &str, path: &str, replace_audio: bool) -> Result<()> {
         self.conn.execute(
-            "UPDATE recordings SET audio_path = CASE WHEN audio_path = source_path THEN ?2 ELSE audio_path END, \
+            "UPDATE recordings SET audio_path = CASE WHEN audio_path = source_path OR ?4 THEN ?2 ELSE audio_path END, \
              source_path = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, path, now_iso()],
+            params![id, path, now_iso(), replace_audio],
         )?;
         Ok(())
     }

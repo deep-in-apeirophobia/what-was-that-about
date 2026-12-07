@@ -871,6 +871,9 @@ pub fn rename_recording(
 #[tauri::command]
 pub fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.worker.cancel(&id);
+    if let Some(scan) = state.slide_jobs.lock().unwrap().get(&id) {
+        scan.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let attachments = {
         let db = state.db.lock().unwrap();
         let paths = db.recording_attachment_paths(&id).unwrap_or_default();
