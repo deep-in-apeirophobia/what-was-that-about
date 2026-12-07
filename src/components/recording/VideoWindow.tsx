@@ -63,7 +63,8 @@ export const useVideoWindow = create<VideoWindowState>((set, get) => {
 
 /** Keep a window of `width` (16:9) inside a viewport of `vw`×`vh`. */
 export function clampPlacement(p: Pick<Placement, "right" | "bottom" | "width">, vw: number, vh: number) {
-  const width = Math.round(Math.max(MIN_W, Math.min(p.width, vw - 2 * EDGE, 960)));
+  // no wider than fits the viewport's height either, so the top controls stay in view
+  const width = Math.round(Math.max(MIN_W, Math.min(p.width, vw - 2 * EDGE, ((vh - 2 * EDGE) * 16) / 9, 960)));
   const height = (width * 9) / 16;
   return {
     width,
@@ -186,9 +187,11 @@ export const VideoWindow = forwardRef<HTMLVideoElement, { src: string | undefine
     };
     wake();
     window.addEventListener("mousemove", wake);
+    window.addEventListener("keydown", wake);
     return () => {
       clearTimeout(t);
       window.removeEventListener("mousemove", wake);
+      window.removeEventListener("keydown", wake);
     };
   }, [full]);
 
@@ -268,6 +271,7 @@ export const VideoWindow = forwardRef<HTMLVideoElement, { src: string | undefine
         onPointerDown={(e) => onPointerDown(e, "move")}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onClick={() => full && usePlayer.getState().toggle()}
         onDoubleClick={() => (full ? exitFull() : void enterFull())}
       />
       {noPicture && (
@@ -312,7 +316,11 @@ export const VideoWindow = forwardRef<HTMLVideoElement, { src: string | undefine
           </div>
         </>
       )}
-      {full && <div className={clsx("transition-opacity", idle && playing && "opacity-0")}>{<FullscreenControls onExit={exitFull} />}</div>}
+      {full && (
+        <div className={clsx("transition-opacity focus-within:opacity-100", idle && playing && "opacity-0")}>
+          <FullscreenControls onExit={exitFull} />
+        </div>
+      )}
     </div>
   );
 });

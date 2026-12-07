@@ -44,6 +44,8 @@ describe("clampPlacement", () => {
     });
     expect(clampPlacement({ right: -50, bottom: 0, width: 100 }, 1280, 800)).toMatchObject({ right: 12, bottom: 12, width: 240 });
     expect(clampPlacement({ right: 20, bottom: 20, width: 5000 }, 1280, 800).width).toBe(960);
+    // a short viewport: no wider than its height allows, so the top stays in view
+    expect(clampPlacement({ right: 20, bottom: 20, width: 960 }, 1280, 500).width).toBe(Math.round((476 * 16) / 9));
   });
 });
 

@@ -727,8 +727,10 @@ pub fn build_doc(src: &Source, o: &ExportOptions) -> Doc {
             blocks.push(Block::Heading { level: 3, text });
             last_speaker = None; // name the speaker again under a new heading
         }
-        // slides that came up before this sentence started (a sentence already under way
-        // when a slide changes stays with the slide before)
+        // slides that came up before this sentence started, or within half a second after:
+        // slides are sampled once a second, so one found at 10.25 s changed somewhere in the
+        // second before, and a sentence starting at 10.0 s is about it. A sentence well under
+        // way when a slide changes stays with the slide before.
         while let Some(&sh) = showings.get(next_slide).filter(|sh| sh.0 < s.start + 0.5) {
             blocks.push(slide_block(sh));
             next_slide += 1;

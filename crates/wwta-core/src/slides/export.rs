@@ -220,10 +220,10 @@ pub fn export(
         Ok(())
     })();
     match result {
-        Ok(()) => {
-            std::fs::rename(&tmp, out)?;
-            Ok(())
-        }
+        Ok(()) => std::fs::rename(&tmp, out).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.into()
+        }),
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);
             Err(e)

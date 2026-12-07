@@ -347,15 +347,18 @@ fn run_scan(
         frames,
         created_at: now_iso(),
     };
-    let saved = state
-        .db
-        .lock()
-        .unwrap()
-        .replace_detected_slides(&scan, &found);
+    let saved = {
+        let mut db = state.db.lock().unwrap();
+        if cancel.load(Ordering::Relaxed) {
+            Err(anyhow::anyhow!("cancelled"))
+        } else {
+            db.replace_detected_slides(&scan, &found)
+        }
+    };
     let removed = match saved {
         Ok(r) => r,
         Err(e) => {
-            // not saved (the recording was deleted meanwhile): its new images go too
+            // not saved (cancelled, or the recording was deleted meanwhile): its images go too
             for s in &found {
                 let _ = std::fs::remove_file(&s.image_path);
             }

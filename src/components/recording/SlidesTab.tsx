@@ -116,6 +116,7 @@ function SourceMissing({ recordingId }: { recordingId: string }) {
 function CantReadVideo({ recordingId, missing }: { recordingId: string; missing: "ffmpeg" | "source" }) {
   const title = useRecording((s) => s.detail?.recording.title ?? "");
   const loading = useSlides((s) => s.toolLoading);
+  const custom = useSlides((s) => s.tool?.customPath);
   return missing === "source" ? (
     <Banner
       tone="warn"
@@ -137,9 +138,27 @@ function CantReadVideo({ recordingId, missing }: { recordingId: string; missing:
       title="ffmpeg wasn't found."
       className="m-3 mb-0"
       action={
-        <Button size="sm" loading={loading} onClick={() => void useSlides.getState().loadTool()}>
-          Check again
-        </Button>
+        <div className="flex shrink-0 gap-1.5">
+          <Button
+            size="sm"
+            onClick={async () => {
+              const p = await pickFfmpeg();
+              if (p && (await useSlides.getState().setFfmpegPath(p))) toast.success("Using this ffmpeg", p);
+            }}
+          >
+            Choose…
+          </Button>
+          {custom ? (
+            // the chosen one moved: look in the usual places instead
+            <Button size="sm" onClick={() => void useSlides.getState().setFfmpegPath(null)}>
+              Look again
+            </Button>
+          ) : (
+            <Button size="sm" loading={loading} onClick={() => void useSlides.getState().loadTool()}>
+              Check again
+            </Button>
+          )}
+        </div>
       }
     >
       These slides stay; finding or adding more needs it.
