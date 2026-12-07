@@ -17,6 +17,7 @@ fn main() {
         }
     }
     forward_dotenv();
+    forward_app_version();
     embed_frontend_table();
     tauri_build::build()
 }
@@ -33,6 +34,18 @@ fn embed_frontend_table() {
         serde_json::to_vec(&files).unwrap(),
     )
     .unwrap();
+}
+
+/// The app's version lives in package.json (Tauri and CI's release tags read it there), not
+/// in Cargo.toml, so analytics reads it from there too.
+fn forward_app_version() {
+    println!("cargo:rerun-if-changed=../package.json");
+    let text = std::fs::read_to_string("../package.json").expect("reading ../package.json");
+    let pkg: serde_json::Value = serde_json::from_str(&text).expect("parsing ../package.json");
+    let version = pkg["version"]
+        .as_str()
+        .expect("package.json has no version");
+    println!("cargo:rustc-env=WWTA_APP_VERSION={version}");
 }
 
 /// Telemetry keys are read with `option_env!` at compile time. Let a repo-root `.env`

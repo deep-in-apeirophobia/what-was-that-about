@@ -19,7 +19,9 @@ fn main() -> Result<()> {
         .and_then(|i| args.get(i + 1))
         .map(|v| -> Result<Crop> {
             let n: Vec<f64> = v.split(',').map(|x| x.parse()).collect::<Result<_, _>>()?;
-            let [x, y, w, h] = n[..] else { bail!("--crop takes x,y,w,h") };
+            let [x, y, w, h] = n[..] else {
+                bail!("--crop takes x,y,w,h")
+            };
             Ok(Crop { x, y, w, h })
         })
         .transpose()?;
@@ -60,7 +62,12 @@ fn main() -> Result<()> {
             .iter()
             .map(|a| format!("{:.0}-{:.0}", a.start, a.end))
             .collect();
-        println!("slide {:>2}  [{}]  {}", s.idx + 1, times.join(", "), s.image_path);
+        println!(
+            "slide {:>2}  [{}]  {}",
+            s.idx + 1,
+            times.join(", "),
+            s.image_path
+        );
     }
     Ok(())
 }

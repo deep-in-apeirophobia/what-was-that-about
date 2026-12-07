@@ -23,7 +23,7 @@ import { slideAt, useSlides } from "../../store/slides";
 import { attempt, toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
 import { Menu } from "../ui/Menu";
-import { EmptyState, ProgressBar, Spinner, Switch } from "../ui/misc";
+import { EmptyState, ProgressBar, Spinner, Switch, timePillClass } from "../ui/misc";
 
 export function SlideImage({ slide, className }: { slide: Pick<Slide, "imagePath" | "width" | "height" | "idx">; className?: string }) {
   const url = useAssetUrl(slide.imagePath);
@@ -38,7 +38,7 @@ export function SlideImage({ slide, className }: { slide: Pick<Slide, "imagePath
 function installHint(): string {
   if (isMac) return "brew install ffmpeg";
   if (/Windows/i.test(navigator.userAgent)) return "winget install ffmpeg";
-  return "sudo apt install ffmpeg (or your distribution's package manager)";
+  return "sudo apt install ffmpeg";
 }
 
 function FfmpegMissing() {
@@ -78,7 +78,8 @@ function FfmpegMissing() {
       }
     >
       <p>
-        The app reads the video with <b>ffmpeg</b>, a free program it doesn't include. Install it, then press Check again:
+        The app reads the video with <b>ffmpeg</b>, a free program it doesn't include. Install it (on Linux, with your
+        package manager), then press Check again:
       </p>
       <code className="mt-2 block rounded-md bg-sunken px-2 py-1 font-mono text-[12px] text-fg">{installHint()}</code>
       <p className="mt-2">If it's installed somewhere unusual, choose the ffmpeg program yourself.</p>
@@ -196,19 +197,19 @@ function ScanSetup({ recordingId, initialCrop, onCancel }: { recordingId: string
         <div className="text-[13px]">
           <div className="font-semibold">Find the slides in this video</div>
           <p className="mt-0.5 text-muted">
-            Every picture that stays on screen for a few seconds becomes a slide. Bullets that appear one by one are kept as one
-            slide, and a slide shown again is listed once with each time it was on screen.
+            Anything that stays on screen for a few seconds becomes a slide. Bullets added one at a time stay one slide, and a
+            slide shown again is listed once, with each time it was up.
           </p>
         </div>
       </div>
-      <label className="flex items-center gap-2.5 rounded-lg border border-line px-3 py-2 text-[13px]">
-        <Switch checked={useCrop} onChange={setUseCrop} label="Only look at part of the screen" />
-        <span className="flex-1">
-          <span className="font-medium">Only look at part of the screen</span>
-          <span className="block text-[12px] text-muted">Leave out webcams, chat and meeting controls.</span>
-        </span>
-        <CropIcon className="size-4 text-muted" />
-      </label>
+      <div className="flex items-start gap-2.5 rounded-lg border border-line px-3 py-2.5">
+        <Switch id="slides-crop" checked={useCrop} onChange={setUseCrop} label="Only part of the screen" />
+        <label htmlFor="slides-crop" className="min-w-0 flex-1 cursor-pointer text-[13px] leading-5">
+          Only part of the screen
+          <span className="block text-[11.5px] leading-4 text-faint">Leaves out webcams, chat and meeting controls</span>
+        </label>
+        <CropIcon className="size-4 shrink-0 text-faint" />
+      </div>
       {useCrop && (
         <div className="space-y-2">
           {frame ? <CropPicker frame={frame} crop={crop} onChange={setCrop} /> : <div className="grid aspect-video place-items-center rounded-md bg-sunken"><Spinner /></div>}
@@ -261,9 +262,10 @@ function SlideCard({ slide, active }: { slide: Slide; active: boolean }) {
         <SlideImage slide={slide} />
       </button>
       <div className="mt-1.5 flex items-center gap-1.5">
-        <span className="text-[12.5px] font-semibold">Slide {slide.idx + 1}</span>
-        {slide.origin === "manual" && <span className="text-[11px] text-faint">added by you</span>}
-        <div className="ml-auto opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+        <span className="text-[12.5px] font-medium">Slide {slide.idx + 1}</span>
+        {slide.origin === "manual" && <span className="text-[11px] text-faint">Added by you</span>}
+        {slide.hidden && <span className="text-[11px] text-faint">Hidden</span>}
+        <div className="ms-auto opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
           <Menu
             align="end"
             items={[
@@ -291,10 +293,11 @@ function SlideCard({ slide, active }: { slide: Slide; active: boolean }) {
             key={a.start}
             type="button"
             onClick={() => seek(a.start, true)}
-            className="rounded bg-sunken px-1.5 py-0.5 text-[11.5px] text-muted tabular-nums hover:bg-hover hover:text-fg"
-            title="Play from here"
+            className={timePillClass}
+            title={`Shown ${formatTime(a.start)}–${formatTime(a.end)}. Play from here`}
+            dir="ltr"
           >
-            {formatTime(a.start)}–{formatTime(a.end)}
+            {formatTime(a.start)}
           </button>
         ))}
       </div>
@@ -332,7 +335,7 @@ export function SlidesTab() {
         <div className="flex items-center gap-2 text-[13px]">
           <Spinner />
           <span className="font-medium">Looking for slides…</span>
-          <span className="ml-auto text-muted tabular-nums">{pct}%</span>
+          <span className="ms-auto text-muted tabular-nums">{pct}%</span>
         </div>
         <ProgressBar value={progress?.fraction ?? 0} label="Finding slides" />
         <p className="text-[12px] text-muted">This reads the whole video once. You can keep listening or open other recordings meanwhile.</p>
@@ -358,10 +361,10 @@ export function SlidesTab() {
   return (
     <div>
       <div className="flex items-center gap-1 border-b border-line px-3 py-2">
-        <span className="text-[12px] text-muted">
-          {pluralize(info.slides.length - hiddenCount, "slide")} · {pluralize(appearances, "appearance")}
+        <span className="ps-1 text-[12px] text-muted">
+          {pluralize(info.slides.length - hiddenCount, "slide")}, shown {pluralize(appearances, "time")}
         </span>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ms-auto flex items-center gap-1">
           <Button
             size="sm"
             variant="ghost"

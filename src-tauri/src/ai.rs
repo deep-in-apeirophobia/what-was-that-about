@@ -11,17 +11,18 @@ use futures_util::{StreamExt, TryStreamExt};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 use wwta_core::agent::draft::Draft;
-use wwta_core::agent::tools::{DocOutput, DocStats, Scope, ToolBox};
+use wwta_core::agent::tools::{DocOutput, DocStats, Scope, SpeakerFilter, ToolBox};
 use wwta_core::agent::{self, add_usage, Agent, Context, Host, RecordingFacts, Stats};
 use wwta_core::context::{self, MsgCost};
 use wwta_core::db::thread_title;
 use wwta_core::llm::{
-    self, rewrite_citations, CitationRewriter, Msg, Part, ToolCall, TranscriptText,
+    self, rewrite_citations, speaker_names, CitationRewriter, Msg, Part, SpeakerNames, ToolCall,
+    TranscriptText,
 };
 use wwta_core::search;
 use wwta_core::types::{
     now_iso, Analysis, AskResult, ChatAttachment, ChatMessage, ChatThread, Doc, FixProgress,
-    FixSummary, LlmModelInfo, LlmStreamEvent, Recording, SearchHit, Segment,
+    FixSummary, LlmModelInfo, LlmStreamEvent, Recording, SearchHit, Segment, SpeakerScope,
 };
 
 use crate::events;
@@ -32,6 +33,8 @@ use crate::telemetry;
 const ANSWER_TOKENS: usize = 4_000;
 /// Reply budget for the analysis JSON.
 const ANALYSIS_TOKENS: usize = 16_000;
+/// Output budget of a speaker-naming request (a short JSON list).
+const NAMING_TOKENS: usize = 2_000;
 /// Reply budget for generated docs.
 const DOC_TOKENS: usize = 32_000;
 /// Tool rounds for reading a long recording and building its doc a part at a time.
@@ -260,7 +263,7 @@ impl<'a> Ai<'a> {
         let s = app.state::<AppState>().settings();
         Ok(Self {
             app,
-            client: llm::Client::new(&s.openrouter_api_key)?,
+            client: llm::Client::new(&s.openrouter_api_key)?.with_effort(&s.llm_effort),
             model: s.llm_model,
             job,
             usage: Mutex::new(None),
@@ -384,10 +387,14 @@ async fn condensed_transcript(
     rid: &str,
     title: &str,
     segs: &[Segment],
+    names: &SpeakerNames,
     budget: usize,
     max_section: usize,
 ) -> Result<String> {
-    let lines: Vec<String> = segs.iter().map(llm::transcript_line).collect();
+    let lines: Vec<String> = segs
+        .iter()
+        .map(|s| llm::transcript_line(s, names))
+        .collect();
     let toks: Vec<usize> = lines.iter().map(|l| context::estimate_tokens(l)).collect();
     let mut sections: Vec<Section> = context::sections(segs, &toks, max_section)
         .into_iter()
@@ -441,7 +448,7 @@ async fn condense_level(
 ) -> Result<()> {
     let state = ai.app.state::<AppState>();
     let mut todo = Vec::new();
-    {
+    let language = {
         let db = state.db.lock().unwrap();
         for (i, s) in sections.iter_mut().enumerate() {
             let fp = context::fingerprint(&s.input);
@@ -450,7 +457,10 @@ async fn condense_level(
                 None => todo.push((i, fp, s.input.clone(), s.first, s.last)),
             }
         }
-    }
+        db.recording(rid).ok().and_then(|r| r.language)
+    };
+    let language = llm::transcript_language(language.as_deref()).to_string();
+    let language = language.as_str();
     if todo.is_empty() {
         return Ok(());
     }
@@ -467,7 +477,10 @@ async fn condense_level(
     let results: Vec<(usize, String)> = futures_util::stream::iter(todo)
         .map(|(i, fp, input, first, last)| async move {
             let text = ai
-                .complete(&llm::condense_messages(title, &input, level), 3_000)
+                .complete(
+                    &llm::condense_messages(title, &input, level, language),
+                    3_000,
+                )
                 .await?;
             if text.is_empty() {
                 bail!("the model returned empty notes while condensing the transcript");
@@ -497,15 +510,16 @@ async fn fit_transcript(
     rid: &str,
     title: &str,
     segs: &[Segment],
+    names: &SpeakerNames,
     budget: usize,
 ) -> Result<TranscriptText> {
-    let full = TranscriptText::full(segs);
+    let full = TranscriptText::full(segs, names);
     if context::estimate_tokens(&full.text) <= budget {
         return Ok(full);
     }
     let max_section =
         (context::input_budget(caps.context, 3_000) / 2).clamp(2_000, context::MAX_SECTION_TOKENS);
-    let notes = condensed_transcript(ai, rid, title, segs, budget, max_section).await?;
+    let notes = condensed_transcript(ai, rid, title, segs, names, budget, max_section).await?;
     Ok(TranscriptText {
         text: notes,
         condensed: true,
@@ -787,7 +801,12 @@ pub async fn analyze(app: &AppHandle, id: &str) -> Result<Analysis> {
         Err(e) => (Err(e), None),
     };
     let extra = match &r {
-        Ok(a) => serde_json::json!({ "chapters": a.chapters.len(), "tags": a.tags.len() }),
+        Ok(a) => serde_json::json!({
+            "chapters": a.chapters.len(),
+            "tags": a.tags.len(),
+            "action_items": a.action_items.len(),
+            "action_items_due": a.action_items.iter().filter(|i| i.due.is_some()).count(),
+        }),
         Err(_) => serde_json::json!({}),
     };
     track_ai(app, "analyze", &model, started, &r, usage, extra);
@@ -798,29 +817,48 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
     let app = ai.app;
     let state = app.state::<AppState>();
     let settings = state.settings();
-    let (rec, segs) = {
+    let (rec, segs, names, nameable) = {
         let db = state.db.lock().unwrap();
-        (db.recording(id)?, db.segments(id)?)
+        let speakers = db.speakers(id)?;
+        (
+            db.recording(id)?,
+            db.segments(id)?,
+            speaker_names(&speakers),
+            nameable_speakers(&db, id, &speakers)?,
+        )
     };
     if segs.is_empty() {
         bail!("transcribe the recording before analyzing it");
     }
+    let labels: Vec<String> = nameable.iter().map(|(_, l)| l.clone()).collect();
     let caps = caps(app, &ai.model).await;
     let empty = TranscriptText {
         text: String::new(),
         condensed: true,
     };
+    let day = wwta_core::tasks::reference_day(&rec.created_at);
     let overhead = prompt_tokens(&llm::analysis_messages(
         &rec.title,
         &segs,
         &empty,
         &settings.ai_language,
+        llm::transcript_language(rec.language.as_deref()),
+        &labels,
+        day.as_deref(),
     ));
     let room = context::input_budget(caps.context, ANALYSIS_TOKENS)
         .saturating_sub(overhead)
         .max(2_000);
-    let transcript = fit_transcript(ai, &caps, id, &rec.title, &segs, room).await?;
-    let messages = llm::analysis_messages(&rec.title, &segs, &transcript, &settings.ai_language);
+    let transcript = fit_transcript(ai, &caps, id, &rec.title, &segs, &names, room).await?;
+    let messages = llm::analysis_messages(
+        &rec.title,
+        &segs,
+        &transcript,
+        &settings.ai_language,
+        llm::transcript_language(rec.language.as_deref()),
+        &labels,
+        day.as_deref(),
+    );
     let model = ai.model.clone();
     let mut usage = None;
     let value = complete_json(
@@ -841,9 +879,119 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
         if let Some(t) = &analysis.title {
             db.set_suggested_title(id, t)?;
         }
+        if !nameable.is_empty() {
+            if let Some(found) = llm::parse_speaker_names(&value, &nameable) {
+                db.set_ai_speaker_names(id, &found)?;
+            }
+        }
+        // the task list only takes them when the user asked for that
+        if settings.auto_add_tasks && !analysis.action_items.is_empty() {
+            let added = db.add_action_items(id, &analysis.action_items)?;
+            if !added.is_empty() {
+                let _ = app.emit(events::TASKS_CHANGED, ());
+                crate::commands::track_tasks_added(&state, &added, "auto");
+            }
+        }
         events::recording_updated(app, &db, id);
     }
     Ok(analysis)
+}
+
+/// Speakers the AI may name, with the labels its transcript shows: unnamed ones and ones
+/// it named before. Speakers without segments aren't in the transcript.
+fn nameable_speakers(
+    db: &wwta_core::db::Db,
+    id: &str,
+    speakers: &[wwta_core::types::Speaker],
+) -> Result<Vec<(u32, String)>> {
+    let open = db.unnamed_speakers(id)?;
+    Ok(speakers
+        .iter()
+        .filter(|s| s.segment_count > 0 && open.contains(&s.id))
+        .map(|s| (s.id, s.label()))
+        .collect())
+}
+
+/// Name a recording's speakers from what is said in it, without a full analysis. Returns
+/// how many got a name.
+pub async fn name_speakers(app: &AppHandle, id: &str) -> Result<usize> {
+    let started = std::time::Instant::now();
+    let model = app.state::<AppState>().settings().llm_model;
+    let (r, usage) = match Ai::new(app, None) {
+        Ok(ai) => {
+            let r = name_speakers_inner(&ai, id).await;
+            (r, ai.usage())
+        }
+        Err(e) => (Err(e), None),
+    };
+    let extra = match &r {
+        Ok(n) => serde_json::json!({ "named": n }),
+        Err(_) => serde_json::json!({}),
+    };
+    track_ai(app, "name_speakers", &model, started, &r, usage, extra);
+    r
+}
+
+async fn name_speakers_inner(ai: &Ai<'_>, id: &str) -> Result<usize> {
+    let app = ai.app;
+    let state = app.state::<AppState>();
+    let settings = state.settings();
+    let (rec, segs, names, nameable) = {
+        let db = state.db.lock().unwrap();
+        let speakers = db.speakers(id)?;
+        (
+            db.recording(id)?,
+            db.segments(id)?,
+            speaker_names(&speakers),
+            nameable_speakers(&db, id, &speakers)?,
+        )
+    };
+    if names.is_empty() {
+        bail!("detect speakers before naming them");
+    }
+    if nameable.is_empty() {
+        return Ok(0);
+    }
+    let labels: Vec<String> = nameable.iter().map(|(_, l)| l.clone()).collect();
+    let caps = caps(app, &ai.model).await;
+    let empty = TranscriptText {
+        text: String::new(),
+        condensed: true,
+    };
+    let overhead = prompt_tokens(&llm::speaker_naming_messages(
+        &rec.title,
+        &empty,
+        &settings.ai_language,
+        llm::transcript_language(rec.language.as_deref()),
+        &labels,
+    ));
+    let room = context::input_budget(caps.context, NAMING_TOKENS)
+        .saturating_sub(overhead)
+        .max(2_000);
+    let transcript = fit_transcript(ai, &caps, id, &rec.title, &segs, &names, room).await?;
+    let messages = llm::speaker_naming_messages(
+        &rec.title,
+        &transcript,
+        &settings.ai_language,
+        llm::transcript_language(rec.language.as_deref()),
+        &labels,
+    );
+    let mut usage = None;
+    let value = complete_json(
+        &ai.client,
+        &ai.model,
+        &messages,
+        NAMING_TOKENS as u32,
+        &mut usage,
+    )
+    .await;
+    ai.add_usage(usage);
+    let found = llm::parse_speaker_names(&value?, &nameable)
+        .ok_or_else(|| anyhow!("the AI model didn't answer with speaker names"))?;
+    let mut db = state.db.lock().unwrap();
+    db.set_ai_speaker_names(id, &found)?;
+    events::recording_updated(app, &db, id);
+    Ok(found.len())
 }
 
 /// Fix requests in flight at once.
@@ -890,7 +1038,13 @@ async fn fix_transcript_inner(ai: &Ai<'_>, id: &str, job: &LlmJob) -> Result<Fix
     }
     let summary = analysis.as_ref().map(|a| a.summary.as_str());
     let mut pending = llm::fix_batches(&segs).into_iter().map(|range| {
-        let messages = llm::fix_messages(&rec.title, summary, &segs, range.clone());
+        let messages = llm::fix_messages(
+            &rec.title,
+            summary,
+            &segs,
+            range.clone(),
+            llm::transcript_language(rec.language.as_deref()),
+        );
         (range, messages)
     });
     let batches = pending.len() as u32;
@@ -1067,15 +1221,25 @@ struct ToolHost<'a> {
 }
 
 impl<'a> ToolHost<'a> {
-    fn new(app: &'a AppHandle, job: &'a LlmJob, recording_id: Option<&str>, docs: bool) -> Self {
+    fn new(
+        app: &'a AppHandle,
+        job: &'a LlmJob,
+        recording_id: Option<&str>,
+        docs: bool,
+        speakers: Option<SpeakerFilter>,
+    ) -> Self {
         let scope = match recording_id {
             Some(id) => Scope::Recording(id.to_string()),
             None => Scope::Library,
         };
+        let mut tools = ToolBox::new(scope, docs);
+        if let Some(f) = speakers {
+            tools = tools.with_speakers(f);
+        }
         Self {
             app,
             job,
-            tools: ToolBox::new(scope, docs),
+            tools,
             recording_id: recording_id.map(String::from),
             rewriter: recording_id.is_none().then(CitationRewriter::default),
         }
@@ -1127,6 +1291,65 @@ impl Host for ToolHost<'_> {
         }
         self.job.reset();
     }
+}
+
+/// "A", "A and B", "A, B and C".
+fn join_names(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The tools' speaker filter for a scope (None = everyone).
+fn speaker_filter(
+    db: &wwta_core::db::Db,
+    recording_id: Option<&str>,
+    scope: &SpeakerScope,
+) -> Result<Option<SpeakerFilter>> {
+    let mut allowed: std::collections::HashMap<String, std::collections::HashSet<u32>> =
+        Default::default();
+    let names: Vec<String> = match recording_id {
+        Some(rid) if !scope.speakers.is_empty() => {
+            let picked: Vec<_> = db
+                .speakers(rid)?
+                .into_iter()
+                .filter(|s| scope.speakers.contains(&s.id))
+                .collect();
+            if picked.is_empty() {
+                bail!("the chosen speakers are no longer in this recording; choose again");
+            }
+            allowed.insert(rid.to_string(), picked.iter().map(|s| s.id).collect());
+            picked.iter().map(|s| s.label()).collect()
+        }
+        None if !scope.profiles.is_empty() => {
+            let names: Vec<String> = db
+                .profiles()?
+                .into_iter()
+                .filter(|p| scope.profiles.contains(&p.id))
+                .map(|p| p.name)
+                .collect();
+            if names.is_empty() {
+                bail!("the chosen voices were deleted; choose again");
+            }
+            for (rid, sp) in db.profile_speakers(&scope.profiles)? {
+                allowed.entry(rid).or_default().insert(sp);
+            }
+            if allowed.is_empty() {
+                bail!(
+                    "{} isn't recognized in any recording yet",
+                    join_names(&names)
+                );
+            }
+            names
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(SpeakerFilter {
+        allowed,
+        label: join_names(&names),
+    }))
 }
 
 fn facts(rec: &Recording, notes: usize) -> RecordingFacts<'_> {
@@ -1201,6 +1424,7 @@ pub async fn ask(
     question: String,
     attachment_ids: Vec<String>,
     request_id: String,
+    speaker_scope: SpeakerScope,
 ) -> Result<AskResult> {
     let job = LlmJob::start(app, &request_id);
     let started = std::time::Instant::now();
@@ -1221,6 +1445,7 @@ pub async fn ask(
                 thread_id,
                 question,
                 attachment_ids,
+                &speaker_scope,
                 &mut stats,
             );
             let r = until_stopped(&job, work).await;
@@ -1234,10 +1459,12 @@ pub async fn ask(
     props["voice_messages"] = stats.voice.into();
     props["history_compacted"] = stats.compacted.into();
     props["new_thread"] = new_thread.into();
+    props["speaker_scope"] = (!speaker_scope.is_empty()).into();
     track_ai(app, kind, &model, started, &r, usage, props);
     r
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn ask_inner(
     ai: &Ai<'_>,
     job: &LlmJob,
@@ -1245,6 +1472,7 @@ async fn ask_inner(
     thread_id: Option<String>,
     question: String,
     attachment_ids: Vec<String>,
+    speaker_scope: &SpeakerScope,
     stats: &mut AskStats,
 ) -> Result<AskResult> {
     let app = ai.app;
@@ -1283,9 +1511,10 @@ async fn ask_inner(
     }
     stats.images = attachments.iter().filter(|a| a.kind == "image").count();
     stats.voice = attachments.len() - stats.images;
-    let (system, about) = {
+    let (system, about, filter) = {
         let db = state.db.lock().unwrap();
-        match rid {
+        let filter = speaker_filter(&db, rid, speaker_scope)?;
+        let (system, about) = match rid {
             Some(id) => {
                 let rec = db.recording(id)?;
                 if rec.segment_count == 0 {
@@ -1307,7 +1536,12 @@ async fn ask_inner(
                     "the user's library of transcribed recordings".into(),
                 )
             }
-        }
+        };
+        let system = match &filter {
+            Some(f) => system + &agent::speaker_scope_note(&f.label),
+            None => system,
+        };
+        (system, about, filter)
     };
     let caps = caps(app, &ai.model).await;
     let speech = speech_model_installed(app);
@@ -1335,7 +1569,7 @@ async fn ask_inner(
         }
         None => (None, 0),
     };
-    let mut host = ToolHost::new(app, job, rid, false);
+    let mut host = ToolHost::new(app, job, rid, false, filter);
     // stored answers cite `[rec:<uuid>#14]`; show the model the aliases its tools use
     let summary = summary.map(|s| host.tools.aliasify(&s));
     let kept = &mut prior[kept_from..];
@@ -1463,26 +1697,35 @@ async fn write_doc(
     job: &LlmJob,
     recording_id: &str,
     request: String,
+    speakers: &[u32],
     draft: Option<&str>,
-    stats: &mut Stats,
-    doc_stats: &mut DocStats,
+    stats: &mut DocRunStats,
 ) -> Result<DocOutput> {
     let state = ai.app.state::<AppState>();
     let settings = state.settings();
-    let system = {
+    let (system, filter) = {
         let db = state.db.lock().unwrap();
         let rec = db.recording(recording_id)?;
         if rec.segment_count == 0 {
             bail!("transcribe the recording before generating docs");
         }
         let notes = db.notes(recording_id)?.len();
-        agent::doc_system(&facts(&rec, notes), &settings.ai_language)
+        let scope = SpeakerScope {
+            speakers: speakers.to_vec(),
+            profiles: vec![],
+        };
+        let filter = speaker_filter(&db, Some(recording_id), &scope)?;
+        let system = agent::doc_system(&facts(&rec, notes), &settings.ai_language);
+        match &filter {
+            Some(f) => (system + &agent::speaker_scope_note(&f.label), filter),
+            None => (system, filter),
+        }
     };
     let caps = caps(ai.app, &ai.model).await;
     let mut ctx = Context::new(system, None, vec![], Msg::user(request));
     ctx.budget = agent_budget(&caps, DOC_TOKENS);
     ctx.keep_rounds = Some(agent::DOC_KEEP_ROUNDS);
-    let mut host = ToolHost::new(ai.app, job, Some(recording_id), true);
+    let mut host = ToolHost::new(ai.app, job, Some(recording_id), true, filter);
     host.tools.fit_window(ctx.budget);
     if let Some(html) = draft {
         host.tools.set_draft(html);
@@ -1491,8 +1734,8 @@ async fn write_doc(
     agent.max_rounds = DOC_ROUNDS;
     let answer = agent.run(&mut host).await;
     ai.add_usage(agent.usage);
-    *stats = agent.stats;
-    *doc_stats = host.tools.doc_stats();
+    stats.agent = agent.stats;
+    stats.draft = host.tools.doc_stats();
     let answer = answer?;
     host.tools.doc_result(&answer)
 }
@@ -1503,6 +1746,7 @@ pub async fn generate_doc(
     prompt: String,
     skill: Option<String>,
     request_id: String,
+    speakers: Vec<u32>,
 ) -> Result<Doc> {
     let job = LlmJob::start(app, &request_id);
     let started = std::time::Instant::now();
@@ -1517,7 +1761,15 @@ pub async fn generate_doc(
     };
     let (r, usage) = match Ai::new(app, Some(&job)) {
         Ok(ai) => {
-            let work = generate_doc_inner(&ai, &job, &id, &prompt, skill.as_deref(), &mut stats);
+            let work = generate_doc_inner(
+                &ai,
+                &job,
+                &id,
+                &prompt,
+                skill.as_deref(),
+                &speakers,
+                &mut stats,
+            );
             let r = until_stopped(&job, work).await;
             (r, ai.usage())
         }
@@ -1542,19 +1794,11 @@ async fn generate_doc_inner(
     id: &str,
     prompt: &str,
     skill: Option<&str>,
+    speakers: &[u32],
     stats: &mut DocRunStats,
 ) -> Result<Doc> {
     let request = agent::doc_request(prompt, skill);
-    let DocOutput { html, source } = write_doc(
-        ai,
-        job,
-        id,
-        request,
-        None,
-        &mut stats.agent,
-        &mut stats.draft,
-    )
-    .await?;
+    let DocOutput { html, source } = write_doc(ai, job, id, request, speakers, None, stats).await?;
     let now = now_iso();
     let doc = Doc {
         id: uuid::Uuid::new_v4().to_string(),
@@ -1565,6 +1809,7 @@ async fn generate_doc_inner(
         model: ai.model.clone(),
         created_at: now.clone(),
         updated_at: now,
+        speakers: speakers.to_vec(),
     };
     ai.app
         .state::<AppState>()
@@ -1629,9 +1874,9 @@ async fn revise_doc_inner(
         job,
         &doc.recording_id,
         request,
+        &doc.speakers,
         Some(&doc.html),
-        &mut stats.agent,
-        &mut stats.draft,
+        stats,
     )
     .await?;
     let updated = Doc {

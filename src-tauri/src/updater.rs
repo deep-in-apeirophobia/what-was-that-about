@@ -30,7 +30,6 @@ use crate::state::AppState;
 
 pub const STATUS_EVENT: &str = "update://status";
 
-const BUILD: Option<&str> = option_env!("WWTA_BUILD");
 const NATIVE_ID: Option<&str> = option_env!("WWTA_NATIVE_ID");
 const REPO: &str = match option_env!("WWTA_UPDATE_REPO") {
     Some(r) => r,
@@ -61,7 +60,7 @@ fn build_info() -> Option<BuildInfo> {
     Some(BuildInfo {
         channel,
         public_key: PUBLIC_KEY.filter(|k| !k.trim().is_empty())?,
-        build: BUILD?.trim().parse().ok()?,
+        build: crate::telemetry::native_build()?,
         native_id: NATIVE_ID.filter(|s| !s.trim().is_empty())?,
         platform: wwta_update::manifest::current_platform()?,
     })
@@ -883,6 +882,9 @@ impl Updater {
             .context("no update is ready")?;
         *self.active.write().unwrap() = Some(staged);
         let build = self.effective_build();
+        if let Some(state) = app.try_state::<AppState>() {
+            state.analytics.set_build(build);
+        }
         self.set(app, |s| {
             s.state = "upToDate".into();
             s.available = None;

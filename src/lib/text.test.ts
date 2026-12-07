@@ -3,6 +3,7 @@ import {
   containsPersian,
   detectDirection,
   findMatches,
+  mainDirection,
   normalizeForMatch,
   snippetAround,
   splitByRanges,
@@ -89,5 +90,13 @@ describe("snippetAround", () => {
     expect(snip.endsWith("…")).toBe(true);
     const [s, e] = ranges[0];
     expect(snip.slice(s, e)).toBe("MATCH");
+  });
+});
+
+describe("mainDirection", () => {
+  it("follows the script most of the text is in, not the first letter", () => {
+    expect(mainDirection("**Action items**\n- رضا: نمونهٔ اولیهٔ جستجوی معنایی\n- سارا: پنج جلسهٔ تست")).toBe("rtl");
+    expect(mainDirection("Read Goethe's Divan — دیوان")).toBe("ltr");
+    expect(mainDirection("")).toBe("ltr");
   });
 });

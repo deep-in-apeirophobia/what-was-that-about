@@ -2,7 +2,9 @@
 // Field names are camelCase on the wire (serde `rename_all = "camelCase"`).
 // Keep this file in sync with `crates/wwta-core/src/types.rs`.
 
-export type EngineKind = "whisper" | "shenava";
+/** whisper.cpp (GPU or CPU) or sherpa-onnx (CPU); "speakers": a voice embedding model for
+ *  speaker detection, not a speech recognizer. */
+export type EngineKind = "whisper" | "onnx" | "speakers";
 
 export type ModelStatus =
   | "notInstalled"
@@ -18,8 +20,16 @@ export interface ModelInfo {
   engine: EngineKind;
   description: string;
   license: string;
+  /** Attribution or terms worth knowing (e.g. CC-BY credit). */
+  licenseNote: string | null;
   /** Short hint shown as a badge, e.g. "Best accuracy, GPU" */
   recommendedFor: string;
+  /** Parameter count, e.g. "600M". */
+  params: string;
+  /** Supported languages; ones with a published error rate first. */
+  languages: ModelLanguage[];
+  /** Can run on a GPU (whisper.cpp); otherwise CPU only. */
+  gpu: boolean;
   /** Approximate bytes downloaded when installing. */
   downloadBytes: number;
   /** Approximate bytes on disk once installed. */
@@ -34,6 +44,48 @@ export interface ModelInfo {
   manualFiles: ManualFile[];
   /** Human-readable instructions for manual install (markdown). */
   manualInstructions: string;
+}
+
+export interface ModelLanguage {
+  /** ISO 639-1 code ("yue" for Cantonese). */
+  code: string;
+  /** Word error rate in percent (character error rate for Chinese and Japanese). */
+  errorRate: number | null;
+  /** Test set the error rate comes from, e.g. "FLEURS". */
+  benchmark: string | null;
+}
+
+export type Fit = "fast" | "good" | "slow" | "tooBig" | "unavailable";
+
+/** How fast a model transcribes on this computer. */
+export interface ModelEstimate {
+  modelId: string;
+  /** Multiples of real time (2 = an hour of audio in 30 minutes). 0 when unavailable. */
+  speed: number;
+  device: "gpu" | "cpu";
+  /** Measured on this computer (true) or estimated from the hardware (false). */
+  measured: boolean;
+  fit: Fit;
+  note: string | null;
+}
+
+export interface Hardware {
+  cpuName: string | null;
+  cpuThreads: number;
+  /** CPU benchmark score (GFLOP/s) with `benchThreads` threads. */
+  cpuScore: number;
+  benchThreads: number;
+  ramBytes: number;
+  /** GPUs whisper.cpp can use, the one it picks first. */
+  gpus: GpuDevice[];
+  whisperRuntime: boolean;
+}
+
+export interface HardwareReport {
+  hardware: Hardware;
+  estimates: ModelEstimate[];
+  /** The computer catalog speeds were measured on. */
+  reference: string;
 }
 
 export interface ManualFile {
@@ -84,6 +136,8 @@ export interface Recording {
   updatedAt: string; // ISO 8601
   status: RecordingStatus;
   modelId: string | null;
+  /** Language the transcript was made in (ISO 639-1), when known. */
+  language?: string | null;
   error: string | null;
   segmentCount: number;
   hasAnalysis: boolean;
@@ -109,6 +163,58 @@ export interface Segment {
   words: Word[];
   /** What speech recognition produced, when an AI fix changed `text`. */
   originalText?: string | null;
+  /** Who speaks (a `Speaker.id` of the recording), once speakers were detected. */
+  speaker?: number | null;
+}
+
+/** A voice in one recording. Ids are stable ("Speaker 3" stays 3 when others are merged). */
+export interface Speaker {
+  id: number;
+  /** Empty when unnamed; shown as "Speaker {id + 1}". */
+  name: string;
+  /** The saved voice this speaker is linked to. */
+  profileId: string | null;
+  /** Named from a saved voice, not by the user. */
+  autoNamed: boolean;
+  /** Named by the AI from what is said in the recording ("I'm Dr. Ahmadi"). */
+  aiNamed: boolean;
+  /** Why the AI chose the name. */
+  nameReason?: string;
+  speechSec: number;
+  segmentCount: number;
+}
+
+/** Who speaks when (finer than segments: a segment can hold a change). */
+export interface SpeakerTurn {
+  start: number;
+  end: number;
+  speaker: number;
+}
+
+/** A voice the user named, recognized again in other recordings. */
+export interface SpeakerProfile {
+  id: string;
+  name: string;
+  /** Speaker model the voice print was made with. */
+  model: string;
+  recordingCount: number;
+  createdAt: string;
+}
+
+/** Limits what Ask and Docs may read to some speakers. Empty lists = no limit. */
+export interface SpeakerScope {
+  /** Speakers of the recording (Ask about a recording, Docs). */
+  speakers: number[];
+  /** Saved voices (Ask your library). */
+  profiles: string[];
+}
+
+/** Result of a speaker change (rename, merge, count…), for the open transcript. */
+export interface SpeakerUpdate {
+  speakers: Speaker[];
+  speakerTurns: SpeakerTurn[];
+  /** [segment id, speaker] for every segment. */
+  segmentSpeakers: [number, number | null][];
 }
 
 export interface Chapter {
@@ -134,7 +240,8 @@ export interface Analysis {
   keyPoints: string[];
   chapters: Chapter[];
   tags: Tag[];
-  actionItems: string[];
+  /** Things to do, most important first. */
+  actionItems: ActionItem[];
   /** Suggested follow-up questions the user can click in the chat. */
   questions: string[];
   model: string;
@@ -211,6 +318,8 @@ export interface Doc {
   model: string;
   createdAt: string;
   updatedAt: string;
+  /** Speakers the doc was limited to (empty = everyone). */
+  speakers: number[];
 }
 
 /** Palette keys for note colors (the UI maps them to theme colors). */
@@ -235,6 +344,57 @@ export interface NoteWithRecording extends Note {
   recordingTitle: string;
 }
 
+/** Kinds of task, in display order; "task" is the catch-all. */
+export type TaskCategory = "assignment" | "reading" | "project" | "exam" | "follow-up" | "task";
+export type TaskPriority = "high" | "medium" | "low";
+
+/** Something to do that the AI analysis found in a recording. */
+export interface ActionItem {
+  /** The task as a short imperative. */
+  text: string;
+  /** Context that helps doing it (pages, numbers, where to hand it in); may be "". */
+  details: string;
+  category: TaskCategory;
+  priority: TaskPriority;
+  /** Who should do it, as named in the recording. */
+  owner: string | null;
+  /** Deadline as YYYY-MM-DD, when it could be worked out. */
+  due: string | null;
+  /** The deadline as it was said ("before next session"). */
+  dueText: string | null;
+  /** Segments where it is mentioned. */
+  segments: number[];
+  /** Start of the first of those segments, in seconds. */
+  start: number | null;
+}
+
+/** An entry of the library-wide task list. */
+export interface Task {
+  id: string;
+  /** The recording it came from; null for tasks the user wrote, or once it was deleted. */
+  recordingId: string | null;
+  recordingTitle: string | null;
+  /** Where in the recording it was said, in seconds. */
+  start: number | null;
+  title: string;
+  details: string;
+  category: TaskCategory;
+  priority: TaskPriority;
+  /** YYYY-MM-DD */
+  due: string | null;
+  dueText: string | null;
+  owner: string | null;
+  /** The action item's text it was added from. */
+  sourceText: string | null;
+  done: boolean;
+  doneAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The fields of a task the user writes or edits. */
+export type TaskFields = Pick<Task, "title" | "details" | "category" | "priority" | "due" | "owner">;
+
 export interface RecordingDetail {
   recording: Recording;
   segments: Segment[];
@@ -246,6 +406,9 @@ export interface RecordingDetail {
   threads: ChatThread[];
   /** True when semantic (embedding) search is available for this recording. */
   embeddingsIndexed: boolean;
+  /** Detected speakers (empty until speaker detection ran). */
+  speakers: Speaker[];
+  speakerTurns: SpeakerTurn[];
 }
 
 export interface Waveform {
@@ -274,6 +437,25 @@ export interface TranscriptionProgress {
   message: string | null;
   /** Newly finalized segments since the last event (live preview). */
   newSegments: Segment[];
+}
+
+export type SpeakerStage =
+  | "queued"
+  | "decoding"
+  | "loadingModel"
+  | "embedding"
+  | "clustering"
+  | "done"
+  | "error"
+  | "cancelled";
+
+/** Event `speakers://progress`: speaker detection of one recording. */
+export interface SpeakerProgress {
+  recordingId: string;
+  stage: SpeakerStage;
+  /** 0..1 for the current stage */
+  progress: number;
+  message: string | null;
 }
 
 /** Event `transcript://fix-progress` — one batch of an AI transcript fix finished. */
@@ -321,12 +503,18 @@ export interface TagSummary {
 export type AiLanguage = "auto" | "en" | "fa";
 export type Theme = "system" | "light" | "dark";
 export type WhisperQuant = "q8_0" | "f16";
+/** Reasoning effort for the language model; "default" leaves it to the model. */
+export type LlmEffort = "default" | "low" | "medium" | "high";
 
 export interface Settings {
   openrouterApiKey: string;
   llmModel: string;
+  llmEffort: LlmEffort;
   embeddingModel: string;
   aiLanguage: AiLanguage;
+  /** Language the user transcribes in (ISO 639-1, or "auto"); filters and ranks models. */
+  transcriptionLanguage: string;
+  /** "" = the best installed model for `transcriptionLanguage`. */
   defaultModelId: string;
   useGpu: boolean;
   /** 0 = automatic */
@@ -336,12 +524,17 @@ export interface Settings {
   whisperQuant: WhisperQuant;
   /** Keep the original safetensors after converting Whisper models. */
   keepSourceWeights: boolean;
-  /** Convert spoken numbers to digits in Shenava output. */
+  /** Write spoken Persian numbers as digits. */
   persianDigits: boolean;
   /** Use Whisper DTW for precise word timings (slower). */
   preciseWordTimings: boolean;
   /** Automatically run AI analysis after a transcription finishes (needs API key). */
   autoAnalyze: boolean;
+  /** Put the action items of each analysis on the task list without asking. */
+  autoAddTasks: boolean;
+  /** Detect speakers after each transcription (when a speaker model is installed). */
+  detectSpeakers: boolean;
+  speakerModelId: string;
   /** Anonymous usage statistics (PostHog): counts, models, formats, durations. Never content. */
   analyticsEnabled: boolean;
   /** Crash and error reports (Sentry). Turning it on takes effect after a restart. */
@@ -401,7 +594,7 @@ export interface SystemInfo {
   gpuAvailable: boolean;
   gpuDevices: GpuDevice[];
   dataDir: string;
-  engines: { whisper: boolean; shenava: boolean };
+  engines: { whisper: boolean; onnx: boolean };
 }
 
 export interface LlmModelInfo {
@@ -415,6 +608,8 @@ export interface LlmModelInfo {
   inputModalities: string[];
   /** Unix seconds when OpenRouter added the model. */
   created: number | null;
+  /** Takes a reasoning effort. */
+  reasoning?: boolean;
 }
 
 export type AnalysisPart = "summary" | "chapters" | "tags";
@@ -432,7 +627,6 @@ export interface LlmStreamEvent {
   reset?: boolean;
 }
 
-export type ExportFormat = "txt" | "srt" | "vtt" | "json" | "md";
 
 // ------------------------------------------------------------------ slides
 
@@ -516,3 +710,40 @@ export interface SlideExportOptions {
   /** Markdown: what was said while each slide was up. */
   includeTranscript: boolean;
 }
+export type ExportFormat = "txt" | "md" | "docx" | "pdf" | "srt" | "vtt" | "csv" | "json";
+
+/** What goes into an export. Formats ignore options that don't apply to them. */
+export interface ExportOptions {
+  timestamps: boolean;
+  /** Speaker names, once speakers were detected. */
+  speakers: boolean;
+  /** AI summary, key points, action items and chapter headings. */
+  analysis: boolean;
+  notes: boolean;
+}
+
+/** Word and PDF exports are built from this; the export dialog previews it. */
+export interface ExportDoc {
+  title: string;
+  meta: string;
+  /** Most of the transcript reads right to left. */
+  rtl: boolean;
+  blocks: ExportBlock[];
+}
+
+export interface ExportRun {
+  text: string;
+  style: "plain" | "muted" | "bold";
+}
+
+export type ExportBlock =
+  | { kind: "heading"; level: number; text: string }
+  | { kind: "speaker"; name: string }
+  | { kind: "para"; runs: ExportRun[] }
+  | { kind: "item"; runs: ExportRun[]; task: boolean };
+
+/** The first `shown` of `total` segments of an export. */
+export type ExportPreview = { shown: number; total: number } & (
+  | { kind: "text"; text: string }
+  | { kind: "document"; doc: ExportDoc }
+);

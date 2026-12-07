@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { ArrowRight, AudioLines, CheckCircle2, Cpu, Download, Gpu, KeyRound, Sparkles } from "lucide-react";
-import type { ModelInfo } from "../lib/types";
+import type { RankedModel } from "../lib/modelRanking";
+import { rankModels, supports } from "../lib/modelRanking";
+import { languageName } from "../lib/languages";
+import { useHardware } from "../store/hardware";
+import { LanguageSelect } from "./LanguageSelect";
+import { EstimateLine } from "./ModelCard";
 import { formatBytes } from "../lib/format";
 import { api } from "../lib/api";
 import { openExternal } from "../lib/platform";
@@ -14,21 +19,22 @@ import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { Badge, inputClass, Spinner, Switch } from "./ui/misc";
 import { ManualInstall, ModelProgressView } from "./ModelCard";
-import { importViaDialog } from "./Sidebar";
+import { importViaDialog } from "./LibraryHeader";
 
 type Step = "model" | "ai" | "done";
 
 function ModelChoice({
-  model,
+  ranked,
+  language,
   selected,
-  recommended,
   onSelect,
 }: {
-  model: ModelInfo;
+  ranked: RankedModel;
+  language: string;
   selected: boolean;
-  recommended: boolean;
   onSelect: () => void;
 }) {
+  const model = ranked.model;
   const progress = useModels((s) => s.progress[model.id]);
   const installing = model.status === "downloading" || model.status === "converting" || !!progress;
   return (
@@ -36,6 +42,7 @@ function ModelChoice({
       type="button"
       role="radio"
       aria-checked={selected}
+      title={ranked.score?.errorRate != null ? `${ranked.score.errorRate.toFixed(1)}% error rate in ${languageName(language)} (${ranked.score.benchmark})` : undefined}
       onClick={onSelect}
       className={clsx(
         "relative flex w-full flex-col rounded-xl border p-4 text-left transition-[border-color,box-shadow]",
@@ -43,21 +50,19 @@ function ModelChoice({
       )}
     >
       <div className="flex items-center gap-2.5">
-        <div
-          className={clsx(
-            "flex size-8 items-center justify-center rounded-lg",
-            model.engine === "whisper" ? "bg-accent-soft text-accent" : "bg-ok-soft text-ok",
-          )}
-        >
-          {model.engine === "whisper" ? <Gpu className="size-4" /> : <Cpu className="size-4" />}
+        <div className={clsx("flex size-8 items-center justify-center rounded-lg", model.gpu ? "bg-accent-soft text-accent" : "bg-ok-soft text-ok")}>
+          {model.gpu ? <Gpu className="size-4" /> : <Cpu className="size-4" />}
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-[14px] font-semibold">{model.name}</div>
           <div className="text-[12px] text-muted">{model.recommendedFor}</div>
         </div>
-        {recommended && <Badge tone="warn">Recommended</Badge>}
       </div>
-      <p className="mt-2.5 text-[12.5px] leading-relaxed text-muted">{model.description}</p>
+      {ranked.recommended && <Badge tone="accent" className="mt-2 self-start">Recommended for this computer</Badge>}
+      {/* first run: how long it takes and how big it is; accuracy figures are on Speech models */}
+      <div className="mt-2.5 space-y-1">
+        <EstimateLine estimate={ranked.estimate} plain />
+      </div>
       <div className="mt-3 flex items-center gap-3 text-[12px] text-faint">
         <span>{formatBytes(model.downloadBytes)} download</span>
         {model.status === "ready" && (
@@ -76,68 +81,75 @@ function ModelStep({ onNext }: { onNext: () => void }) {
   const progress = useModels((s) => s.progress);
   const install = useModels((s) => s.install);
   const cancel = useModels((s) => s.cancel);
-  const system = useSettings((s) => s.system);
   const settings = useSettings((s) => s.settings);
   const patch = useSettings((s) => s.patch);
-  const recommendedId = useMemo(() => {
-    const engine = system?.gpuAvailable ? "whisper" : "shenava";
-    return models.find((m) => m.engine === engine)?.id ?? models[0]?.id;
-  }, [models, system]);
+  const report = useHardware((s) => s.report);
+  const hardwareFailed = useHardware((s) => s.failed);
+  const language = settings?.transcriptionLanguage ?? "en";
+  const [showAll, setShowAll] = useState(false);
+  const ranked = useMemo(() => rankModels(models, language, report?.estimates ?? null), [models, language, report]);
+  const recommendedId = ranked[0]?.model.id;
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   const [manual, setManual] = useState(false);
-  const selected = models.find((m) => m.id === (selectedId ?? recommendedId));
+  const selected = ranked.find((r) => r.model.id === selectedId)?.model ?? models.find((m) => m.id === recommendedId);
+  const visible = showAll ? ranked : ranked.slice(0, 2);
   const selProgress = selected ? progress[selected.id] : undefined;
   const installing = !!selected && (selected.status === "downloading" || selected.status === "converting" || !!selProgress);
-  const anyReady = hasReadyModel(models);
+  // ready for the chosen language (a model for another language doesn't help here)
+  const anyReady = models.some((m) => m.status === "ready" && supports(m, language));
+  // wait for the hardware check before offering a download, so the recommendation counts
+  const hardwarePending = !report && !hardwareFailed;
 
   const startInstall = async () => {
     if (!selected) return;
-    if (settings && settings.defaultModelId !== selected.id) void patch({ defaultModelId: selected.id });
+    // Picking the recommendation leaves "Automatic" on, so a better model installed later is used;
+    // another pick becomes the default.
+    const defaultModelId = selected.id === recommendedId ? "" : selected.id;
+    if (settings && settings.defaultModelId !== defaultModelId) void patch({ defaultModelId });
     await install(selected.id);
   };
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <label htmlFor="onboarding-language" className="text-[13px] font-medium">
+          Which language are your recordings in?
+        </label>
+        <LanguageSelect id="onboarding-language" inDialog />
+      </div>
       <p className="text-[13px] leading-relaxed text-muted">
-        Transcription runs entirely on this computer. Pick a speech model to download — you can add the other one later from{" "}
-        <b className="font-medium text-fg">Models</b>.
-        {system && (
-          <>
-            {" "}
-            {system.gpuAvailable ? (
-              <>We found a GPU ({system.gpuDevices[0]?.name ?? system.gpuBackend}), so Taraneh will be fast.</>
-            ) : (
-              <>No usable GPU was found, so the CPU model is the better fit.</>
-            )}
-          </>
-        )}
+        Transcription runs entirely on this computer. These models handle {languageName(language)}, ranked by accuracy and by what
+        runs well here. You can add others later from{" "}
+        <b className="font-medium text-fg">Settings → Speech models</b>.
       </p>
-      {!models.length ? (
-        <div className="flex justify-center py-6">
-          <Spinner />
+      {!models.length || (!report && !hardwareFailed) ? (
+        <div className="flex items-center justify-center gap-2 py-6 text-[12.5px] text-muted">
+          <Spinner /> {models.length ? "Checking what this computer can run…" : null}
         </div>
       ) : (
-        <div role="radiogroup" aria-label="Speech model" className="grid gap-3 sm:grid-cols-2">
-          {models.map((m) => (
-            <ModelChoice
-              key={m.id}
-              model={m}
-              recommended={m.id === recommendedId}
-              selected={m.id === selected?.id}
-              onSelect={() => setSelectedId(m.id)}
-            />
-          ))}
-        </div>
+        <>
+          <div role="radiogroup" aria-label="Speech model" className="grid gap-3 sm:grid-cols-2">
+            {visible.map((r) => (
+              <ModelChoice key={r.model.id} ranked={r} language={language} selected={r.model.id === selected?.id} onSelect={() => setSelectedId(r.model.id)} />
+            ))}
+          </div>
+          {ranked.length > visible.length && (
+            <button type="button" onClick={() => setShowAll(true)} className="text-[12.5px] font-medium text-accent hover:underline">
+              Show all {ranked.length} models for {languageName(language)}…
+            </button>
+          )}
+        </>
       )}
 
       {selected && installing && <ModelProgressView progress={selProgress} />}
 
       {selected && manual && !installing && selected.status !== "ready" && <ManualInstall model={selected} />}
 
-      <div className="flex items-center justify-between gap-3 pt-1">
+      {/* Pinned to the dialog's bottom edge: the model list can be taller than the window. */}
+      <div className="sticky -bottom-6 z-[1] -mx-6 -mb-6 flex items-center justify-between gap-3 border-t border-line bg-surface px-6 py-3">
         {selected && selected.status !== "ready" && !installing ? (
-          <button type="button" onClick={() => setManual((m) => !m)} className="text-[12.5px] font-medium text-muted hover:text-fg">
-            {manual ? "Hide manual install" : "I already downloaded the files"}
+          <button type="button" onClick={() => setManual((m) => !m)} className="text-[12.5px] font-medium text-accent hover:underline">
+            {manual ? "Hide manual install" : "I already downloaded the files…"}
           </button>
         ) : (
           <span className="text-[12px] text-faint">{installing ? "You can continue while it downloads." : ""}</span>
@@ -148,7 +160,7 @@ function ModelStep({ onNext }: { onNext: () => void }) {
               Cancel
             </Button>
           )}
-          {selected && selected.status !== "ready" && !installing && (
+          {selected && selected.status !== "ready" && !installing && !hardwarePending && (
             <Button variant="primary" icon={<Download className="size-3.5" />} onClick={() => void startInstall()}>
               Install {selected.name}
             </Button>
@@ -184,9 +196,19 @@ function AiStep({ onNext }: { onNext: () => void }) {
     }
   };
 
+  const [saving, setSaving] = useState(false);
+  // Only move on once the key is really saved; on failure stay here with the key still typed in.
   const save = async () => {
-    if (key.trim() && (await patch({ openrouterApiKey: key.trim() }))) toast.success("API key saved");
-    onNext();
+    if (!key.trim()) return;
+    setSaving(true);
+    const ok = await patch({ openrouterApiKey: key.trim() });
+    setSaving(false);
+    if (ok) {
+      toast.success("API key saved");
+      onNext();
+    } else {
+      setResult({ ok: false, text: "Couldn't save the key. Try again, or skip for now and add it later in Settings." });
+    }
   };
 
   return (
@@ -195,8 +217,8 @@ function AiStep({ onNext }: { onNext: () => void }) {
         <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" />
         <div className="text-[13px] leading-relaxed text-muted">
           With an <b className="font-medium text-fg">OpenRouter</b> API key, a low-cost language model can summarize recordings, split them
-          into chapters, answer questions with citations and build interactive study docs. Only transcript text is sent — never audio.
-          This is optional.
+          into chapters, answer questions with citations and build interactive study docs. Recordings are always transcribed on this
+          computer; OpenRouter receives transcript text, plus any images or voice messages you attach to a question. This is optional.
         </div>
       </div>
       <label className="block">
@@ -237,7 +259,7 @@ function AiStep({ onNext }: { onNext: () => void }) {
         <Button variant="ghost" onClick={onNext}>
           Skip for now
         </Button>
-        <Button variant="primary" icon={<KeyRound className="size-3.5" />} onClick={() => void save()} disabled={!key.trim()}>
+        <Button variant="primary" icon={<KeyRound className="size-3.5" />} onClick={() => void save()} loading={saving} disabled={!key.trim()}>
           Save key
         </Button>
       </div>
@@ -248,13 +270,19 @@ function AiStep({ onNext }: { onNext: () => void }) {
 function TelemetryNotice() {
   const settings = useSettings((s) => s.settings);
   const patch = useSettings((s) => s.patch);
+  const markSeen = useApp((s) => s.markStatsNoticeSeen);
+  const shown = !!settings;
+  useEffect(() => {
+    if (shown) markSeen();
+  }, [shown, markSeen]);
   if (!settings) return null;
   const on = settings.analyticsEnabled && settings.crashReportsEnabled;
   return (
     <div className="flex items-start gap-3 rounded-lg border border-line bg-sunken/50 p-3 text-left">
       <p className="flex-1 text-[12px] leading-relaxed text-muted">
-        The app sends anonymous usage statistics and crash reports to help improve it — never recordings,
-        transcripts, notes, names or keys. You can change this anytime in Settings → Privacy.
+        The app sends anonymous usage statistics and crash reports to help improve it, including this computer's CPU,
+        memory and GPU and how fast each speech model runs on it — never recordings, transcripts, notes, names or keys.
+        You can change this anytime in Settings → Privacy.
       </p>
       <Switch
         label="Share anonymous usage statistics and crash reports"
@@ -267,7 +295,8 @@ function TelemetryNotice() {
 
 function DoneStep({ onClose }: { onClose: () => void }) {
   const models = useModels((s) => s.models);
-  const ready = hasReadyModel(models);
+  const language = useSettings((s) => s.settings?.transcriptionLanguage ?? "en");
+  const ready = models.some((m) => m.status === "ready" && supports(m, language));
   return (
     <div className="space-y-4 text-center">
       <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-ok-soft text-ok">
@@ -329,15 +358,17 @@ export function Onboarding() {
   };
 
   return (
-    <Dialog open={open} onClose={close} size="lg" bare>
+    <Dialog open={open} onClose={close} size="lg" bare labelledBy="onboarding-title">
       <div className="flex flex-col">
         <div className="flex items-center gap-3 border-b border-line px-6 py-4">
-          <div className="flex size-9 items-center justify-center rounded-xl bg-accent text-accent-fg">
+          <div className="flex size-9 items-center justify-center rounded-xl bg-accent-solid text-accent-fg">
             <AudioLines className="size-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <h2 className="text-[15px] font-semibold">Welcome to What Was That About</h2>
-            <p className="text-[12.5px] text-muted">Transcribe Persian audio, then search it, skim it and ask it questions.</p>
+            <h2 id="onboarding-title" className="text-[15px] font-semibold">
+              Welcome to What Was That About
+            </h2>
+            <p className="text-[12.5px] text-muted">Transcribe recordings on this computer, then search them, skim them and ask them questions.</p>
           </div>
           <Button variant="ghost" size="sm" onClick={close}>
             Skip setup

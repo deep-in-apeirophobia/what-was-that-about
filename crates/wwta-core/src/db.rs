@@ -1,15 +1,18 @@
 //! SQLite-backed library: recordings, transcripts, AI analysis, chat threads, docs, notes,
-//! embeddings and condensed-transcript digests.
+//! tasks, embeddings and condensed-transcript digests.
 
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use crate::speakers::{SpeakerOverride, SpeakerWindow};
+use crate::tasks::{self as task_fields, item_key, ActionItem};
 use crate::text::normalize_for_search;
 use crate::types::{
     now_iso, Analysis, ChatAttachment, ChatMessage, ChatThread, Doc, Note, NoteWithRecording,
-    Recording, RecordingStatus, Segment, Word, NOTE_COLORS,
+    Recording, RecordingStatus, Segment, Speaker, SpeakerProfile, Task, TaskFields, Word,
+    NOTE_COLORS,
 };
 
 /// (recording_id, title, tag, segment ids), as returned by [`Db::all_tags`].
@@ -34,7 +37,8 @@ CREATE TABLE IF NOT EXISTS recordings (
     error TEXT,
     tags_json TEXT NOT NULL DEFAULT '[]',
     blurb TEXT,
-    title_custom INTEGER NOT NULL DEFAULT 0
+    title_custom INTEGER NOT NULL DEFAULT 0,
+    language TEXT
 );
 CREATE TABLE IF NOT EXISTS segments (
     recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
@@ -45,6 +49,7 @@ CREATE TABLE IF NOT EXISTS segments (
     norm TEXT NOT NULL,
     words TEXT NOT NULL DEFAULT '[]',
     original_text TEXT,
+    speaker INTEGER,
     PRIMARY KEY (recording_id, idx)
 );
 CREATE TABLE IF NOT EXISTS analyses (
@@ -112,7 +117,8 @@ CREATE TABLE IF NOT EXISTS docs (
     html TEXT NOT NULL,
     model TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    speakers TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS notes (
     id TEXT PRIMARY KEY,
@@ -126,6 +132,25 @@ CREATE TABLE IF NOT EXISTS notes (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS notes_recording ON notes(recording_id, start);
+CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY,
+    recording_id TEXT REFERENCES recordings(id) ON DELETE SET NULL,
+    recording_title TEXT,
+    start REAL,
+    title TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL,
+    priority TEXT NOT NULL,
+    due TEXT,
+    due_text TEXT,
+    owner TEXT,
+    source_text TEXT,
+    done INTEGER NOT NULL DEFAULT 0,
+    done_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tasks_recording ON tasks(recording_id);
 CREATE TABLE IF NOT EXISTS embeddings (
     recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
     chunk INTEGER NOT NULL,
@@ -162,6 +187,42 @@ CREATE TABLE IF NOT EXISTS slide_scans (
     frames INTEGER NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS speaker_profiles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    model TEXT NOT NULL,
+    vector BLOB NOT NULL,
+    weight REAL NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS speakers (
+    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    id INTEGER NOT NULL,
+    name TEXT,
+    profile_id TEXT REFERENCES speaker_profiles(id) ON DELETE SET NULL,
+    auto_named INTEGER NOT NULL DEFAULT 0,
+    ai_named INTEGER NOT NULL DEFAULT 0,
+    name_reason TEXT,
+    voice BLOB,
+    PRIMARY KEY (recording_id, id)
+);
+CREATE TABLE IF NOT EXISTS speaker_windows (
+    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    start REAL NOT NULL,
+    end REAL NOT NULL,
+    whole INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    vector BLOB NOT NULL,
+    speaker INTEGER
+);
+CREATE INDEX IF NOT EXISTS speaker_windows_recording ON speaker_windows(recording_id, start);
+CREATE TABLE IF NOT EXISTS speaker_overrides (
+    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    start REAL NOT NULL,
+    end REAL NOT NULL,
+    speaker INTEGER NOT NULL
+);
 "#;
 
 #[derive(Debug, Clone)]
@@ -186,6 +247,7 @@ fn recording_from_row(r: &Row) -> rusqlite::Result<Recording> {
         updated_at: r.get("updated_at")?,
         status: RecordingStatus::parse(&r.get::<_, String>("status")?),
         model_id: r.get("model_id")?,
+        language: r.get("language")?,
         error: r.get("error")?,
         segment_count: r.get::<_, i64>("segment_count")? as u32,
         has_analysis: r.get::<_, i64>("has_analysis")? != 0,
@@ -227,11 +289,38 @@ impl Db {
                 "ALTER TABLE recordings ADD COLUMN title_custom INTEGER NOT NULL DEFAULT 0",
             )?;
         }
+        let has_language: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('recordings') WHERE name = 'language'")?
+            .exists([])?;
+        if !has_language {
+            conn.execute_batch("ALTER TABLE recordings ADD COLUMN language TEXT")?;
+        }
         let has_original_text: bool = conn
             .prepare("SELECT 1 FROM pragma_table_info('segments') WHERE name = 'original_text'")?
             .exists([])?;
         if !has_original_text {
             conn.execute_batch("ALTER TABLE segments ADD COLUMN original_text TEXT")?;
+        }
+        let has_speaker: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('segments') WHERE name = 'speaker'")?
+            .exists([])?;
+        if !has_speaker {
+            conn.execute_batch("ALTER TABLE segments ADD COLUMN speaker INTEGER")?;
+        }
+        let has_ai_named: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('speakers') WHERE name = 'ai_named'")?
+            .exists([])?;
+        if !has_ai_named {
+            conn.execute_batch(
+                "ALTER TABLE speakers ADD COLUMN ai_named INTEGER NOT NULL DEFAULT 0; \
+                 ALTER TABLE speakers ADD COLUMN name_reason TEXT;",
+            )?;
+        }
+        let has_doc_speakers: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('docs') WHERE name = 'speakers'")?
+            .exists([])?;
+        if !has_doc_speakers {
+            conn.execute_batch("ALTER TABLE docs ADD COLUMN speakers TEXT NOT NULL DEFAULT '[]'")?;
         }
         let has_thread_id: bool = conn
             .prepare("SELECT 1 FROM pragma_table_info('chat_messages') WHERE name = 'thread_id'")?
@@ -403,7 +492,14 @@ impl Db {
 
     // ---- segments
 
-    pub fn replace_segments(&mut self, id: &str, model_id: &str, segs: &[Segment]) -> Result<()> {
+    /// Store a new transcript made by `model_id` in `language` (ISO 639-1, if known).
+    pub fn replace_segments(
+        &mut self,
+        id: &str,
+        model_id: &str,
+        language: Option<&str>,
+        segs: &[Segment],
+    ) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM segments WHERE recording_id = ?1", [id])?;
         tx.execute("DELETE FROM embeddings WHERE recording_id = ?1", [id])?;
@@ -436,16 +532,17 @@ impl Db {
             }
         }
         tx.execute(
-            "UPDATE recordings SET model_id = ?2, status = 'ready', error = NULL, updated_at = ?3 WHERE id = ?1",
-            params![id, model_id, now_iso()],
+            "UPDATE recordings SET model_id = ?2, language = ?4, status = 'ready', error = NULL, updated_at = ?3 WHERE id = ?1",
+            params![id, model_id, now_iso(), language],
         )?;
         tx.commit()?;
-        Ok(())
+        // detected speakers are anchored in time, so they carry over to the new segments
+        crate::speakers::refresh(self, id)
     }
 
     pub fn segments(&self, id: &str) -> Result<Vec<Segment>> {
         let mut st = self.conn.prepare(
-            "SELECT idx, start, end, text, words, original_text FROM segments WHERE recording_id = ?1 ORDER BY idx",
+            "SELECT idx, start, end, text, words, original_text, speaker FROM segments WHERE recording_id = ?1 ORDER BY idx",
         )?;
         let rows = st.query_map([id], |r| {
             let words: String = r.get(4)?;
@@ -456,6 +553,7 @@ impl Db {
                 text: r.get(3)?,
                 words: serde_json::from_str::<Vec<Word>>(&words).unwrap_or_default(),
                 original_text: r.get(5)?,
+                speaker: r.get::<_, Option<i64>>(6)?.map(|v| v as u32),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -932,9 +1030,19 @@ impl Db {
 
     pub fn save_doc(&self, d: &Doc) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO docs (id, recording_id, title, prompt, html, model, created_at, updated_at) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![d.id, d.recording_id, d.title, d.prompt, d.html, d.model, d.created_at, d.updated_at],
+            "INSERT OR REPLACE INTO docs (id, recording_id, title, prompt, html, model, created_at, updated_at, \
+             speakers) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                d.id,
+                d.recording_id,
+                d.title,
+                d.prompt,
+                d.html,
+                d.model,
+                d.created_at,
+                d.updated_at,
+                serde_json::to_string(&d.speakers)?
+            ],
         )?;
         Ok(())
     }
@@ -949,12 +1057,13 @@ impl Db {
             model: r.get(5)?,
             created_at: r.get(6)?,
             updated_at: r.get(7)?,
+            speakers: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
         })
     }
 
     pub fn docs(&self, recording_id: &str) -> Result<Vec<Doc>> {
         let mut st = self.conn.prepare(
-            "SELECT id, recording_id, title, prompt, html, model, created_at, updated_at FROM docs \
+            "SELECT id, recording_id, title, prompt, html, model, created_at, updated_at, speakers FROM docs \
              WHERE recording_id = ?1 ORDER BY created_at DESC",
         )?;
         let rows = st.query_map([recording_id], Self::doc_from_row)?;
@@ -963,7 +1072,7 @@ impl Db {
 
     pub fn doc(&self, id: &str) -> Result<Doc> {
         Ok(self.conn.query_row(
-            "SELECT id, recording_id, title, prompt, html, model, created_at, updated_at FROM docs WHERE id = ?1",
+            "SELECT id, recording_id, title, prompt, html, model, created_at, updated_at, speakers FROM docs WHERE id = ?1",
             [id],
             Self::doc_from_row,
         )?)
@@ -1119,6 +1228,252 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    // ---- tasks
+
+    fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
+        Ok(Task {
+            id: r.get("id")?,
+            recording_id: r.get("recording_id")?,
+            recording_title: r.get("title_now")?,
+            start: r.get("start")?,
+            title: r.get("title")?,
+            details: r.get("details")?,
+            category: r.get("category")?,
+            priority: r.get("priority")?,
+            due: r.get("due")?,
+            due_text: r.get("due_text")?,
+            owner: r.get("owner")?,
+            source_text: r.get("source_text")?,
+            done: r.get::<_, i64>("done")? != 0,
+            done_at: r.get("done_at")?,
+            created_at: r.get("created_at")?,
+            updated_at: r.get("updated_at")?,
+        })
+    }
+
+    const TASK_SELECT: &'static str =
+        "SELECT t.*, COALESCE(r.title, t.recording_title) AS title_now \
+        FROM tasks t LEFT JOIN recordings r ON r.id = t.recording_id";
+
+    pub fn task(&self, id: &str) -> Result<Task> {
+        self.conn
+            .query_row(
+                &format!("{} WHERE t.id = ?1", Self::TASK_SELECT),
+                [id],
+                Self::task_from_row,
+            )
+            .optional()?
+            .context("task not found")
+    }
+
+    /// Every task: open ones first, then by deadline (none last), priority and age.
+    pub fn tasks(&self) -> Result<Vec<Task>> {
+        let mut st = self.conn.prepare(&format!(
+            "{} ORDER BY t.done, t.due IS NULL, t.due, \
+             CASE t.priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, t.created_at",
+            Self::TASK_SELECT
+        ))?;
+        let rows = st.query_map([], Self::task_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn open_task_count(&self) -> Result<usize> {
+        let n: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM tasks WHERE done = 0", [], |r| {
+                r.get(0)
+            })?;
+        Ok(n as usize)
+    }
+
+    /// Validated fields: a title, known category and priority, a real date or none.
+    fn clean_task(f: &TaskFields) -> Result<TaskFields> {
+        let title = f.title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            anyhow::bail!("a task needs a title");
+        }
+        Ok(TaskFields {
+            title,
+            details: f.details.trim().to_string(),
+            category: task_fields::category(&f.category),
+            priority: task_fields::priority(&f.priority),
+            due: f.due.as_deref().and_then(task_fields::due_date),
+            owner: task_fields::short_text(f.owner.as_deref()),
+        })
+    }
+
+    fn insert_task(conn: &Connection, t: &Task) -> Result<()> {
+        conn.execute(
+            "INSERT INTO tasks (id, recording_id, recording_title, start, title, details, category, priority, \
+             due, due_text, owner, source_text, done, done_at, created_at, updated_at) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+            params![
+                t.id,
+                t.recording_id,
+                t.recording_title,
+                t.start,
+                t.title,
+                t.details,
+                t.category,
+                t.priority,
+                t.due,
+                t.due_text,
+                t.owner,
+                t.source_text,
+                t.done as i64,
+                t.done_at,
+                t.created_at,
+                t.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// A task the user wrote, optionally tied to a moment of a recording.
+    pub fn add_task(
+        &self,
+        fields: &TaskFields,
+        recording_id: Option<&str>,
+        start: Option<f64>,
+    ) -> Result<Task> {
+        let f = Self::clean_task(fields)?;
+        let recording_title = match recording_id {
+            Some(id) => Some(self.recording(id)?.title),
+            None => None,
+        };
+        let now = now_iso();
+        let t = Task {
+            id: uuid::Uuid::new_v4().to_string(),
+            recording_id: recording_id.map(String::from),
+            recording_title,
+            start: start.filter(|s| s.is_finite() && *s >= 0.0),
+            title: f.title,
+            details: f.details,
+            category: f.category,
+            priority: f.priority,
+            due: f.due,
+            due_text: None,
+            owner: f.owner,
+            source_text: None,
+            done: false,
+            done_at: None,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        Self::insert_task(&self.conn, &t)?;
+        Ok(t)
+    }
+
+    /// Put action items of a recording on the task list, skipping ones it already has (same
+    /// wording, case and spacing ignored). Returns the tasks added.
+    pub fn add_action_items(
+        &mut self,
+        recording_id: &str,
+        items: &[ActionItem],
+    ) -> Result<Vec<Task>> {
+        let title = self.recording(recording_id)?.title;
+        let mut have: std::collections::HashSet<String> = {
+            let mut st = self.conn.prepare(
+                "SELECT COALESCE(source_text, title) FROM tasks WHERE recording_id = ?1",
+            )?;
+            let v = st
+                .query_map([recording_id], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            v.iter().map(|s| item_key(s)).collect()
+        };
+        let tx = self.conn.transaction()?;
+        let mut added = Vec::new();
+        for item in items {
+            if item.text.trim().is_empty() || !have.insert(item_key(&item.text)) {
+                continue;
+            }
+            let now = now_iso();
+            let t = Task {
+                id: uuid::Uuid::new_v4().to_string(),
+                recording_id: Some(recording_id.to_string()),
+                recording_title: Some(title.clone()),
+                start: item.start,
+                title: item.text.trim().to_string(),
+                details: item.details.clone(),
+                category: task_fields::category(&item.category),
+                priority: task_fields::priority(&item.priority),
+                due: item.due.as_deref().and_then(task_fields::due_date),
+                due_text: item.due_text.clone(),
+                owner: item.owner.clone(),
+                source_text: Some(item.text.clone()),
+                done: false,
+                done_at: None,
+                created_at: now.clone(),
+                updated_at: now,
+            };
+            Self::insert_task(&tx, &t)?;
+            added.push(t);
+        }
+        tx.commit()?;
+        Ok(added)
+    }
+
+    /// Save the user's edits. A changed deadline drops the wording it was said in.
+    pub fn update_task(&self, id: &str, fields: &TaskFields) -> Result<Task> {
+        let f = Self::clean_task(fields)?;
+        let old = self.task(id)?;
+        let due_text = if old.due == f.due { old.due_text } else { None };
+        self.conn.execute(
+            "UPDATE tasks SET title = ?2, details = ?3, category = ?4, priority = ?5, due = ?6, due_text = ?7, \
+             owner = ?8, updated_at = ?9 WHERE id = ?1",
+            params![id, f.title, f.details, f.category, f.priority, f.due, due_text, f.owner, now_iso()],
+        )?;
+        self.task(id)
+    }
+
+    pub fn set_task_done(&self, id: &str, done: bool) -> Result<Task> {
+        let now = now_iso();
+        let n = self.conn.execute(
+            "UPDATE tasks SET done = ?2, done_at = CASE WHEN ?2 THEN ?3 ELSE NULL END, updated_at = ?3 WHERE id = ?1",
+            params![id, done, now],
+        )?;
+        if n == 0 {
+            anyhow::bail!("task not found");
+        }
+        self.task(id)
+    }
+
+    pub fn delete_task(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Put a deleted task back as it was (Undo): the same id, the deadline as it was said
+    /// and the action item it came from, so the recording still knows it's added. Its
+    /// recording link is kept only while that recording exists.
+    pub fn restore_task(&self, t: &Task) -> Result<Task> {
+        let f = Self::clean_task(&TaskFields {
+            title: t.title.clone(),
+            details: t.details.clone(),
+            category: t.category.clone(),
+            priority: t.priority.clone(),
+            due: t.due.clone(),
+            owner: t.owner.clone(),
+        })?;
+        let recording_id = t
+            .recording_id
+            .as_deref()
+            .filter(|id| self.recording(id).is_ok())
+            .map(String::from);
+        let restored = Task {
+            recording_id,
+            title: f.title,
+            details: f.details,
+            category: f.category,
+            priority: f.priority,
+            due: f.due,
+            owner: f.owner,
+            ..t.clone()
+        };
+        Self::insert_task(&self.conn, &restored)?;
+        self.task(&restored.id)
+    }
+
     // ---- embeddings
 
     pub fn replace_embeddings(
@@ -1172,6 +1527,481 @@ impl Db {
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+
+    // ---- speakers
+
+    /// Embedded windows of a recording in time order.
+    pub fn speaker_windows(&self, id: &str) -> Result<Vec<SpeakerWindow>> {
+        let mut st = self.conn.prepare(
+            "SELECT start, end, whole, vector, speaker FROM speaker_windows WHERE recording_id = ?1 \
+             ORDER BY start, rowid",
+        )?;
+        let rows = st.query_map([id], |r| {
+            let blob: Vec<u8> = r.get(3)?;
+            Ok(SpeakerWindow {
+                start: r.get(0)?,
+                end: r.get(1)?,
+                whole: r.get::<_, i64>(2)? != 0,
+                vector: floats(&blob),
+                speaker: r.get::<_, Option<i64>>(4)?.map(|v| v as u32),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The embedding model of a recording's stored windows.
+    pub fn speaker_window_model(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT model FROM speaker_windows WHERE recording_id = ?1 LIMIT 1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Store a recording's windows (all of them, with their labels).
+    pub fn replace_speaker_windows(
+        &mut self,
+        id: &str,
+        model: &str,
+        windows: &[SpeakerWindow],
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM speaker_windows WHERE recording_id = ?1", [id])?;
+        {
+            let mut st = tx.prepare(
+                "INSERT INTO speaker_windows (recording_id, start, end, whole, model, vector, speaker) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            )?;
+            for w in windows {
+                st.execute(params![
+                    id,
+                    w.start,
+                    w.end,
+                    w.whole as i64,
+                    model,
+                    blob(&w.vector),
+                    w.speaker
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// New labels for the stored windows (same windows, same order as [`Db::speaker_windows`]).
+    pub fn set_window_speakers(&mut self, id: &str, windows: &[SpeakerWindow]) -> Result<()> {
+        let model = self
+            .speaker_window_model(id)?
+            .ok_or_else(|| anyhow::anyhow!("no speaker embeddings for this recording"))?;
+        self.replace_speaker_windows(id, &model, windows)
+    }
+
+    /// Forget detected speakers of a recording (embeddings, manual changes and names).
+    pub fn clear_speakers(&mut self, id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM speaker_windows WHERE recording_id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM speaker_overrides WHERE recording_id = ?1",
+            [id],
+        )?;
+        tx.execute("DELETE FROM speakers WHERE recording_id = ?1", [id])?;
+        tx.execute(
+            "UPDATE segments SET speaker = NULL WHERE recording_id = ?1",
+            [id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn speaker_overrides(&self, id: &str) -> Result<Vec<SpeakerOverride>> {
+        let mut st = self.conn.prepare(
+            "SELECT start, end, speaker FROM speaker_overrides WHERE recording_id = ?1 ORDER BY rowid",
+        )?;
+        let rows = st.query_map([id], |r| {
+            Ok(SpeakerOverride {
+                start: r.get(0)?,
+                end: r.get(1)?,
+                speaker: r.get::<_, i64>(2)? as u32,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A manual assignment; replaces earlier ones of (mostly) the same stretch.
+    pub fn add_speaker_override(&self, id: &str, o: &SpeakerOverride) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM speaker_overrides WHERE recording_id = ?1 \
+             AND MIN(end, ?3) - MAX(start, ?2) >= 0.5 * MIN(end - start, ?3 - ?2)",
+            params![id, o.start, o.end],
+        )?;
+        self.conn.execute(
+            "INSERT INTO speaker_overrides (recording_id, start, end, speaker) VALUES (?1,?2,?3,?4)",
+            params![id, o.start, o.end, o.speaker],
+        )?;
+        Ok(())
+    }
+
+    /// Speakers of a recording with their share of the transcript.
+    pub fn speakers(&self, id: &str) -> Result<Vec<Speaker>> {
+        let mut st = self.conn.prepare(
+            "SELECT p.id, p.name, p.profile_id, p.auto_named, p.ai_named, p.name_reason, \
+             (SELECT COALESCE(SUM(s.end - s.start), 0) FROM segments s WHERE s.recording_id = p.recording_id AND s.speaker = p.id), \
+             (SELECT COUNT(*) FROM segments s WHERE s.recording_id = p.recording_id AND s.speaker = p.id) \
+             FROM speakers p WHERE p.recording_id = ?1 ORDER BY p.id",
+        )?;
+        let rows = st.query_map([id], |r| {
+            Ok(Speaker {
+                id: r.get::<_, i64>(0)? as u32,
+                name: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                profile_id: r.get(2)?,
+                auto_named: r.get::<_, i64>(3)? != 0,
+                ai_named: r.get::<_, i64>(4)? != 0,
+                name_reason: r.get(5)?,
+                speech_sec: r.get(6)?,
+                segment_count: r.get::<_, i64>(7)? as u32,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Speakers that were never named, or only named by the AI (saved voices and the AI
+    /// analysis may name them).
+    pub fn unnamed_speakers(&self, id: &str) -> Result<Vec<u32>> {
+        let mut st = self.conn.prepare(
+            "SELECT id FROM speakers WHERE recording_id = ?1 AND (name IS NULL OR ai_named = 1) ORDER BY id",
+        )?;
+        let v = st
+            .query_map([id], |r| Ok(r.get::<_, i64>(0)? as u32))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    /// Remember each speaker's voice print, so a speaker that disappears (fewer speakers
+    /// chosen) comes back with its name when the count goes up again.
+    pub fn set_speaker_voices(&mut self, id: &str, voices: &[(u32, Vec<f32>)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for (s, v) in voices {
+            tx.execute(
+                "UPDATE speakers SET voice = ?3 WHERE recording_id = ?1 AND id = ?2",
+                params![id, s, blob(v)],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Voice prints of the named speakers that have no segments now.
+    pub fn idle_named_voices(&self, id: &str) -> Result<Vec<(u32, Vec<f32>)>> {
+        let mut st = self.conn.prepare(
+            "SELECT p.id, p.voice FROM speakers p WHERE p.recording_id = ?1 AND p.voice IS NOT NULL \
+             AND COALESCE(p.name, '') <> '' \
+             AND NOT EXISTS(SELECT 1 FROM segments s WHERE s.recording_id = p.recording_id AND s.speaker = p.id)",
+        )?;
+        let rows = st.query_map([id], |r| {
+            let b: Vec<u8> = r.get(1)?;
+            Ok((r.get::<_, i64>(0)? as u32, floats(&b)))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Keep the speakers `keep` (new ones unnamed) and the named ones; drop the rest.
+    pub fn sync_speakers(&mut self, id: &str, keep: &std::collections::HashSet<u32>) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let have: Vec<u32> = {
+            let mut st = tx.prepare(
+                "SELECT id FROM speakers WHERE recording_id = ?1 AND COALESCE(name, '') = ''",
+            )?;
+            let v = st
+                .query_map([id], |r| Ok(r.get::<_, i64>(0)? as u32))?
+                .collect::<rusqlite::Result<_>>()?;
+            v
+        };
+        for s in &have {
+            if !keep.contains(s) {
+                tx.execute(
+                    "DELETE FROM speakers WHERE recording_id = ?1 AND id = ?2",
+                    params![id, s],
+                )?;
+            }
+        }
+        for s in keep {
+            tx.execute(
+                "INSERT OR IGNORE INTO speakers (recording_id, id) VALUES (?1, ?2)",
+                params![id, s],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn add_speaker(&self, id: &str, speaker: u32) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO speakers (recording_id, id) VALUES (?1, ?2)",
+            params![id, speaker],
+        )?;
+        Ok(())
+    }
+
+    /// An id no speaker, window or manual assignment of the recording uses.
+    pub fn next_speaker_id(&self, id: &str) -> Result<u32> {
+        let max: Option<i64> = self.conn.query_row(
+            "SELECT MAX(m) FROM (SELECT MAX(id) AS m FROM speakers WHERE recording_id = ?1 \
+             UNION ALL SELECT MAX(speaker) FROM speaker_windows WHERE recording_id = ?1 \
+             UNION ALL SELECT MAX(speaker) FROM speaker_overrides WHERE recording_id = ?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        Ok(max.map(|m| m as u32 + 1).unwrap_or(0))
+    }
+
+    /// Everything of speaker `from` becomes `into`; `from` goes away. `into` keeps its name,
+    /// or takes `from`'s when it has none.
+    pub fn relabel_speaker(&mut self, id: &str, from: u32, into: u32) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for table in ["speaker_windows", "speaker_overrides", "segments"] {
+            tx.execute(
+                &format!(
+                    "UPDATE {table} SET speaker = ?3 WHERE recording_id = ?1 AND speaker = ?2"
+                ),
+                params![id, from, into],
+            )?;
+        }
+        tx.execute(
+            "UPDATE speakers SET name = f.name, profile_id = f.profile_id, auto_named = f.auto_named, \
+             ai_named = f.ai_named, name_reason = f.name_reason \
+             FROM (SELECT name, profile_id, auto_named, ai_named, name_reason FROM speakers WHERE recording_id = ?1 AND id = ?2) AS f \
+             WHERE recording_id = ?1 AND id = ?3 AND COALESCE(speakers.name, '') = '' AND COALESCE(f.name, '') <> ''",
+            params![id, from, into],
+        )?;
+        tx.execute(
+            "DELETE FROM speakers WHERE recording_id = ?1 AND id = ?2",
+            params![id, from],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Store the speaker of every segment.
+    pub fn set_segment_speakers(
+        &mut self,
+        id: &str,
+        segs: &[Segment],
+        speakers: &[Option<u32>],
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut st = tx
+                .prepare("UPDATE segments SET speaker = ?3 WHERE recording_id = ?1 AND idx = ?2")?;
+            for (s, sp) in segs.iter().zip(speakers) {
+                if s.speaker != *sp {
+                    st.execute(params![id, s.id, sp])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Name a speaker ("" = unnamed on purpose: saved voices won't name it either).
+    pub fn name_speaker(
+        &self,
+        id: &str,
+        speaker: u32,
+        name: &str,
+        profile_id: Option<&str>,
+        auto: bool,
+    ) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE speakers SET name = ?3, profile_id = ?4, auto_named = ?5, ai_named = 0, name_reason = NULL \
+             WHERE recording_id = ?1 AND id = ?2",
+            params![id, speaker, name, profile_id, auto as i64],
+        )?;
+        if n == 0 {
+            anyhow::bail!("unknown speaker");
+        }
+        Ok(())
+    }
+
+    /// Replace the AI's speaker names with `names` (speaker, name, reason). Earlier AI names
+    /// are dropped; names the user typed or a saved voice gave are never touched.
+    pub fn set_ai_speaker_names(
+        &mut self,
+        id: &str,
+        names: &[(u32, String, String)],
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE speakers SET name = NULL, ai_named = 0, name_reason = NULL WHERE recording_id = ?1 AND ai_named = 1",
+            [id],
+        )?;
+        for (speaker, name, reason) in names {
+            tx.execute(
+                "UPDATE speakers SET name = ?3, name_reason = ?4, ai_named = 1 \
+                 WHERE recording_id = ?1 AND id = ?2 AND name IS NULL",
+                params![id, speaker, name, (!reason.is_empty()).then_some(reason)],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Recordings with detected speakers.
+    pub fn recordings_with_speakers(&self) -> Result<Vec<String>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT DISTINCT recording_id FROM speakers")?;
+        let v = st
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    // ---- saved voices
+
+    /// Save a speaker's voice under `name`, or add it to the saved voice of that name (and
+    /// model). Returns the profile id.
+    pub fn upsert_profile(
+        &self,
+        name: &str,
+        model: &str,
+        voice: &[f32],
+        secs: f64,
+        recording_id: &str,
+        speaker: u32,
+    ) -> Result<String> {
+        let existing: Option<(String, Vec<u8>, f64)> = self
+            .conn
+            .query_row(
+                "SELECT id, vector, weight FROM speaker_profiles WHERE model = ?2 AND lower(trim(name)) = lower(trim(?1))",
+                params![name, model],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        // the same speaker named again shouldn't count its voice twice
+        let already: bool = match &existing {
+            Some((pid, ..)) => self
+                .conn
+                .prepare("SELECT 1 FROM speakers WHERE recording_id = ?1 AND id = ?2 AND profile_id = ?3")?
+                .exists(params![recording_id, speaker, pid])?,
+            None => false,
+        };
+        let now = now_iso();
+        match existing {
+            Some((pid, _, _)) if already => Ok(pid),
+            Some((pid, old, weight)) => {
+                let old = floats(&old);
+                let merged = crate::speakers::centroid([(old.as_slice(), weight), (voice, secs)])
+                    .unwrap_or(old);
+                self.conn.execute(
+                    "UPDATE speaker_profiles SET vector = ?2, weight = ?3, updated_at = ?4 WHERE id = ?1",
+                    params![pid, blob(&merged), weight + secs, now],
+                )?;
+                Ok(pid)
+            }
+            None => {
+                let pid = uuid::Uuid::new_v4().to_string();
+                self.conn.execute(
+                    "INSERT INTO speaker_profiles (id, name, model, vector, weight, created_at, updated_at) \
+                     VALUES (?1,?2,?3,?4,?5,?6,?6)",
+                    params![pid, name, model, blob(voice), secs, now],
+                )?;
+                Ok(pid)
+            }
+        }
+    }
+
+    /// (id, name, voice) of the saved voices made with `model`.
+    pub fn profile_voices(&self, model: &str) -> Result<Vec<(String, String, Vec<f32>)>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, name, vector FROM speaker_profiles WHERE model = ?1 ORDER BY created_at",
+        )?;
+        let rows = st.query_map([model], |r| {
+            let b: Vec<u8> = r.get(2)?;
+            Ok((r.get(0)?, r.get(1)?, floats(&b)))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn profiles(&self) -> Result<Vec<SpeakerProfile>> {
+        let mut st = self.conn.prepare(
+            "SELECT p.id, p.name, p.model, p.created_at, \
+             (SELECT COUNT(DISTINCT s.recording_id) FROM speakers s WHERE s.profile_id = p.id) \
+             FROM speaker_profiles p ORDER BY lower(p.name)",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(SpeakerProfile {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                model: r.get(2)?,
+                created_at: r.get(3)?,
+                recording_count: r.get::<_, i64>(4)? as u32,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Rename a saved voice and every speaker linked to it.
+    pub fn rename_profile(&self, profile_id: &str, name: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            anyhow::bail!("a saved voice needs a name");
+        }
+        self.conn.execute(
+            "UPDATE speaker_profiles SET name = ?2, updated_at = ?3 WHERE id = ?1",
+            params![profile_id, name, now_iso()],
+        )?;
+        self.conn.execute(
+            "UPDATE speakers SET name = ?2 WHERE profile_id = ?1",
+            params![profile_id, name],
+        )?;
+        Ok(())
+    }
+
+    /// Forget a saved voice. Speakers it named automatically become unnamed again; names the
+    /// user typed stay.
+    pub fn delete_profile(&self, profile_id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE speakers SET name = NULL, auto_named = 0 WHERE profile_id = ?1 AND auto_named = 1",
+            [profile_id],
+        )?;
+        self.conn.execute(
+            "UPDATE speakers SET profile_id = NULL WHERE profile_id = ?1",
+            [profile_id],
+        )?;
+        self.conn
+            .execute("DELETE FROM speaker_profiles WHERE id = ?1", [profile_id])?;
+        Ok(())
+    }
+
+    /// (recording, speaker) pairs linked to the saved voices `profile_ids`.
+    pub fn profile_speakers(&self, profile_ids: &[String]) -> Result<Vec<(String, u32)>> {
+        let mut out = Vec::new();
+        let mut st = self
+            .conn
+            .prepare("SELECT recording_id, id FROM speakers WHERE profile_id = ?1")?;
+        for p in profile_ids {
+            let rows = st.query_map([p], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u32)))?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn blob(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+fn floats(b: &[u8]) -> Vec<f32> {
+    b.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect()
 }
 
 /// Title for a new thread: the first line of the question, or what was attached.
@@ -1194,7 +2024,7 @@ pub fn thread_title(question: &str, attachments: &[ChatAttachment]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::types::Tag;
 
@@ -1210,6 +2040,7 @@ mod tests {
             updated_at: now_iso(),
             status: RecordingStatus::New,
             model_id: None,
+            language: None,
             error: None,
             segment_count: 0,
             has_analysis: false,
@@ -1230,6 +2061,7 @@ mod tests {
                 text: "سلام".into(),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             },
             Segment {
                 id: 1,
@@ -1238,9 +2070,11 @@ mod tests {
                 text: "خداحافظ".into(),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             },
         ];
-        db.replace_segments("r1", "shenava-koochik", &segs).unwrap();
+        db.replace_segments("r1", "shenava-koochik", Some("fa"), &segs)
+            .unwrap();
         let r = db.recording("r1").unwrap();
         assert_eq!(r.segment_count, 2);
         assert_eq!(r.status, RecordingStatus::Ready);
@@ -1272,7 +2106,8 @@ mod tests {
         assert_eq!(s.text, "بدرود");
 
         // re-transcribing drops the analysis that referenced the old segment ids
-        db.replace_segments("r1", "taraneh-wlarge", &segs).unwrap();
+        db.replace_segments("r1", "taraneh-wlarge", None, &segs)
+            .unwrap();
         let r = db.recording("r1").unwrap();
         assert!(!r.has_analysis);
         assert!(r.tags.is_empty());
@@ -1299,10 +2134,12 @@ mod tests {
             text: text.into(),
             words: vec![word(text)],
             original_text: None,
+            speaker: None,
         };
         db.replace_segments(
             "r1",
             "m",
+            None,
             &[seg(0, "سلام"), seg(1, "خداحافز"), seg(2, "متن")],
         )
         .unwrap();
@@ -1383,7 +2220,8 @@ mod tests {
         // re-transcribing starts over
         db.apply_fixes("r1", &[(2, "متن".into(), "متن.".into())])
             .unwrap();
-        db.replace_segments("r1", "m", &[seg(0, "سلام")]).unwrap();
+        db.replace_segments("r1", "m", None, &[seg(0, "سلام")])
+            .unwrap();
         assert_eq!(db.segments("r1").unwrap()[0].original_text, None);
     }
 
@@ -1422,6 +2260,107 @@ mod tests {
         assert_eq!(db.notes("r1").unwrap().len(), 1);
         db.delete_recording("r1").unwrap();
         assert!(db.all_notes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn tasks_from_action_items_and_by_hand() {
+        let mut db = Db::open_in_memory().unwrap();
+        db.insert_recording(&sample_recording("r1")).unwrap();
+        let mut hw = ActionItem::from("Solve exercises 1-5");
+        hw.category = "assignment".into();
+        hw.priority = "high".into();
+        hw.due = Some("2026-12-12".into());
+        hw.due_text = Some("by Friday".into());
+        hw.start = Some(42.0);
+        let read = ActionItem::from("Read chapter 3");
+        let added = db.add_action_items("r1", &[hw.clone(), read]).unwrap();
+        assert_eq!(added.len(), 2);
+        assert_eq!(added[0].recording_title.as_deref(), Some("جلسه"));
+        assert_eq!(added[0].source_text.as_deref(), Some("Solve exercises 1-5"));
+        assert_eq!(
+            (added[0].start, added[0].due.as_deref()),
+            (Some(42.0), Some("2026-12-12"))
+        );
+        // the same wording again is skipped
+        let again = db
+            .add_action_items("r1", &[ActionItem::from("solve  EXERCISES 1-5"), hw])
+            .unwrap();
+        assert!(again.is_empty());
+
+        let mine = db
+            .add_task(
+                &TaskFields {
+                    title: "  Buy   the book ".into(),
+                    category: "reading".into(),
+                    priority: "bogus".into(),
+                    due: Some("2026-12-01".into()),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            (mine.title.as_str(), mine.priority.as_str()),
+            ("Buy the book", "medium")
+        );
+        assert!(db.add_task(&TaskFields::default(), None, None).is_err());
+
+        // open first, by deadline (none last)
+        let order: Vec<String> = db.tasks().unwrap().into_iter().map(|t| t.title).collect();
+        assert_eq!(
+            order,
+            ["Buy the book", "Solve exercises 1-5", "Read chapter 3"]
+        );
+
+        let done = db.set_task_done(&mine.id, true).unwrap();
+        assert!(done.done && done.done_at.is_some());
+        assert_eq!(db.open_task_count().unwrap(), 2);
+        assert_eq!(db.tasks().unwrap().last().unwrap().id, mine.id);
+        assert!(!db.set_task_done(&mine.id, false).unwrap().done);
+
+        // keeping the date keeps how it was said; a new date drops it
+        let hw_id = &added[0].id;
+        let mut f = TaskFields {
+            title: "Solve exercises 1-6".into(),
+            category: "assignment".into(),
+            priority: "high".into(),
+            due: Some("2026-12-12".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            db.update_task(hw_id, &f).unwrap().due_text.as_deref(),
+            Some("by Friday")
+        );
+        f.due = Some("2026-12-15".into());
+        let moved = db.update_task(hw_id, &f).unwrap();
+        assert_eq!(
+            (moved.due.as_deref(), moved.due_text),
+            (Some("2026-12-15"), None)
+        );
+
+        // tasks outlive their recording and keep its title
+        db.delete_recording("r1").unwrap();
+        let left = db.task(hw_id).unwrap();
+        assert_eq!(
+            (left.recording_id, left.recording_title.as_deref()),
+            (None, Some("جلسه"))
+        );
+        db.delete_task(hw_id).unwrap();
+        assert_eq!(db.tasks().unwrap().len(), 2);
+
+        // Undo puts the very same task back: id, spoken deadline, source wording
+        db.insert_recording(&sample_recording("r2")).unwrap();
+        let mut said = ActionItem::from("Hand in the essay");
+        said.due_text = Some("next session".into());
+        let gone = db.add_action_items("r2", &[said]).unwrap().remove(0);
+        db.delete_task(&gone.id).unwrap();
+        let back = db.restore_task(&gone).unwrap();
+        assert_eq!(back, gone);
+        // and its recording link only while the recording exists
+        db.delete_task(&gone.id).unwrap();
+        db.delete_recording("r2").unwrap();
+        assert_eq!(db.restore_task(&gone).unwrap().recording_id, None);
     }
 
     fn msg(thread: &ChatThread, role: &str, content: &str) -> ChatMessage {
@@ -1565,6 +2504,53 @@ mod tests {
     }
 
     #[test]
+    fn migrates_libraries_without_speakers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.sqlite");
+        {
+            // segments and docs as earlier builds stored them
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE recordings (id TEXT PRIMARY KEY, title TEXT NOT NULL, source_path TEXT NOT NULL, \
+                 audio_path TEXT NOT NULL, playback_wav_path TEXT, duration_sec REAL, created_at TEXT NOT NULL, \
+                 updated_at TEXT NOT NULL, status TEXT NOT NULL, model_id TEXT, error TEXT, \
+                 tags_json TEXT NOT NULL DEFAULT '[]', blurb TEXT, title_custom INTEGER NOT NULL DEFAULT 0); \
+                 CREATE TABLE segments (recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE, \
+                 idx INTEGER NOT NULL, start REAL NOT NULL, end REAL NOT NULL, text TEXT NOT NULL, norm TEXT NOT NULL, \
+                 words TEXT NOT NULL DEFAULT '[]', original_text TEXT, PRIMARY KEY (recording_id, idx)); \
+                 CREATE TABLE docs (id TEXT PRIMARY KEY, recording_id TEXT NOT NULL REFERENCES recordings(id) \
+                 ON DELETE CASCADE, title TEXT NOT NULL, prompt TEXT NOT NULL, html TEXT NOT NULL, model TEXT NOT NULL, \
+                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL); \
+                 INSERT INTO recordings (id, title, source_path, audio_path, created_at, updated_at, status) \
+                 VALUES ('r1', 't', '', '', '2026-01-01', '2026-01-01', 'ready'); \
+                 INSERT INTO segments (recording_id, idx, start, end, text, norm) VALUES ('r1', 0, 0, 2, 'سلام', 'سلام'); \
+                 INSERT INTO docs VALUES ('d1', 'r1', 'Doc', 'p', '<html></html>', 'm', '2026-01-01', '2026-01-01');",
+            )
+            .unwrap();
+        }
+        let mut db = Db::open(&path).unwrap();
+        assert_eq!(db.segments("r1").unwrap()[0].speaker, None);
+        assert!(db.doc("d1").unwrap().speakers.is_empty());
+        assert!(db.speakers("r1").unwrap().is_empty());
+        // the new tables work on the migrated library
+        db.add_speaker("r1", 0).unwrap();
+        db.set_segment_speakers("r1", &db.segments("r1").unwrap(), &[Some(0)])
+            .unwrap();
+        assert_eq!(db.segments("r1").unwrap()[0].speaker, Some(0));
+        assert_eq!(db.speakers("r1").unwrap()[0].segment_count, 1);
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.segments("r1").unwrap()[0].speaker, Some(0));
+        // speakers go with their recording
+        db.delete_recording("r1").unwrap();
+        let left: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM speakers", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
     fn digests_are_keyed_by_input_and_dropped_on_edits() {
         let mut db = Db::open_in_memory().unwrap();
         db.insert_recording(&sample_recording("r1")).unwrap();
@@ -1576,9 +2562,10 @@ mod tests {
                 text: format!("s{i}"),
                 words: vec![],
                 original_text: None,
+                speaker: None,
             })
             .collect();
-        db.replace_segments("r1", "m", &segs).unwrap();
+        db.replace_segments("r1", "m", None, &segs).unwrap();
         db.save_digest("r1", 0, 0, 1, "fp", "notes [0]", "model")
             .unwrap();
         db.save_digest("r1", 0, 2, 2, "fp2", "notes [2]", "model")
@@ -1603,7 +2590,7 @@ mod tests {
         db.revert_fixes("r1", None).unwrap();
         assert!(db.digest("r1", 0, 0, 1, "fp").unwrap().is_none());
         assert!(db.digest("r1", 0, 2, 2, "fp2").unwrap().is_some());
-        db.replace_segments("r1", "m", &segs).unwrap();
+        db.replace_segments("r1", "m", None, &segs).unwrap();
         assert!(db.digest("r1", 0, 2, 2, "fp2").unwrap().is_none());
     }
 
@@ -1621,5 +2608,61 @@ mod tests {
         assert_eq!(thread_title("", &[]), "Conversation");
         let long = "x".repeat(80);
         assert_eq!(thread_title(&long, &[]).chars().count(), 61);
+    }
+
+    #[test]
+    fn ai_names_never_replace_the_users_or_a_saved_voice() {
+        let mut db = Db::open_in_memory().unwrap();
+        db.insert_recording(&sample_recording("r1")).unwrap();
+        for s in 0..4 {
+            db.add_speaker("r1", s).unwrap();
+        }
+        db.name_speaker("r1", 1, "Sara", None, false).unwrap();
+        db.name_speaker("r1", 2, "", None, false).unwrap(); // the user cleared it
+        let names = |db: &Db| {
+            db.speakers("r1")
+                .unwrap()
+                .into_iter()
+                .map(|s| (s.name, s.ai_named))
+                .collect::<Vec<_>>()
+        };
+        let ai = |n: &str| (0u32, n.to_string(), "said in [2]".to_string());
+        db.set_ai_speaker_names(
+            "r1",
+            &[
+                ai("Reza"),
+                (1, "Mina".into(), String::new()),
+                (2, "Ali".into(), String::new()),
+                (3, "استاد".into(), String::new()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            names(&db),
+            vec![
+                ("Reza".into(), true),
+                ("Sara".into(), false),
+                ("".into(), false),
+                ("استاد".into(), true)
+            ]
+        );
+        assert_eq!(
+            db.speakers("r1").unwrap()[0].name_reason.as_deref(),
+            Some("said in [2]")
+        );
+        // AI-named speakers stay open to saved voices and the next analysis
+        assert_eq!(db.unnamed_speakers("r1").unwrap(), vec![0, 3]);
+        // a new analysis replaces the AI's names; ones it no longer gives go back to unnamed
+        db.set_ai_speaker_names("r1", &[ai("Reza Karimi")]).unwrap();
+        assert_eq!(names(&db)[0], ("Reza Karimi".into(), true));
+        assert_eq!(names(&db)[3], ("".into(), false));
+        // a saved voice or the user takes over
+        db.name_speaker("r1", 0, "Reza (voice)", None, true)
+            .unwrap();
+        assert_eq!(names(&db)[0], ("Reza (voice)".into(), false));
+        assert_eq!(db.unnamed_speakers("r1").unwrap(), vec![3]);
+        db.name_speaker("r1", 0, "Reza K.", None, false).unwrap();
+        assert_eq!(names(&db)[0], ("Reza K.".into(), false));
+        assert_eq!(db.speakers("r1").unwrap()[0].name_reason, None);
     }
 }

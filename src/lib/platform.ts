@@ -123,10 +123,13 @@ export async function pickModelFiles(): Promise<string[]> {
 
 const FORMAT_NAMES: Record<ExportFormat, string> = {
   txt: "Plain text",
+  md: "Markdown",
+  docx: "Word document",
+  pdf: "PDF",
   srt: "SubRip subtitles",
   vtt: "WebVTT subtitles",
+  csv: "CSV spreadsheet",
   json: "JSON",
-  md: "Markdown",
 };
 
 /** Ask where to save an export. Returns null when cancelled. */
@@ -146,7 +149,8 @@ const VIDEO_EXTENSIONS = ["mp4", "m4v", "mkv", "mov", "webm", "avi", "wmv", "flv
 
 /** Could this recording have video (and so slides)? Adobe Connect archives (ZIP or an
  *  extracted folder, which has no extension) count: their screen shares are video. */
-export function mayHaveVideo(sourcePath: string): boolean {
+export function mayHaveVideo(sourcePath: string | null | undefined): boolean {
+  if (!sourcePath) return false;
   const name = fileName(sourcePath);
   const dot = name.lastIndexOf(".");
   if (dot < 0) return true;
@@ -269,4 +273,9 @@ export function isTypingTarget(target: EventTarget | null): boolean {
     return !["button", "checkbox", "radio", "range", "submit", "reset", "color", "file"].includes(type);
   }
   return false;
+}
+
+/** A shortcut as the platform writes it: "⌘K" on macOS, "Ctrl+K" elsewhere. */
+export function shortcut(key: string): string {
+  return isMac ? `${MOD}${key}` : `${MOD}+${key}`;
 }

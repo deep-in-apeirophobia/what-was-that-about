@@ -23,7 +23,7 @@ export function TranscribeCta({ recording }: { recording: Recording }) {
       <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
         <AudioLines className="size-6" />
       </div>
-      <h2 className="mt-4 text-[15px] font-semibold">Ready to transcribe</h2>
+      <h2 className="mt-4 text-[15px] font-semibold">{anyReady ? "Ready to transcribe" : "Install a speech model"}</h2>
       <p className="mt-1 text-[13px] text-muted">
         {anyReady
           ? "Turn this recording into a searchable transcript. It runs on this computer — nothing is uploaded."

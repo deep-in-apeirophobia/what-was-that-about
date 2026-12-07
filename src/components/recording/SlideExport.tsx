@@ -1,19 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
-import { Check, Download } from "lucide-react";
+import { Check, Presentation } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatTime, pluralize } from "../../lib/format";
 import { pickSlideExportPath } from "../../lib/platform";
-import type { Slide, SlideExportFormat, SlideExportLayout, SlideExportOptions } from "../../lib/types";
-import { useRecording } from "../../store/recording";
-import { useSlides } from "../../store/slides";
+import type { Recording, Slide, SlideExportFormat, SlideExportLayout, SlideExportOptions } from "../../lib/types";
 import { attempt, toast } from "../../store/toasts";
 import { Button } from "../ui/Button";
-import { Dialog } from "../ui/Dialog";
-import { Segmented, Switch } from "../ui/misc";
+import { EmptyState, Segmented, Switch } from "../ui/misc";
 import { SlideImage } from "./SlidesTab";
 
-/** Grid of slides with checkboxes. Shared by the slide export dialog and the export modal. */
+// The slide half of the export dialog: its options column and the slides to pick from.
+
+/** Grid of slides to tick, with Select all. */
 export function SlidePicker({
   slides,
   selected,
@@ -31,20 +29,21 @@ export function SlidePicker({
   };
   const all = slides.length > 0 && slides.every((s) => selected.has(s.id));
   return (
-    <div>
-      <div className="mb-2 flex items-center gap-2 text-[12.5px]">
-        <span className="text-muted">
-          {selected.size} of {pluralize(slides.length, "slide")} selected
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center gap-2 border-b border-line px-3 py-1.5 text-[11.5px] text-muted">
+        <span className="font-medium text-fg">Slides</span>
+        <span>
+          · {selected.size} of {slides.length} chosen
         </span>
         <button
           type="button"
-          className="ml-auto font-medium text-accent hover:underline"
+          className="ms-auto rounded px-1 font-medium text-accent hover:underline"
           onClick={() => onChange(all ? new Set() : new Set(slides.map((s) => s.id)))}
         >
           {all ? "Select none" : "Select all"}
         </button>
       </div>
-      <div className="grid max-h-[46vh] grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-4">
+      <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 overflow-y-auto p-3 sm:grid-cols-3">
         {slides.map((s) => {
           const on = selected.has(s.id);
           return (
@@ -53,27 +52,28 @@ export function SlidePicker({
               type="button"
               role="checkbox"
               aria-checked={on}
+              aria-label={`Slide ${s.idx + 1}${s.hidden ? " (hidden)" : ""}`}
               onClick={() => toggle(s.id)}
               className={clsx(
-                "relative rounded-lg border-2 p-1 text-left transition-colors",
-                on ? "border-accent" : "border-transparent opacity-60 hover:opacity-90",
+                "relative rounded-lg border bg-surface p-1.5 text-start transition",
+                on ? "border-accent ring-1 ring-accent/40" : "border-line opacity-60 hover:opacity-100",
               )}
             >
               <SlideImage slide={s} />
               <span
                 className={clsx(
-                  "absolute top-2 left-2 grid size-5 place-items-center rounded-md border shadow-sm",
-                  on ? "border-accent bg-accent text-accent-fg" : "border-line-strong bg-surface",
+                  "absolute end-3 top-3 grid size-5 place-items-center rounded-md border shadow-sm",
+                  on ? "border-accent-solid bg-accent-solid text-accent-fg" : "border-line-strong bg-surface",
                 )}
               >
                 {on && <Check className="size-3.5" />}
               </span>
-              <div className="mt-1 flex items-baseline gap-1 px-0.5 text-[11.5px]">
-                <span className="font-medium">{s.idx + 1}</span>
-                <span className="truncate text-muted tabular-nums">
+              <span className="mt-1 flex items-baseline gap-1.5 px-0.5 text-[11.5px]">
+                <span className="font-medium text-fg">{s.idx + 1}</span>
+                <span className="truncate text-muted tabular-nums" dir="ltr">
                   {s.appearances.map((a) => formatTime(a.start)).join(", ")}
                 </span>
-              </div>
+              </span>
             </button>
           );
         })}
@@ -82,99 +82,94 @@ export function SlidePicker({
   );
 }
 
-const FORMATS: { value: SlideExportFormat; label: string; hint: string }[] = [
-  { value: "pdf", label: "PDF", hint: "One slide per page, with the times it was on screen." },
-  { value: "images", label: "Images", hint: "A ZIP of JPEG images and a CSV of when each was shown." },
-  { value: "md", label: "Markdown", hint: "A ZIP with a Markdown file and the images, ready for notes apps." },
-];
-
-export function SlideExportDialog() {
-  const recordingId = useSlides((s) => s.exportFor);
-  const info = useSlides((s) => (recordingId ? s.info[recordingId] : undefined));
-  const title = useRecording((s) => s.detail?.recording.title ?? "slides");
-  const hasTranscript = useRecording((s) => (s.detail?.segments.length ?? 0) > 0);
-  const slides = useMemo(() => info?.slides ?? [], [info]);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [format, setFormat] = useState<SlideExportFormat>("pdf");
-  const [layout, setLayout] = useState<SlideExportLayout>("unique");
-  const [withTranscript, setWithTranscript] = useState(true);
-  const [busy, setBusy] = useState(false);
-
-  // a fresh selection (everything not hidden) each time the dialog opens
-  useEffect(() => {
-    if (recordingId) setSelected(new Set(slides.filter((s) => !s.hidden).map((s) => s.id)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recordingId]);
-
-  const close = () => useSlides.getState().closeExport();
-  const chosen = slides.filter((s) => selected.has(s.id));
-  const pages = layout === "unique" ? chosen.length : chosen.reduce((n, s) => n + s.appearances.length, 0);
-
-  const run = async () => {
-    if (!recordingId) return;
-    const path = await attempt("Couldn't open the save dialog", () => pickSlideExportPath(title, format));
-    if (!path) return;
-    const options: SlideExportOptions = { format, layout, includeTranscript: format === "md" && withTranscript };
-    setBusy(true);
-    const ok = await attempt("Export failed", async () => {
-      await api.exportSlides(recordingId, chosen.map((s) => s.id), options, path);
-      return true;
-    });
-    setBusy(false);
-    if (ok) {
-      toast.success(`Exported ${pluralize(chosen.length, "slide")}`, path);
-      close();
-    }
-  };
-
+/** What the right side shows when there are no slides to export yet. */
+export function NoSlidesYet({ onFind }: { onFind: () => void }) {
   return (
-    <Dialog
-      open={!!recordingId}
-      onClose={close}
-      size="lg"
-      title="Export slides"
-      description={FORMATS.find((f) => f.value === format)?.hint}
-      footer={
-        <>
-          <span className="mr-auto text-[12px] text-muted">
-            {format === "pdf" ? pluralize(pages, "page") : pluralize(chosen.length, "image")}
-          </span>
-          <Button variant="ghost" onClick={close}>
-            Cancel
-          </Button>
-          <Button variant="primary" icon={<Download className="size-3.5" />} loading={busy} disabled={!chosen.length} onClick={() => void run()}>
-            Export
-          </Button>
-        </>
+    <EmptyState
+      icon={<Presentation />}
+      title="No slides yet"
+      className="flex-1"
+      action={
+        <Button variant="primary" icon={<Presentation className="size-3.5" />} onClick={onFind}>
+          Find slides
+        </Button>
       }
     >
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-          <div className="space-y-1">
-            <div className="text-[12px] font-medium text-muted">Format</div>
-            <Segmented label="Format" value={format} options={FORMATS.map((f) => ({ value: f.value, label: f.label }))} onChange={setFormat} />
-          </div>
-          <div className="space-y-1">
-            <div className="text-[12px] font-medium text-muted">Slides shown more than once</div>
-            <Segmented
-              label="Slides shown more than once"
-              value={layout}
-              options={[
-                { value: "unique", label: "Once" },
-                { value: "timeline", label: "Each time, in order" },
-              ]}
-              onChange={setLayout}
-            />
-          </div>
-          {format === "md" && (
-            <label className={clsx("flex items-center gap-2 text-[13px]", !hasTranscript && "opacity-50")}>
-              <Switch checked={withTranscript && hasTranscript} disabled={!hasTranscript} onChange={setWithTranscript} label="Include what was said" />
-              Include what was said
-            </label>
-          )}
-        </div>
-        <SlidePicker slides={slides} selected={selected} onChange={setSelected} />
-      </div>
-    </Dialog>
+      Find the slides shown in the video first, then export the ones you want.
+    </EmptyState>
   );
+}
+
+/** The slide export's options: a bar above the slides, so they stay in view. */
+export function SlideOptions({
+  format,
+  layout,
+  onLayout,
+  withTranscript,
+  onWithTranscript,
+  hasTranscript,
+}: {
+  format: SlideExportFormat;
+  layout: SlideExportLayout;
+  onLayout: (v: SlideExportLayout) => void;
+  withTranscript: boolean;
+  onWithTranscript: (v: boolean) => void;
+  hasTranscript: boolean;
+}) {
+  const saidBlocker = format !== "md" ? "Only in Markdown" : !hasTranscript ? "Transcribe first" : null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line bg-surface px-3 py-2">
+      <div className="flex items-center gap-2">
+        <span className="text-[12.5px] text-muted">Shown more than once</span>
+        <Segmented
+          size="sm"
+          label="Slides shown more than once"
+          value={layout}
+          options={[
+            { value: "unique", label: "Once" },
+            { value: "timeline", label: "Each time" },
+          ]}
+          onChange={onLayout}
+        />
+      </div>
+      <div className="flex items-center gap-2">
+        <Switch
+          id="export-slides-said"
+          label="What was said"
+          checked={withTranscript && !saidBlocker}
+          disabled={!!saidBlocker}
+          onChange={onWithTranscript}
+        />
+        <label
+          htmlFor="export-slides-said"
+          className={clsx("text-[12.5px]", saidBlocker ? "text-faint" : "cursor-pointer text-fg")}
+        >
+          What was said{saidBlocker && <span className="text-faint"> · {saidBlocker}</span>}
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/** Pages (PDF) or images the export will have. */
+export function slideExportCount(chosen: Slide[], format: SlideExportFormat, layout: SlideExportLayout): string {
+  const n = layout === "unique" ? chosen.length : chosen.reduce((sum, s) => sum + s.appearances.length, 0);
+  return format === "pdf" ? pluralize(n, "page") : pluralize(n, "image");
+}
+
+/** Ask where to save, then write the export. True when it was written. */
+export async function exportSlides(recording: Recording, chosen: Slide[], options: SlideExportOptions): Promise<boolean> {
+  const path = await attempt("Couldn't open the save dialog", () => pickSlideExportPath(recording.title, options.format));
+  if (!path) return false;
+  const ok = await attempt("Export failed", async () => {
+    await api.exportSlides(
+      recording.id,
+      chosen.map((s) => s.id),
+      options,
+      path,
+    );
+    return true;
+  });
+  if (ok) toast.success(`${pluralize(chosen.length, "slide")} exported`, path);
+  return !!ok;
 }

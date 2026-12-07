@@ -1,7 +1,8 @@
 # What Was That About
 
-A desktop app for Windows, Linux and macOS that transcribes **Persian (Farsi)** audio and video
-**on your own computer**, then helps you find out what was said: read along while it plays,
+A desktop app for Windows, Linux and macOS that transcribes audio and video **on your own
+computer** (English, Chinese, Arabic, German, Dutch, Japanese and Persian, plus the 99 languages
+Whisper knows), then helps you find out what was said: read along while it plays,
 click any sentence to hear it, search across all your recordings, and (optionally, with an
 OpenRouter key) get summaries, chapters, tags, answers with clickable citations, and small
 interactive HTML docs generated from the transcript.
@@ -11,24 +12,73 @@ the app downloads them on first use, or you can import files you downloaded your
 
 ## Speech models
 
-| Model | Best for | License | Download | Notes |
+Pick the language you transcribe in (**Models**, **Settings** or the first-run screen; English
+by default). The app then lists the models for that language, ranked by accuracy and by what
+runs well on your computer, and marks the one it recommends: the most accurate model that
+transcribes faster than real time here (an hour of audio in under an hour; while a speed is
+only estimated, it needs a 1.3× margin to count; models within half a point of accuracy count as
+equal, and the faster one wins). Unless you pick
+a default model, that's the one transcriptions use; a default you pick applies whenever the
+language is one it handles, and the app never falls back to a model for another language. Each model shows
+its accuracy for your language and how long an hour of audio takes on this computer, at first
+estimated (see below), then measured from your own transcriptions.
+
+| Model | Languages | Runs on | Download | License |
 |---|---|---|---|---|
-| [Taraneh-WLarge](https://huggingface.co/areffarhadi/Taraneh-WLarge) | Best accuracy with a GPU | MIT | 6.2 GB → 1.7 GB on disk | Whisper large-v3 fine-tuned on ~1,560 h of Persian (3.9% WER on FLEURS). Runs on whisper.cpp with **Vulkan** (Windows/Linux, any modern GPU) or **Metal** (macOS). Works on CPU, slowly. |
-| [Shenava Koochik v1.0](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0) | CPU, laptops, long files | Apache-2.0 | 459 MB | 114M FastConformer CTC (10.6% WER on FLEURS). ~30× faster than real time on an 8-core CPU. |
+| [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (NVIDIA) | English | CPU | 661 MB | CC-BY-4.0 |
+| [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) (Moondream, from NVIDIA Parakeet v3) | 25 European languages incl. German, Dutch | CPU | 671 MB | CC-BY-4.0 |
+| [Cohere Transcribe](https://huggingface.co/CohereLabs/cohere-transcribe-03-2026) | 14 languages incl. English, German, Dutch, Chinese, Japanese, Arabic | CPU | 2.9 GB | Apache-2.0 |
+| [Qwen3-ASR 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) | 30 languages + 22 Chinese dialects | CPU | 987 MB | Apache-2.0 |
+| [X-ASR Zipformer](https://github.com/Gilgamesh-J/X-ASR) | Mandarin, English | CPU | 176 MB | Apache-2.0 |
+| [FireRedASR2](https://github.com/FireRedTeam/FireRedASR2S) | Mandarin, Chinese dialects, English | CPU | 1.2 GB | Apache-2.0 |
+| [FastConformer Arabic](https://huggingface.co/nvidia/stt_ar_fastconformer_hybrid_large_pc_v1.0) (NVIDIA) | Arabic (MSA) | CPU | 136 MB | CC-BY-4.0 |
+| [Parakeet Japanese](https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja) (NVIDIA) | Japanese | CPU | 656 MB | CC-BY-4.0 |
+| [Kotoba-Whisper v2.0](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0) | Japanese | GPU (or CPU, slowly) | 538 MB | Apache-2.0 |
+| [Whisper large-v3 turbo](https://huggingface.co/openai/whisper-large-v3-turbo) (OpenAI) | 99 languages | GPU (or CPU, slowly) | 874 MB | MIT |
+| [Whisper large-v3](https://huggingface.co/openai/whisper-large-v3) (OpenAI) | 99 languages | GPU (or CPU, slowly) | 1.1 GB | MIT (Apache-2.0 on its HF card) |
+| [Taraneh-WLarge](https://huggingface.co/areffarhadi/Taraneh-WLarge) | Persian | GPU (or CPU, slowly) | 6.2 GB → 1.7 GB on disk | MIT |
+| [Shenava Koochik v1.0](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0) | Persian | CPU | 459 MB | Apache-2.0 |
 
-Measured speeds: Shenava transcribed a 34-minute podcast in 63 s on an 8-core CPU (~32× real
-time). Taraneh ran at 5–7× real time on a laptop RTX 3070 (Vulkan) and ~0.5× on the same 8-core
-CPU.
+All of them may be used commercially. CPU models run through
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) as int8 ONNX exports made by the sherpa-onnx
+project (the FastConformer Arabic export is a community one whose repository declares no licence of
+its own; NVIDIA's CC-BY-4.0 still covers the weights); GPU models run through whisper.cpp
+with **Vulkan** (Windows/Linux, any modern GPU) or **Metal** (macOS). CC-BY-4.0 models are
+NVIDIA's (or Moondream's) work, converted to ONNX and quantized; the model cards in the app say
+so, and neither NVIDIA nor Moondream endorses this app. Every file is downloaded from a pinned
+Hugging Face commit; model weights (and every file of the new models) are checked against their
+SHA-256, while a few small text files of the Persian models are only size-checked.
 
-Install them from **Models** in the app. Taraneh is published as PyTorch safetensors; the app
-converts it on your machine into a whisper.cpp model (Q8_0 by default, or F16). The converter is
-a Rust port of whisper.cpp's `convert-h5-to-ggml.py` + `quantize` and produces byte-identical
-files, so no Python is needed.
+Models considered and left out: Moonshine for non-English languages (its Community License
+requires registration and a "Powered by Moonshine AI" notice for commercial use),
+Belle-whisper (research-only), Haas-ja (needs a newer sherpa-onnx than the app uses), Canary-1B,
+Granite Speech, Voxtral and Kyutai STT (no export for the app's runtimes).
+
+**How accuracy is compared.** Error rates only compare within a language, each from one public
+benchmark: English, German and Dutch from the [Open ASR
+Leaderboard](https://huggingface.co/spaces/hf-audio/open_asr_leaderboard) (2026 method), Chinese
+from WenetSpeech test_meeting (CER), Arabic from the [Open Universal Arabic ASR
+Leaderboard](https://huggingface.co/spaces/elmresearchcenter/open_universal_arabic_asr_leaderboard),
+Japanese from asr-ja-bench (weighted CER) and Persian from FLEURS. Models without a published
+number for a language are listed after those with one.
+
+**How speed is estimated.** CPU speeds in the catalog were measured on an 8-vCPU AMD EPYC cloud
+server; the app runs a half-second CPU benchmark once per version and scales them by your CPU's
+score. GPU speeds were measured on an RTX 3070 Laptop GPU and scaled by a rough class of your GPU
+(name and memory). A model whose memory needs exceed your RAM or GPU memory is marked. After a
+model transcribes a recording longer than a minute, its measured speed replaces the estimate.
+Measured on the reference CPU (multiples of real time, VAD included): Shenava 30×, X-ASR 26×,
+FastConformer Arabic 23×, Parakeet Japanese 13×, Parakeet v2 and Ultra 10×, Cohere 4×, Qwen3-ASR
+3×, FireRedASR2 2×, Whisper models 0.4–0.6× (they need a GPU). On the RTX 3070 Laptop GPU, with
+word timings: Whisper turbo 8×, large-v3 and Taraneh 5–7×.
+
+Taraneh is published as PyTorch safetensors; the app converts it on your machine into a
+whisper.cpp model (Q8_0 by default, or F16). The converter is a Rust port of whisper.cpp's
+`convert-h5-to-ggml.py` + `quantize` and produces byte-identical files, so no Python is needed.
 
 **Offline / manual install:** every model card lists the exact file URLs. Download them on any
 computer, copy them over, and use **Import files…**. For Taraneh you can also import a
-ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions and are verified with
-SHA-256.
+ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
 
 ## Features
 
@@ -36,7 +86,8 @@ SHA-256.
   mkv, flv…), or Adobe Connect recordings (see below). Formats the native decoder can't read
   are decoded through the web view as a fallback.
 - Local transcription with sentence-level segments and word timings (Silero VAD + DTW alignment
-  for Whisper), Persian digits for spoken numbers (Shenava), editable segments.
+  for Whisper), Persian digits for spoken numbers, Chinese and Japanese transcripts without
+  stray spaces, editable segments.
 - Player with waveform, chapters, speed control and karaoke-style highlighting; click a sentence
   to play it. Keyboard: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> ±5 s,
   <kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> previous/next sentence, <kbd>Ctrl/⌘ K</kbd> search,
@@ -48,7 +99,9 @@ SHA-256.
   ("Copy link to this moment"). Notes appear inline, in a Notes tab, as waveform pins, on a
   library-wide Notes page, in search, in exports, and as context for AI answers. They are
   anchored by time, so they survive re-transcription.
-- Export as TXT, SRT, VTT, Markdown or JSON.
+- Export as PDF, Word, Markdown, plain text, CSV, JSON or SRT/WebVTT subtitles, with a live
+  preview. Choose whether timestamps, speaker names, the AI summary and your notes go in.
+  PDFs embed the Vazirmatn font (OFL, `assets/fonts/`), so Persian text prints correctly.
 
 ### Adobe Connect recordings
 
@@ -69,12 +122,25 @@ video is ignored.
 ### AI features (optional, OpenRouter)
 
 Paste an [OpenRouter](https://openrouter.ai/keys) API key in **Settings** and pick a model.
+The model and its reasoning effort can also be changed from the Analyze button's dropdown;
+both apply to every AI feature.
 Ask and Docs need a model that supports tool calling; the model list only shows those.
 Cheap defaults: `deepseek/deepseek-v4-flash`, `openai/gpt-6-luna`, `anthropic/claude-haiku-5.5`.
 A one-hour recording is roughly 40k tokens, a fraction of a cent with these models.
 
 - **Analyze:** title, summary, key points, chapters, topic tags with the segments that discuss
   them, action items and suggested questions.
+- **Tasks:** Analyze also picks out what someone has to do after the recording: assignments,
+  readings, projects, exam prep, follow-ups. Each item gets a kind, a priority (most important
+  first), who it's for, the moment it was said, and a deadline when one can be worked out.
+  Relative deadlines ("by Friday", "in two weeks") are counted from the day the recording was
+  added to the library; ones that depend on an unknown schedule ("next session") keep the
+  words without a date. Add items to the library-wide **Tasks** page from the recording's
+  Overview, one at a time or all at once, or turn on **Settings → Add action items to Tasks**
+  to add them after every analysis. On the Tasks page, tasks are grouped by deadline (overdue,
+  today, next 7 days, later, none) and can be ticked off, edited, rescheduled, filtered by kind
+  or text, or written by hand; each one links back to where it was said. Tasks stay when their
+  recording is deleted.
 - **Ask:** chat about one recording or the whole library. The model looks things up instead
   of getting every transcript pasted in: it can list recordings, search transcripts and notes,
   read a recording's overview, its whole transcript or a range of segments, the user's notes
@@ -95,7 +161,9 @@ A one-hour recording is roughly 40k tokens, a fraction of a cent with these mode
   section into notes that keep segment ids, so citations still work; the notes are cached per
   recording and redone only for edited sections.
 - **Fix transcript:** the model corrects recognition errors (misheard words, half-spaces,
-  spelling, punctuation) and keeps the spoken style. The recognized text is kept: corrected
+  spelling, punctuation) and keeps the spoken style. Analyze runs the fix first when the
+  transcript has no AI fixes yet; the Analyze button's menu runs the fix or the analysis on
+  its own. The recognized text is kept: corrected
   words are highlighted (toggle in the transcript toolbar), hovering one shows what was heard,
   and a sentence or the whole transcript can be restored. Search, AI answers and exports use
   the corrected text; JSON exports also include the recognized text.
@@ -120,11 +188,15 @@ your computer). Your recordings' audio never leaves your computer.
 Official builds send **anonymous** usage statistics (PostHog) and crash reports (Sentry). Both
 are on by default and can be turned off in **Settings → Privacy** (or on the first-run screen).
 
-- **Sent:** a random install id, app version, OS, CPU/RAM/GPU model, app opens, which speech
-  and AI models are used, file formats, recording lengths (bucketed), transcription speed,
-  AI request latency/token counts/cost, and counts (searches, notes, exports, images and voice
-  messages attached to questions).
-- **Never sent:** audio, transcripts, notes, chat, attachments, generated docs, recording titles,
+- **Sent:** a random install id, app version and build number, OS, CPU/RAM/GPU model, app
+  opens, the transcription language, which speech and AI models are used, file formats,
+  recording lengths (bucketed), transcription speed, AI request latency/token counts/cost, and
+  counts (searches, notes, tasks and their kinds, exports, images and voice messages attached
+  to questions). Once per
+  app version, a hardware profile: a CPU benchmark score, GPU memory and how fast each speech
+  model would run on the computer (only after the statistics notice was shown in an earlier
+  session, or after you set the switch in Settings yourself).
+- **Never sent:** audio, transcripts, notes, task text, chat, attachments, generated docs, recording titles,
   file names or paths, search text, or API keys. Crash reports are scrubbed of paths and tokens.
 - Events queue on disk while offline and are sent later; turning statistics off deletes the queue.
 - Builds without `POSTHOG_KEY` / `SENTRY_DSN` (e.g. your own, see `.env.example`) contain no
@@ -224,7 +296,9 @@ minutes). To compile telemetry into a local build, copy `.env.example` to `.env`
 ```sh
 cargo run --release -p wwta-cli -- info
 cargo run --release -p wwta-cli -- install shenava-koochik --models-dir ./models
-cargo run --release -p wwta-cli -- transcribe talk.mp3 --model-file ./models/shenava-koochik/model.onnx --kind shenava
+cargo run --release -p wwta-cli -- transcribe talk.mp3 --model shenava-koochik --model-file ./models/shenava-koochik/model.onnx
+cargo run --release -p wwta-cli -- transcribe talk.mp3 --model whisper-large-v3-turbo --model-file ./models/whisper-large-v3-turbo/ggml-large-v3-turbo-q8_0.bin --language de
+cargo run --release -p wwta-cli -- bench                                           # CPU benchmark score
 cargo run --release -p wwta-cli -- convert ./Taraneh-WLarge ./ggml-model-q8_0.bin   # HF safetensors -> whisper.cpp
 cargo run --release -p wwta-cli -- decode meeting.zip meeting.wav                   # Adobe Connect archive -> WAV
 ```

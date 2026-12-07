@@ -70,7 +70,11 @@ pub struct Signature {
 impl Signature {
     /// Build from a `SCAN_W`×`SCAN_H` 8-bit grayscale frame.
     pub fn from_gray(px: &[u8]) -> Self {
-        assert_eq!(px.len(), SCAN_W * SCAN_H, "frame must be {SCAN_W}x{SCAN_H} gray");
+        assert_eq!(
+            px.len(),
+            SCAN_W * SCAN_H,
+            "frame must be {SCAN_W}x{SCAN_H} gray"
+        );
         let mut mean = [0f32; BLOCKS];
         let mut spread = [0f32; BLOCKS];
         let mut cells = Box::new([[0u8; CELLS]; BLOCKS]);
@@ -107,7 +111,9 @@ impl Signature {
         // smooth a little so a background split across two neighbouring values still wins
         let background = (0..256)
             .max_by_key(|&v| {
-                hist[v] + if v > 0 { hist[v - 1] } else { 0 } + if v < 255 { hist[v + 1] } else { 0 }
+                hist[v]
+                    + if v > 0 { hist[v - 1] } else { 0 }
+                    + if v < 255 { hist[v + 1] } else { 0 }
             })
             .unwrap_or(0) as u8;
         Self {
@@ -295,7 +301,10 @@ pub fn detect(frames: &[Frame], p: &DetectParams) -> Vec<Found> {
             // the picture was seen unchanged for (about) `dwell` seconds
             let span = frames[i - 1].time - frames[start].time;
             if i - start >= 2 && span + 1e-6 >= p.dwell - p.interval / 2.0 {
-                runs.push(Still { first: start, last: i - 1 });
+                runs.push(Still {
+                    first: start,
+                    last: i - 1,
+                });
             }
             start = i;
         }
@@ -336,7 +345,11 @@ pub fn detect(frames: &[Frame], p: &DetectParams) -> Vec<Found> {
                 if let Some(o) = cur.take() {
                     let last = frames[o.last_frame].time;
                     // the slide stays up until the next still picture if the gap is short
-                    let end = if run_start - last <= gap_limit { run_start } else { last + p.interval };
+                    let end = if run_start - last <= gap_limit {
+                        run_start
+                    } else {
+                        last + p.interval
+                    };
                     close(&o, end, &mut slides);
                 }
                 cur = Some(Open {
@@ -438,7 +451,10 @@ mod tests {
         let mut t = 0.0;
         for (secs, px) in spec {
             for _ in 0..*secs {
-                out.push(Frame { time: t, sig: Signature::from_gray(px) });
+                out.push(Frame {
+                    time: t,
+                    sig: Signature::from_gray(px),
+                });
                 t += 1.0;
             }
         }
@@ -475,7 +491,15 @@ mod tests {
         let found = detect(&f, &DetectParams::default());
         assert_eq!(found.len(), 3, "{found:#?}");
         // first slide appears twice
-        assert_eq!(found[0].appearances.len(), 2, "{:?}", found.iter().map(|f| (f.capture_time, f.appearances.clone())).collect::<Vec<_>>());
+        assert_eq!(
+            found[0].appearances.len(),
+            2,
+            "{:?}",
+            found
+                .iter()
+                .map(|f| (f.capture_time, f.appearances.clone()))
+                .collect::<Vec<_>>()
+        );
         assert_eq!(found[0].appearances[0].0, 0.0);
         assert_eq!(found[0].appearances[1].0, 34.0);
         // the build is one slide captured at its fullest

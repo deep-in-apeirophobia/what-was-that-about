@@ -157,10 +157,7 @@ pub fn parse_media_info(stderr: &str) -> MediaInfo {
             if l.contains("(attached pic)") {
                 continue;
             }
-            info.video_codec = desc
-                .split([' ', ','])
-                .next()
-                .map(|s| s.to_string());
+            info.video_codec = desc.split([' ', ',']).next().map(|s| s.to_string());
             info.video = desc
                 .split([',', ' '])
                 .filter_map(|tok| {
@@ -253,7 +250,10 @@ impl Ffmpeg {
             .spawn()
             .context("starting ffmpeg")?;
         let errors = drain_stderr(&mut child);
-        let mut out = child.stdout.take().ok_or_else(|| anyhow!("no ffmpeg output"))?;
+        let mut out = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow!("no ffmpeg output"))?;
         let mut buf = vec![0u8; w * h];
         let mut n = 0u64;
         let result = loop {
@@ -349,9 +349,23 @@ mod tests {
     #[test]
     fn crop_expression() {
         assert_eq!(crop_filter(None), None);
-        assert_eq!(crop_filter(Some(&Crop { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })), None);
         assert_eq!(
-            crop_filter(Some(&Crop { x: 0.1, y: 0.2, w: 0.5, h: 0.5 })).unwrap(),
+            crop_filter(Some(&Crop {
+                x: 0.0,
+                y: 0.0,
+                w: 1.0,
+                h: 1.0
+            })),
+            None
+        );
+        assert_eq!(
+            crop_filter(Some(&Crop {
+                x: 0.1,
+                y: 0.2,
+                w: 0.5,
+                h: 0.5
+            }))
+            .unwrap(),
             "crop=w=iw*0.5000:h=ih*0.5000:x=iw*0.1000:y=ih*0.2000"
         );
     }

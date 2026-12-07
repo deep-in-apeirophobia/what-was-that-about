@@ -1,4 +1,8 @@
+import { useCallback, type ReactNode } from "react";
 import { MessagesSquare } from "lucide-react";
+import type { Citation } from "../../lib/citations";
+import { formatTime } from "../../lib/format";
+import { indexOfSegmentId } from "../../lib/segments";
 import { useRecording } from "../../store/recording";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { ChatPanel } from "../Chat";
@@ -13,11 +17,22 @@ export function AskTab() {
   const keyOk = hasApiKey(settings);
   const hasText = segments.length > 0;
 
+  // Show citations as the time they point to ("1:25") rather than sentence numbers.
+  const renderCite = useCallback(
+    (c: Citation, label: ReactNode) => {
+      if (c.recordingId && c.recordingId !== recording.id) return label;
+      const seg = segments[indexOfSegmentId(segments, c.start)];
+      return seg ? formatTime(seg.start) : label;
+    },
+    [segments, recording.id],
+  );
+
   return (
     <ChatPanel
       key={recording.id}
       scope={recording.id}
       onCite={followCitation}
+      renderCite={renderCite}
       suggestions={analysis?.questions ?? []}
       placeholder="Ask about this recording…"
       blocked={

@@ -1,24 +1,23 @@
 import { useEffect, useRef } from "react";
 import WaveSurfer from "wavesurfer.js";
 import RegionsPlugin from "wavesurfer.js/dist/plugins/regions.esm.js";
-import { formatTimeRange } from "../../lib/format";
+import { formatTime, formatTimeRange } from "../../lib/format";
 import { noteColor, notePreview } from "../../lib/notes";
-import type { Chapter, Note, Waveform as WaveformData } from "../../lib/types";
+import { speakerColor, speakerName } from "../../lib/speakers";
+import type { Chapter, Note, Speaker, SpeakerTurn, Waveform as WaveformData } from "../../lib/types";
 import { usePlayer } from "../../store/player";
 import { useApp } from "../../store/app";
+import { useRecording } from "../../store/recording";
 import { goToNote } from "./actions";
 
-const CHAPTER_TINTS = [
-  "rgba(91, 91, 214, 0.10)",
-  "rgba(36, 133, 90, 0.10)",
-  "rgba(178, 107, 0, 0.10)",
-  "rgba(14, 116, 144, 0.11)",
-  "rgba(204, 61, 51, 0.08)",
-];
+// Chapters alternate two neutral shades: color on the waveform belongs to notes and speakers.
+// (Custom properties inherit into wavesurfer's shadow root.)
+const CHAPTER_TINTS = ["color-mix(in srgb, var(--fg) 7%, transparent)", "color-mix(in srgb, var(--fg) 2.5%, transparent)"];
 
 const LABEL_STYLE = [
   'font: 500 10.5px/1.5 "Inter Variable", "Vazirmatn", system-ui, sans-serif',
-  "padding: 0 6px",
+  // ~22px tall: a comfortable target without hiding much of the wave.
+  "padding: 3px 7px",
   "margin: 2px",
   "border-radius: 4px",
   "background: var(--surface)",
@@ -31,21 +30,54 @@ const LABEL_STYLE = [
   "width: fit-content",
   "pointer-events: auto",
   "cursor: pointer",
+  "display: block",
+  "border: 0",
+  "text-align: start",
+  // Above the note markers' lines.
+  "position: relative",
+  "z-index: 3",
 ].join(";");
 
-// A dot at the bottom of the waveform (chapter labels sit at the top), centered on the
-// 2px marker line. Region content is positioned against the line's padding box.
+// A 22px transparent hit area at the bottom of the waveform (chapter labels sit at the
+// top), centered on the 2px marker line, with the visible 10px dot inside it. Region
+// content is positioned against the line's padding box.
 const PIN_STYLE = [
   "position: absolute",
-  "bottom: 1px",
-  "left: -6px",
-  "width: 10px",
-  "height: 10px",
+  "bottom: -5px",
+  "left: -12px",
+  "width: 22px",
+  "height: 22px",
   "border-radius: 50%",
-  "box-shadow: 0 0 0 1.5px var(--surface), 0 1px 2px rgb(0 0 0 / 0.25)",
+  "display: flex",
+  "align-items: center",
+  "justify-content: center",
+  "background: transparent",
   "pointer-events: auto",
   "cursor: pointer",
+  "border: 0",
+  "padding: 0",
 ].join(";");
+// a diamond, so a note never reads as a speaker's round dot of the same color
+const DOT_STYLE = [
+  "width: 9px",
+  "height: 9px",
+  "border-radius: 2px",
+  "transform: rotate(45deg)",
+  "box-shadow: 0 0 0 1.5px var(--surface), 0 1px 2px rgb(0 0 0 / 0.25)",
+  "pointer-events: none",
+].join(";");
+
+/** Page CSS doesn't reach wavesurfer's shadow root; give its buttons a visible focus ring. */
+const FOCUS_CSS = "button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}";
+function addFocusStyle(container: HTMLElement): void {
+  const host = container.firstElementChild;
+  const root = host?.shadowRoot;
+  if (!root || root.querySelector("style[data-wwta-focus]")) return;
+  const style = document.createElement("style");
+  style.dataset.wwtaFocus = "";
+  style.textContent = FOCUS_CSS;
+  root.appendChild(style);
+}
 
 function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -54,6 +86,18 @@ function cssVar(name: string): string {
 type Regions = ReturnType<typeof RegionsPlugin.create>;
 type Region = ReturnType<Regions["addRegion"]>;
 
+/**
+ * Hide labels too narrow for their title rather than truncating them. The chapter stays
+ * reachable from the Summary tab and the transcript's headings.
+ */
+function fitChapterLabels(root: HTMLElement | null): void {
+  const shadow = root?.firstElementChild?.shadowRoot;
+  shadow?.querySelectorAll<HTMLElement>("button[data-full]").forEach((label) => {
+    label.style.visibility = "";
+    if (label.scrollWidth > label.clientWidth + 1) label.style.visibility = "hidden";
+  });
+}
+
 /** Replace the previous chapter bands with new ones; returns the regions it added. */
 function drawChapters(regions: Regions, chapters: readonly Chapter[], previous: readonly Region[]): Region[] {
   previous.forEach((r) => r.remove());
@@ -61,10 +105,14 @@ function drawChapters(regions: Regions, chapters: readonly Chapter[], previous: 
   chapters.forEach((c, i) => {
     if (!(c.end > c.start)) return;
     // Wavesurfer renders inside a shadow root, so page CSS doesn't reach these.
-    const label = document.createElement("div");
+    // Buttons, so chapters can be reached and opened with the keyboard.
+    const label = document.createElement("button");
+    label.type = "button";
     label.style.cssText = LABEL_STYLE;
     label.textContent = c.title;
     label.title = c.title;
+    label.dataset.full = c.title;
+    label.setAttribute("aria-label", `Chapter: ${c.title}, ${formatTime(c.start)}`);
     label.dir = "auto";
     label.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -90,9 +138,14 @@ function drawNotes(regions: Regions, notes: readonly Note[], previous: readonly 
   previous.forEach((r) => r.remove());
   return notes.map((n) => {
     const color = noteColor(n.color);
-    const pin = document.createElement("div");
-    pin.style.cssText = `${PIN_STYLE};background:${color}`;
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.style.cssText = PIN_STYLE;
+    const dot = document.createElement("span");
+    dot.style.cssText = `${DOT_STYLE};background:${color}`;
+    pin.appendChild(dot);
     pin.title = `${formatTimeRange(n.start, n.end)} · ${notePreview(n.body, 90)}`;
+    pin.setAttribute("aria-label", `Note at ${formatTimeRange(n.start, n.end)}: ${notePreview(n.body, 90)}`);
     // Keep wavesurfer's drag-to-seek from starting under the pin.
     pin.addEventListener("pointerdown", (e) => e.stopPropagation());
     pin.addEventListener("click", (e) => {
@@ -117,18 +170,47 @@ function drawNotes(regions: Regions, notes: readonly Note[], previous: readonly 
  * Waveform drawn from backend peaks (wavesurfer never fetches or decodes the file),
  * bound to the shared <audio> element so clicks/drags seek it directly.
  */
+/** Who speaks when, as a thin colored strip under the waveform; click to seek. */
+function SpeakerStrip({ turns, speakers, duration }: { turns: readonly SpeakerTurn[]; speakers: Speaker[]; duration: number }) {
+  if (!turns.length || !(duration > 0)) return null;
+  return (
+    <div className="relative mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-sunken" aria-hidden="true">
+      {turns.map((t, i) => (
+        <button
+          key={i}
+          type="button"
+          tabIndex={-1}
+          title={speakerName(speakers, t.speaker)}
+          onClick={() => usePlayer.getState().seek(t.start)}
+          className="absolute inset-y-0 opacity-80 hover:opacity-100"
+          style={{
+            left: `${(t.start / duration) * 100}%`,
+            width: `${(Math.max(t.end - t.start, 0.5) / duration) * 100}%`,
+            background: speakerColor(t.speaker),
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function Waveform({
   media,
   data,
   chapters,
   notes,
+  turns = [],
+  speakers = [],
 }: {
   media: HTMLAudioElement | null;
   data: WaveformData;
   chapters: readonly Chapter[];
   notes: readonly Note[];
+  turns?: readonly SpeakerTurn[];
+  speakers?: Speaker[];
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const showSpeakers = useRecording((s) => s.speakersPanel || s.speakerFilter != null);
   const ws = useRef<WaveSurfer | null>(null);
   const regions = useRef<Regions | null>(null);
   const chapterRegions = useRef<Region[]>([]);
@@ -163,14 +245,22 @@ export function Waveform({
     });
     ws.current = instance;
     regions.current = plugin;
+    addFocusStyle(container.current);
     instance.on("interaction", (t) => usePlayer.setState({ time: t }));
     const draw = () => {
       chapterRegions.current = drawChapters(plugin, chaptersRef.current, chapterRegions.current);
       noteRegions.current = drawNotes(plugin, notesRef.current, noteRegions.current);
+      requestAnimationFrame(() => fitChapterLabels(container.current));
     };
+    // Chapter bands change width with the window; refit their labels.
+    const resize = new ResizeObserver(() => fitChapterLabels(container.current));
+    resize.observe(container.current);
     instance.on("decode", draw);
+    // Region widths are only known once wavesurfer has laid the waveform out.
+    instance.on("redrawcomplete", () => fitChapterLabels(container.current));
     instance.on("error", (e) => console.warn("waveform:", e));
     return () => {
+      resize.disconnect();
       instance.destroy();
       ws.current = null;
       regions.current = null;
@@ -183,6 +273,7 @@ export function Waveform({
   useEffect(() => {
     if (regions.current && ws.current && ws.current.getDuration() > 0)
       chapterRegions.current = drawChapters(regions.current, chapters, chapterRegions.current);
+    requestAnimationFrame(() => fitChapterLabels(container.current));
   }, [chapters]);
 
   // Redraw note pins when notes are added, moved, recolored or deleted.
@@ -203,6 +294,14 @@ export function Waveform({
     return () => cancelAnimationFrame(id);
   }, [dark]);
 
-  // Mouse-only affordance; keyboard users seek with the player controls and arrow keys.
-  return <div ref={container} className="w-full" aria-hidden="true" />;
+  // Seeking by clicking the wave is mouse-only (keyboard users have the arrow keys), but the
+  // chapter labels and note pins inside are real buttons, so the group stays exposed.
+  return (
+    <div className="w-full">
+      <div ref={container} className="w-full" role="group" aria-label="Waveform: chapters and notes" />
+      {/* Who-speaks-when only while speakers are in focus (their panel, or a speaker filter): the
+          player already carries chapters and notes, and the names sit above the transcript. */}
+      {showSpeakers && <SpeakerStrip turns={turns} speakers={speakers} duration={data.durationSec} />}
+    </div>
+  );
 }

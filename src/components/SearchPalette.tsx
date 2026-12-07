@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { CornerDownLeft, FileAudio, Search, Sparkles, StickyNote, Tag, Type } from "lucide-react";
+import { CornerDownLeft, FileAudio, ListTodo, Search, Sparkles, StickyNote, Tag, Type } from "lucide-react";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatDuration, formatTime } from "../lib/format";
+import { readableCitations, type Citation } from "../lib/citations";
 import { snippetAround } from "../lib/text";
+import { categoryLabel, filterTasks, formatDue } from "../lib/tasks";
 import type { SearchHit } from "../lib/types";
 import { useApp } from "../store/app";
 import { useLibrary } from "../store/library";
+import { useTasks } from "../store/tasks";
+import { citationTime, useSegmentTimes } from "../store/segmentTimes";
 import { Dialog } from "./ui/Dialog";
 import { Badge, Kbd, Spinner } from "./ui/misc";
 import { HighlightedText } from "./HighlightedText";
-import { StatusDot } from "./RecordingStatus";
+import { StatusBadge } from "./RecordingStatus";
 
 const KIND: Record<SearchHit["kind"], { label: string; icon: React.ReactNode; tone: "neutral" | "accent" | "ok" | "warn" }> = {
   lexical: { label: "Match", icon: <Type className="size-3" />, tone: "neutral" },
@@ -22,13 +26,25 @@ const KIND: Record<SearchHit["kind"], { label: string; icon: React.ReactNode; to
 
 type Row =
   | { kind: "hit"; hit: SearchHit }
-  | { kind: "recording"; id: string; title: string; meta: string };
+  | { kind: "recording"; id: string; title: string; meta: string }
+  | { kind: "task"; id: string; title: string; meta: string };
+
+/** "حافظ 0:27" for a citation inside a note (the time once it's known). */
+function citeLabel(c: Citation, noteRecordingId: string): string {
+  const recId = c.recordingId ?? noteRecordingId;
+  const time = citationTime(recId, c.start);
+  const title = c.recordingId && c.recordingId !== noteRecordingId ? useLibrary.getState().recordings.find((r) => r.id === recId)?.title : null;
+  return [title, time].filter(Boolean).join(" ");
+}
 
 export function SearchPalette() {
   const open = useApp((s) => s.searchOpen);
   const setOpen = useApp((s) => s.setSearchOpen);
   const openRecording = useApp((s) => s.openRecording);
+  // Re-render note snippets once cited sentence times have loaded.
+  useSegmentTimes((s) => s.starts);
   const recordings = useLibrary((s) => s.recordings);
+  const tasks = useTasks((s) => s.tasks);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
@@ -94,6 +110,12 @@ export function SearchPalette() {
     return list.slice(0, q ? 4 : 6);
   }, [recordings, query]);
 
+  // "Search everything" covers the task list too: title, details and who.
+  const taskMatches = useMemo(() => {
+    const q = query.trim();
+    return q ? filterTasks(tasks, { show: "all", category: "all", query: q }).slice(0, 4) : [];
+  }, [tasks, query]);
+
   const rows: Row[] = useMemo(() => {
     const out: Row[] = titleMatches.map((r) => ({
       kind: "recording",
@@ -101,14 +123,17 @@ export function SearchPalette() {
       title: r.title,
       meta: formatDuration(r.durationSec),
     }));
+    for (const t of taskMatches)
+      out.push({ kind: "task", id: t.id, title: t.title, meta: t.done ? "Done" : t.due ? formatDue(t.due) : categoryLabel(t.category) });
     for (const g of groups) for (const h of g.hits) out.push({ kind: "hit", hit: h });
     return out;
-  }, [groups, titleMatches]);
+  }, [groups, titleMatches, taskMatches]);
 
   const choose = (row: Row | undefined) => {
     if (!row) return;
     setOpen(false);
     if (row.kind === "recording") openRecording(row.id);
+    else if (row.kind === "task") useApp.getState().navigate({ name: "tasks", focus: row.id });
     else if (row.hit.kind === "note")
       openRecording(row.hit.recordingId, { time: row.hit.start, noteId: row.hit.noteId ?? undefined });
     else openRecording(row.hit.recordingId, { segmentId: row.hit.segmentId, time: row.hit.start });
@@ -144,7 +169,7 @@ export function SearchPalette() {
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search transcripts, notes, topics and recordings…"
+            placeholder="Search transcripts, notes, tasks and recordings…"
             aria-label="Search"
             dir="auto"
             role="combobox"
@@ -159,7 +184,7 @@ export function SearchPalette() {
 
         <div ref={listRef} id="search-results" role="listbox" className="max-h-[56vh] overflow-y-auto p-1.5">
           {recordingRows.length > 0 && (
-            <div className="px-2.5 pt-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-faint">
+            <div className="px-2.5 pt-2 pb-1 eyebrow">
               {q ? "Recordings" : "Jump to"}
             </div>
           )}
@@ -187,21 +212,53 @@ export function SearchPalette() {
                 <span className="min-w-0 flex-1 truncate" dir="auto">
                   {row.title}
                 </span>
-                {rec && <StatusDot recording={rec} />}
+                {rec && rec.status !== "ready" && <StatusBadge recording={rec} />}
                 <span className="shrink-0 text-[12px] text-faint tabular-nums">{row.meta}</span>
+              </button>
+            );
+          })}
+
+          {taskMatches.length > 0 && <div className="mt-1 px-2.5 pt-2.5 pb-1 eyebrow">Tasks</div>}
+          {rows.map((row) => {
+            if (row.kind !== "task") return null;
+            rowIndex++;
+            const i = rowIndex;
+            return (
+              <button
+                key={`t-${row.id}`}
+                id={`search-row-${i}`}
+                data-row={i}
+                type="button"
+                role="option"
+                aria-selected={sel === i}
+                onMouseMove={() => setSel(i)}
+                onClick={() => choose(row)}
+                className={clsx("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px]", sel === i ? "bg-hover" : "")}
+              >
+                <ListTodo className="size-4 shrink-0 text-faint" />
+                <span className="min-w-0 flex-1 truncate" dir="auto">
+                  {row.title}
+                </span>
+                <span className="shrink-0 text-[12px] text-faint">{row.meta}</span>
               </button>
             );
           })}
 
           {groups.map((g) => (
             <div key={g.id} className="mt-1">
-              <div className="truncate px-2.5 pt-2.5 pb-1 text-[11px] font-medium uppercase tracking-wide text-faint" dir="auto">
-                {g.title}
+              <div className="truncate px-2.5 pt-2.5 pb-1 eyebrow" dir="auto">
+                {/* Its name is already in the row above when it's the only recording. */}
+                {groups.length === 1 && recordingRows.some((r) => r.kind === "recording" && r.id === g.id) ? "Moments" : g.title}
               </div>
               {g.hits.map((h) => {
                 rowIndex++;
                 const i = rowIndex;
-                const snip = snippetAround(h.text, h.highlights, 180);
+                // Notes can hold citation code like [rec:abc#4]; show it as words.
+                const readable =
+                  h.kind === "note"
+                    ? readableCitations(h.text, h.highlights, (cites) => citeLabel(cites[0], h.recordingId))
+                    : { text: h.text, ranges: h.highlights };
+                const snip = snippetAround(readable.text, readable.ranges, 180);
                 const k = KIND[h.kind] ?? KIND.lexical;
                 return (
                   <button
@@ -214,7 +271,7 @@ export function SearchPalette() {
                     onMouseMove={() => setSel(i)}
                     onClick={() => choose({ kind: "hit", hit: h })}
                     className={clsx(
-                      "flex w-full items-start gap-3 rounded-lg px-2.5 py-2 text-left",
+                      "flex w-full items-start gap-3 rounded-lg px-2.5 py-2 text-start",
                       sel === i ? "bg-hover" : "",
                     )}
                   >
@@ -222,15 +279,21 @@ export function SearchPalette() {
                       {formatTime(h.start)}
                     </span>
                     <span
-                      className={clsx("min-w-0 flex-1 font-fa text-[13.5px] leading-relaxed", h.kind === "note" && "whitespace-pre-line")}
+                      className="line-clamp-2 min-w-0 flex-1 font-fa text-[13.5px] leading-relaxed"
                       dir="auto"
                     >
                       <HighlightedText text={snip.text} ranges={snip.ranges} />
                     </span>
-                    <Badge tone={k.tone} className="mt-0.5 shrink-0">
-                      {k.icon}
-                      {k.label}
-                    </Badge>
+                    {/* Plain text matches are the norm; only label the other kinds. */}
+                    {/* A fixed slot, so badges line up and never crowd the text. */}
+                    {h.kind !== "lexical" && (
+                      <span className="mt-0.5 flex w-[72px] shrink-0 justify-end">
+                        <Badge tone={k.tone}>
+                          {k.icon}
+                          {k.label}
+                        </Badge>
+                      </span>
+                    )}
                     {sel === i && <CornerDownLeft className="mt-1 size-3.5 shrink-0 text-faint" />}
                   </button>
                 );
@@ -238,7 +301,7 @@ export function SearchPalette() {
             </div>
           ))}
 
-          {q && !loading && !error && hits.length === 0 && (
+          {q && !loading && !error && hits.length === 0 && taskMatches.length === 0 && recordingRows.length === 0 && (
             <div className="px-4 py-10 text-center text-[13px] text-muted">
               No matches for “<span dir="auto">{q}</span>”.
               <div className="mt-1 text-[12px] text-faint">Enable semantic search on a recording to also find related wording.</div>
@@ -256,7 +319,7 @@ export function SearchPalette() {
             <Kbd>↓</Kbd> navigate
           </span>
           <span className="flex items-center gap-1">
-            <Kbd>↵</Kbd> open at this moment
+            <Kbd>↵</Kbd> {rows[sel]?.kind === "recording" ? "open recording" : rows[sel]?.kind === "task" ? "show task" : "open at this moment"}
           </span>
         </div>
       </div>

@@ -7,6 +7,7 @@ import { formatDate, pluralize } from "../lib/format";
 import { groupNotesByRecording, noteColor } from "../lib/notes";
 import type { NoteWithRecording } from "../lib/types";
 import { useApp } from "../store/app";
+import { LibraryHeader } from "../components/LibraryHeader";
 import { NoteBody, NoteTimeChip } from "../components/notes/NoteCard";
 import { EmptyState, Spinner, inputClass } from "../components/ui/misc";
 
@@ -32,25 +33,23 @@ export function NotesView() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center gap-3 border-b border-line px-6 py-3.5">
-        <div className="mr-auto">
-          <h1 className="text-[17px] font-semibold">Notes</h1>
-          <p className="text-[12.5px] text-muted">Everything you've written on your recordings, with a jump to each moment.</p>
-        </div>
-        {notes && notes.length > 0 && (
-          <div className="relative w-64">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-            <input
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter notes…"
-              aria-label="Filter notes"
-              dir="auto"
-              className={clsx(inputClass, "pl-8")}
-            />
-          </div>
-        )}
-      </header>
+      <LibraryHeader
+        actions={
+          notes && notes.length > 0 && (
+            <div className="relative w-64">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter notes…"
+                aria-label="Filter notes"
+                dir="auto"
+                className={clsx(inputClass, "pl-8")}
+              />
+            </div>
+          )
+        }
+      />
 
       <div className="min-h-0 flex-1 overflow-y-auto p-6">
         {error ? (
@@ -91,9 +90,9 @@ export function NotesView() {
                     {g.notes.map((n) => (
                       <li key={n.id} className="relative flex gap-3 px-4 py-3">
                         <span aria-hidden className="absolute inset-y-3 left-1.5 w-[3px] rounded-full" style={{ background: noteColor(n.color) }} />
-                        <div className="w-24 shrink-0 pt-0.5">
+                        <div className="w-28 shrink-0 pt-0.5">
                           <NoteTimeChip note={n} onClick={() => openRecording(g.recordingId, { time: n.start + 0.001, noteId: n.id })} />
-                          <div className="mt-1 text-[11px] text-faint">{formatDate(n.createdAt)}</div>
+                          <div className="mt-1 whitespace-nowrap text-[11px] text-faint">{formatDate(n.createdAt)}</div>
                         </div>
                         <NoteBody note={n} className="min-w-0 flex-1" />
                       </li>

@@ -121,14 +121,22 @@ pub fn scan(
     for (si, src) in sources.iter().enumerate() {
         let mut frames: Vec<Frame> = Vec::new();
         let mut last_t = 0.0;
-        ff.sample_gray(&src.file, params.interval, crop, SCAN_W, SCAN_H, cancel, |t, px| {
-            frames.push(Frame {
-                time: t,
-                sig: Signature::from_gray(px),
-            });
-            last_t = t;
-            progress((((done_before + t) / total) as f32).min(0.99));
-        })?;
+        ff.sample_gray(
+            &src.file,
+            params.interval,
+            crop,
+            SCAN_W,
+            SCAN_H,
+            cancel,
+            |t, px| {
+                frames.push(Frame {
+                    time: t,
+                    sig: Signature::from_gray(px),
+                });
+                last_t = t;
+                progress((((done_before + t) / total) as f32).min(0.99));
+            },
+        )?;
         done_before += last_t;
         frames_seen += frames.len() as u32;
         for mut f in detect::detect(&frames, params) {
@@ -233,7 +241,13 @@ pub fn extract(
         }
         let id = uuid::Uuid::new_v4().to_string();
         let path = image_path(recording_dir, &id);
-        if let Err(e) = ff.grab(&sources[d.source].file, d.capture_time, crop, IMAGE_MAX_WIDTH, &path) {
+        if let Err(e) = ff.grab(
+            &sources[d.source].file,
+            d.capture_time,
+            crop,
+            IMAGE_MAX_WIDTH,
+            &path,
+        ) {
             cleanup(&slides);
             return Err(e);
         }
@@ -320,12 +334,24 @@ mod tests {
 
     #[test]
     fn crop_is_kept_inside_the_frame() {
-        let c = Crop { x: 0.9, y: -1.0, w: 0.5, h: 2.0 }.clamped();
+        let c = Crop {
+            x: 0.9,
+            y: -1.0,
+            w: 0.5,
+            h: 2.0,
+        }
+        .clamped();
         assert_eq!(c.x, 0.9);
         assert_eq!(c.y, 0.0);
         assert!((c.w - 0.1).abs() < 1e-9);
         assert_eq!(c.h, 1.0);
-        assert!(Crop { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }.is_full());
+        assert!(Crop {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0
+        }
+        .is_full());
     }
 
     /// End to end with the ffmpeg on PATH: render a short "deck" (three slides, the first
@@ -355,7 +381,14 @@ mod tests {
             slide("white", 40, 4, "d"),
         );
         let ok = ffmpeg::command(&ff.path)
-            .args(["-hide_banner", "-loglevel", "error", "-y", "-filter_complex", &graph])
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-filter_complex",
+                &graph,
+            ])
             .args(["-map", "[v]", "-c:v", "mpeg4", "-q:v", "3"])
             .arg(&video)
             .status()
@@ -382,7 +415,10 @@ mod tests {
         assert!(frames >= 20, "{frames}");
         assert_eq!(slides.len(), 3, "{slides:#?}");
         assert_eq!(slides[0].appearances.len(), 2, "{slides:#?}");
-        assert!((slides[0].appearances[1].start - 18.0).abs() <= 1.0, "{slides:#?}");
+        assert!(
+            (slides[0].appearances[1].start - 18.0).abs() <= 1.0,
+            "{slides:#?}"
+        );
         assert!((slides[1].appearances[0].start - 6.0).abs() <= 1.0);
         assert!((slides[2].appearances[0].start - 13.0).abs() <= 1.0);
         for s in &slides {

@@ -1,6 +1,30 @@
 // Static demo content for the browser mock (see mock.ts). Not used inside Tauri.
 
-import type { Analysis, LlmModelInfo, ModelInfo, Segment, SystemInfo, Word } from "./types";
+import type { ActionItem, Analysis, HardwareReport, LlmModelInfo, ModelInfo, Segment, SystemInfo, Word } from "./types";
+import { addDays, isoDay } from "./tasks";
+
+/** An action item at `segs` of a transcript; `due` in days from today. */
+function item(
+  segments: readonly Segment[],
+  text: string,
+  fields: Partial<Omit<ActionItem, "due">> & { due?: number },
+  segs: number[],
+): ActionItem {
+  const ids = segs.filter((i) => i < segments.length);
+  const { due, ...rest } = fields;
+  return {
+    text,
+    details: "",
+    category: "task",
+    priority: "medium",
+    owner: null,
+    dueText: null,
+    ...rest,
+    due: due == null ? null : addDays(isoDay(), due),
+    segments: ids,
+    start: ids.length ? segments[ids[0]].start : null,
+  };
+}
 
 // ---- deterministic pseudo-random numbers ------------------------------------------
 
@@ -195,10 +219,25 @@ export function meetingAnalysis(segments: readonly Segment[], createdAt: string)
       { name: "action items", description: "Who does what next.", segments: [36, 37, 38, 39] },
     ],
     actionItems: [
-      "Reza: prototype semantic search by the end of the week.",
-      "Sara: schedule five user-testing sessions for next week.",
-      "Update the roadmap document and share it with everyone.",
-      "Next meeting: Tuesday, 10:00.",
+      item(
+        segments,
+        "Build a prototype of semantic search",
+        { category: "project", priority: "high", owner: "Reza", due: 3, dueText: "by the end of the week", details: "Enough to demo in the next meeting." },
+        [36],
+      ),
+      item(
+        segments,
+        "Schedule five user-testing sessions",
+        { category: "follow-up", priority: "high", owner: "Sara", due: 6, dueText: "next week" },
+        [37],
+      ),
+      item(segments, "Update the roadmap document and share it with everyone", { owner: "Me" }, [38]),
+      item(
+        segments,
+        "Prepare an update for the next planning meeting",
+        { owner: "everyone", due: 4, dueText: "Tuesday, 10:00", priority: "low" },
+        [39],
+      ),
     ],
     questions: [
       "What did users say about privacy?",
@@ -247,7 +286,16 @@ export function hafezAnalysis(segments: readonly Segment[], createdAt: string): 
       { name: "ایهام", description: "چندمعنایی در شعر.", segments: [4, 5, 6] },
       { name: "شیراز", description: "شهر حافظ.", segments: [1, 12] },
     ],
-    actionItems: ["برای جلسهٔ بعد چند غزل معروف را بخوانید."],
+    actionItems: [
+      item(
+        segments,
+        "چند غزل معروف حافظ را بخوانید",
+        { category: "reading", priority: "high", owner: "همه", dueText: "جلسهٔ بعد", details: "دست‌کم سه غزل؛ به ایهام‌ها دقت کنید." },
+        [13],
+      ),
+      item(segments, "در یکی از غزل‌ها نمونه‌ای از ایهام پیدا کنید", { category: "assignment", dueText: "جلسهٔ بعد" }, [5]),
+      item(segments, "Read Goethe's West–Eastern Divan", { category: "reading", priority: "low", details: "Optional, for those interested." }, [11]),
+    ],
     questions: ["ایهام یعنی چه؟", "Why is Hafez used for divination (fal)?", "گوته چه ارتباطی با حافظ دارد؟"],
     model: "deepseek/deepseek-v4-flash",
     language: "fa",
@@ -290,7 +338,10 @@ export function podcastAnalysis(segments: readonly Segment[], createdAt: string)
       { name: "habits", description: "Practical routines.", segments: inRange([5, 6, 7, 8, 10, 11, 12]) },
       { name: "productivity", description: "Working smart.", segments: inRange([1, 13]) },
     ],
-    actionItems: ["Try a fixed bedtime for one week."],
+    actionItems: [
+      item(segments, "Try a fixed bedtime for one week", { dueText: "for one week", due: 7 }, [6]),
+      item(segments, "No coffee after 2 pm", { priority: "low" }, [8]),
+    ],
     questions: ["How long does caffeine stay in the body?", "چرت کوتاه چقدر باید باشد؟"],
     model: "deepseek/deepseek-v4-flash",
     language: "en",
@@ -447,53 +498,130 @@ export function mockDocHtml(kind: MockDocKind, accentHue = 245): string {
 
 // ---- models & system ----------------------------------------------------------------
 
+interface MockModel {
+  id: string;
+  name: string;
+  gpu: boolean;
+  recommendedFor: string;
+  description: string;
+  license: string;
+  licenseNote?: string;
+  params: string;
+  scores: [code: string, errorRate: number, benchmark: string][];
+  others?: string[];
+  downloadBytes: number;
+  files: string[];
+  /** Speed on the mock computer, multiples of real time (`fit` derived). */
+  speed: number;
+  device?: "gpu" | "cpu";
+}
+
+const EN = "Open ASR Leaderboard (avg WER)";
+const DE = "Open ASR Leaderboard, German (CV + FLEURS)";
+const NL = "Open ASR Leaderboard, Dutch (CV + FLEURS + MLS)";
+const ZH = "WenetSpeech test_meeting (CER)";
+const AR = "Open Universal Arabic ASR Leaderboard (avg WER)";
+const JA = "asr-ja-bench (weighted CER)";
+const WHISPER_MORE = ["es", "fr", "it", "pt", "ru", "ko", "tr", "pl", "uk", "hi", "fa", "he", "id", "vi", "sv"];
+
+/** Mirrors the real catalog in crates/wwta-core/src/models.rs (abridged). */
+const MOCK_MODELS: MockModel[] = [
+  { id: "parakeet-tdt-0.6b-v2", name: "Parakeet TDT 0.6B v2", gpu: false, recommendedFor: "English · CPU · fast", description: "NVIDIA's English model, among the most accurate open models on the Open ASR Leaderboard. Fast on any modern CPU, with punctuation and capitalization.", license: "CC-BY-4.0", licenseNote: "By NVIDIA (parakeet-tdt-0.6b-v2), converted to ONNX and quantized to int8 by the sherpa-onnx project. NVIDIA does not endorse this app.", params: "600M", scores: [["en", 6.93, EN]], downloadBytes: 661_288_526, files: ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"], speed: 18 },
+  { id: "parakeet-tdt-0.6b-ultra", name: "Parakeet Ultra (25 European languages)", gpu: false, recommendedFor: "German · Dutch · Europe · CPU", description: "Moondream's improved version of NVIDIA Parakeet TDT 0.6B v3 for 25 European languages, including German and Dutch. The language is detected automatically.", license: "CC-BY-4.0", licenseNote: "By Moondream (parakeet-ultra), based on NVIDIA parakeet-tdt-0.6b-v3.", params: "600M", scores: [["de", 3.78, DE], ["nl", 6.69, NL]], others: ["en", "fr", "es", "it", "pl", "pt"], downloadBytes: 670_576_835, files: ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"], speed: 18 },
+  { id: "cohere-transcribe", name: "Cohere Transcribe", gpu: false, recommendedFor: "Best accuracy · 14 languages · CPU", description: "Cohere's 2B-parameter model for 14 languages. The most accurate option here for German, Dutch and Arabic. Large (2.9 GB).", license: "Apache-2.0", params: "2B", scores: [["en", 6.72, EN], ["de", 3.1, DE], ["nl", 4.17, NL], ["ar", 30.67, AR], ["ja", 12.35, JA]], others: ["zh", "fr", "es"], downloadBytes: 2_888_052_036, files: ["encoder.int8.onnx", "encoder.int8.onnx.data", "decoder.int8.onnx", "tokens.txt"], speed: 7 },
+  { id: "qwen3-asr-0.6b", name: "Qwen3-ASR 0.6B", gpu: false, recommendedFor: "Chinese · dialects · 30 languages", description: "Alibaba Qwen's speech model for 30 languages and 22 Chinese dialects, including Cantonese.", license: "Apache-2.0", params: "0.9B", scores: [["zh", 6.88, ZH], ["en", 7.07, EN], ["de", 6.65, DE], ["nl", 13.5, NL], ["ar", 42.19, AR], ["ja", 9.77, JA]], others: ["fa", "yue", "fr"], downloadBytes: 987_015_347, files: ["conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx"], speed: 6 },
+  { id: "whisper-large-v3-turbo", name: "Whisper large-v3 turbo", gpu: true, recommendedFor: "99 languages · GPU", description: "OpenAI's fast multilingual Whisper (99 languages). Very fast on a GPU; slow on a CPU.", license: "MIT", params: "809M", scores: [["en", 8.75, EN], ["de", 6.12, DE], ["nl", 5.69, NL], ["ar", 40.05, AR]], others: ["zh", "ja", ...WHISPER_MORE], downloadBytes: 874_188_075, files: ["ggml-large-v3-turbo-q8_0.bin"], speed: 24, device: "gpu" },
+  { id: "whisper-large-v3", name: "Whisper large-v3", gpu: true, recommendedFor: "99 languages · accuracy · GPU", description: "OpenAI's most accurate multilingual Whisper. Needs a GPU to be practical.", license: "MIT", params: "1.55B", scores: [["en", 8.24, EN], ["de", 4.0, DE], ["nl", 4.43, NL], ["zh", 18.5, ZH], ["ar", 36.86, AR], ["ja", 7.22, JA]], others: WHISPER_MORE, downloadBytes: 1_081_140_203, files: ["ggml-large-v3-q5_0.bin"], speed: 8, device: "gpu" },
+  { id: "x-asr-zh-en", name: "X-ASR Zipformer (Chinese · English)", gpu: false, recommendedFor: "Chinese · CPU · fast", description: "A small, very fast Mandarin and English model with punctuation.", license: "Apache-2.0", params: "160M", scores: [["zh", 7.06, ZH]], others: ["en"], downloadBytes: 175_693_762, files: ["encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt"], speed: 45 },
+  { id: "fireredasr2-aed", name: "FireRedASR2 (Chinese)", gpu: false, recommendedFor: "Chinese · best accuracy · CPU", description: "The most accurate open Mandarin model. Writes no punctuation.", license: "Apache-2.0", params: "1.1B", scores: [["zh", 4.53, ZH]], others: ["en"], downloadBytes: 1_234_657_933, files: ["encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt"], speed: 3 },
+  { id: "fastconformer-ar", name: "FastConformer Arabic", gpu: false, recommendedFor: "Arabic (MSA) · CPU · fast", description: "NVIDIA's small Modern Standard Arabic model. Much weaker on dialects.", license: "CC-BY-4.0", params: "115M", scores: [], others: ["ar"], downloadBytes: 136_490_758, files: ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"], speed: 40 },
+  { id: "parakeet-ja", name: "Parakeet Japanese", gpu: false, recommendedFor: "Japanese · CPU", description: "NVIDIA's Japanese model, as accurate as Whisper large-v3 for Japanese but fast on a CPU.", license: "CC-BY-4.0", params: "600M", scores: [["ja", 7.23, JA]], downloadBytes: 655_571_161, files: ["model.int8.onnx", "tokens.txt"], speed: 23 },
+  { id: "kotoba-whisper-v2", name: "Kotoba-Whisper v2.0 (Japanese)", gpu: true, recommendedFor: "Japanese · GPU · fast", description: "Japanese Whisper distilled from large-v3: about six times faster. Writes no punctuation.", license: "Apache-2.0", params: "756M", scores: [["ja", 8.04, JA]], downloadBytes: 537_819_875, files: ["ggml-kotoba-whisper-v2.0-q5_0.bin"], speed: 28, device: "gpu" },
+  { id: "taraneh-wlarge", name: "Taraneh-WLarge", gpu: true, recommendedFor: "Best accuracy · GPU", description: "Whisper large-v3 fine-tuned on Persian speech. Most accurate Persian option; converted on this computer.", license: "MIT", params: "1.55B", scores: [["fa", 3.9, "FLEURS"]], downloadBytes: 6_175_261_627, files: ["config.json", "vocab.json", "model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"], speed: 7, device: "gpu" },
+  { id: "shenava-koochik", name: "Shenava Koochik v1.0", gpu: false, recommendedFor: "CPU · laptops · fast", description: "A small, fast Persian speech model that runs comfortably on any CPU.", license: "Apache-2.0", params: "114M", scores: [["fa", 10.6, "FLEURS"]], downloadBytes: 458_831_485, files: ["model.onnx", "tokens.txt"], speed: 55 },
+];
+
 export function initialModels(dataDir: string): ModelInfo[] {
-  return [
+  const speech = MOCK_MODELS.map((m): ModelInfo => ({
+    id: m.id,
+    name: m.name,
+    engine: m.gpu ? "whisper" : "onnx",
+    description: m.description,
+    license: m.license,
+    licenseNote: m.licenseNote ?? null,
+    recommendedFor: m.recommendedFor,
+    params: m.params,
+    languages: [
+      ...m.scores.map(([code, errorRate, benchmark]) => ({ code, errorRate, benchmark })),
+      ...(m.others ?? []).map((code) => ({ code, errorRate: null, benchmark: null })),
+    ],
+    gpu: m.gpu,
+    downloadBytes: m.downloadBytes,
+    diskBytes: m.id === "taraneh-wlarge" ? 1_660_000_000 : m.downloadBytes,
+    homepage: "https://huggingface.co/",
+    status: "notInstalled",
+    error: null,
+    installDir: `${dataDir}/models/${m.id}`,
+    manualFiles: m.files.map((name, i) => ({
+      name,
+      url: "https://huggingface.co/",
+      sizeBytes: i === 0 ? Math.round(m.downloadBytes * 0.95) : Math.round((m.downloadBytes * 0.05) / Math.max(1, m.files.length - 1)),
+      required: true,
+    })),
+    manualInstructions: "Download the files below on any computer, then click **Import files…** and select all of them.",
+  }));
+  const speakers: ModelInfo[] = [
     {
-      id: "taraneh-wlarge",
-      name: "Taraneh-WLarge",
-      engine: "whisper",
+      id: "speakers-campplus-voxceleb",
+      name: "CAM++ speaker embeddings",
+      engine: "speakers",
       description:
-        "Whisper large-v3 fine-tuned on Persian speech. The most accurate option — runs best on a GPU (Vulkan / Metal) and works on CPU, slowly.",
+        "Tells voices apart so transcripts show who speaks when, and recognizes people you name in other recordings. Runs on the CPU, over 100× faster than real time. 30 MB.",
       license: "Apache-2.0",
-      recommendedFor: "Best accuracy · GPU",
-      downloadBytes: 3_090_000_000,
-      diskBytes: 1_660_000_000,
-      homepage: "https://huggingface.co/",
+      licenseNote: null,
+      recommendedFor: "Speaker detection",
+      params: "7M",
+      languages: [],
+      gpu: false,
+      downloadBytes: 29_596_979,
+      diskBytes: 29_596_979,
+      homepage: "https://modelscope.cn/models/iic/speech_campplus_sv_en_voxceleb_16k",
       status: "notInstalled",
       error: null,
-      installDir: `${dataDir}/models/taraneh-wlarge`,
-      manualFiles: [
-        { name: "model.safetensors", url: "https://huggingface.co/", sizeBytes: 3_087_000_000, required: true },
-        { name: "config.json", url: "https://huggingface.co/", sizeBytes: 1_300, required: true },
-        { name: "tokenizer.json", url: "https://huggingface.co/", sizeBytes: 2_480_000, required: true },
-        { name: "preprocessor_config.json", url: "https://huggingface.co/", sizeBytes: 340, required: false },
-      ],
-      manualInstructions:
-        "1. Download the files below (a browser or `huggingface-cli` both work).\n" +
-        "2. Click **Import files…** and select all of them at once.\n" +
-        "3. The app converts the weights for whisper.cpp — this takes a few minutes and needs about 5 GB of free space.",
-    },
-    {
-      id: "shenava-koochik",
-      name: "Shenava Koochik",
-      engine: "shenava",
-      description: "A small, fast Persian speech model that runs comfortably on any CPU. Good for quick drafts and older laptops.",
-      license: "MIT",
-      recommendedFor: "Fast · any CPU",
-      downloadBytes: 118_000_000,
-      diskBytes: 118_000_000,
-      homepage: "https://huggingface.co/",
-      status: "notInstalled",
-      error: null,
-      installDir: `${dataDir}/models/shenava-koochik`,
-      manualFiles: [
-        { name: "model.onnx", url: "https://huggingface.co/", sizeBytes: 117_000_000, required: true },
-        { name: "tokens.txt", url: "https://huggingface.co/", sizeBytes: 9_000, required: true },
-      ],
-      manualInstructions: "Download both files, then click **Import files…** and select them. No conversion is needed.",
+      installDir: `${dataDir}/models/speakers-campplus-voxceleb`,
+      manualFiles: [{ name: "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx", url: "https://huggingface.co/", sizeBytes: 29_596_979, required: true }],
+      manualInstructions: "Download the file, then click **Import files…** and select it.",
     },
   ];
+  return [...speech, ...speakers];
+}
+
+/** Hardware report for the mock computer (a 16-thread CPU and a 16 GB discrete GPU). */
+export function mockHardwareReport(useGpu: boolean): HardwareReport {
+  return {
+    hardware: {
+      cpuName: "AMD Ryzen 7 7840HS w/ Radeon 780M Graphics",
+      cpuThreads: 16,
+      cpuScore: 190,
+      benchThreads: 15,
+      ramBytes: 32_000_000_000,
+      gpus: MOCK_SYSTEM.gpuDevices,
+      whisperRuntime: true,
+    },
+    estimates: MOCK_MODELS.map((m) => {
+      const onGpu = m.device === "gpu" && useGpu;
+      const speed = onGpu ? m.speed : m.device === "gpu" ? Math.round(m.speed * 0.05 * 10) / 10 : m.speed;
+      return {
+        modelId: m.id,
+        speed,
+        device: onGpu ? "gpu" : "cpu",
+        measured: m.id === "shenava-koochik",
+        fit: speed >= 3 ? "fast" : speed >= 1 ? "good" : "slow",
+        note: null,
+      };
+    }),
+    reference: "an 8-vCPU AMD EPYC cloud server (CPU) and an NVIDIA RTX 3070 Laptop GPU (GPU)",
+  };
 }
 
 export const MOCK_SYSTEM: SystemInfo = {
@@ -506,18 +634,18 @@ export const MOCK_SYSTEM: SystemInfo = {
   gpuAvailable: true,
   gpuDevices: [{ name: "AMD Radeon RX 7800 XT", description: "Vulkan 1.3 · discrete", memoryBytes: 16_000_000_000 }],
   dataDir: "/home/you/.local/share/what-was-that-about",
-  engines: { whisper: true, shenava: true },
+  engines: { whisper: true, onnx: true },
 };
 
 const TEXT = ["text"];
 const VISION = ["text", "image"];
 
 export const MOCK_LLM_MODELS: LlmModelInfo[] = [
-  { id: "deepseek/deepseek-v4-flash", name: "DeepSeek V4 Flash", contextLength: 128_000, promptPrice: 0.1, completionPrice: 0.3, inputModalities: TEXT, created: 1_790_000_000 },
-  { id: "openai/gpt-6-luna", name: "OpenAI GPT-6 Luna", contextLength: 256_000, promptPrice: 0.15, completionPrice: 0.6, inputModalities: VISION, created: 1_785_000_000 },
-  { id: "anthropic/claude-haiku-5.5", name: "Anthropic Claude Haiku 5.5", contextLength: 200_000, promptPrice: 0.8, completionPrice: 4, inputModalities: VISION, created: 1_788_000_000 },
-  { id: "google/gemini-3-flash", name: "Google Gemini 3 Flash", contextLength: 1_000_000, promptPrice: 0.1, completionPrice: 0.4, inputModalities: ["text", "image", "audio"], created: 1_786_000_000 },
-  { id: "qwen/qwen3.5-72b-instruct", name: "Qwen 3.5 72B Instruct", contextLength: 131_000, promptPrice: 0.12, completionPrice: 0.39, inputModalities: TEXT, created: 1_780_000_000 },
+  { id: "deepseek/deepseek-v4-flash", name: "DeepSeek V4 Flash", contextLength: 128_000, promptPrice: 0.1, completionPrice: 0.3, inputModalities: TEXT, created: 1_790_000_000, reasoning: true },
+  { id: "openai/gpt-6-luna", name: "OpenAI GPT-6 Luna", contextLength: 256_000, promptPrice: 0.15, completionPrice: 0.6, inputModalities: VISION, created: 1_785_000_000, reasoning: true },
+  { id: "anthropic/claude-haiku-5.5", name: "Anthropic Claude Haiku 5.5", contextLength: 200_000, promptPrice: 0.8, completionPrice: 4, inputModalities: VISION, created: 1_788_000_000, reasoning: true },
+  { id: "google/gemini-3-flash", name: "Google Gemini 3 Flash", contextLength: 1_000_000, promptPrice: 0.1, completionPrice: 0.4, inputModalities: ["text", "image", "audio"], created: 1_786_000_000, reasoning: true },
+  { id: "qwen/qwen3.5-72b-instruct", name: "Qwen 3.5 72B Instruct", contextLength: 131_000, promptPrice: 0.12, completionPrice: 0.39, inputModalities: TEXT, created: 1_780_000_000, reasoning: true },
   { id: "mistralai/mistral-small-4", name: "Mistral Small 4", contextLength: 128_000, promptPrice: 0.05, completionPrice: 0.15, inputModalities: VISION, created: 1_781_000_000 },
   { id: "meta-llama/llama-5-scout", name: "Meta Llama 5 Scout", contextLength: 512_000, promptPrice: 0.08, completionPrice: 0.3, inputModalities: VISION, created: 1_782_000_000 },
   { id: "openrouter/free-router", name: "Free router", contextLength: 32_000, promptPrice: 0, completionPrice: 0, inputModalities: TEXT, created: 1_770_000_000 },

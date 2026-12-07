@@ -102,7 +102,11 @@ fn read_image(s: &Slide) -> Result<Vec<u8>> {
 pub fn markdown(title: &str, slides: &[Slide], segs: &[Segment], o: &SlideExportOptions) -> String {
     let mut md = format!("# {title}\n\n");
     for e in entries(slides, o.layout) {
-        md.push_str(&format!("## Slide {} · {}\n\n", e.number, times(&e.appearances)));
+        md.push_str(&format!(
+            "## Slide {} · {}\n\n",
+            e.number,
+            times(&e.appearances)
+        ));
         md.push_str(&format!(
             "![Slide {}](images/{})\n\n",
             e.number,
@@ -115,7 +119,11 @@ pub fn markdown(title: &str, slides: &[Slide], segs: &[Segment], o: &SlideExport
                     continue;
                 }
                 if e.appearances.len() > 1 {
-                    md.push_str(&format!("**{}–{}**\n\n", fmt_time(a.start), fmt_time(a.end)));
+                    md.push_str(&format!(
+                        "**{}–{}**\n\n",
+                        fmt_time(a.start),
+                        fmt_time(a.end)
+                    ));
                 }
                 md.push_str(&said);
                 md.push_str("\n\n");
@@ -171,8 +179,8 @@ pub fn export(
             }
             SlideFormat::Images | SlideFormat::Md => {
                 let mut z = zip::ZipWriter::new(&mut f);
-                let stored =
-                    zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+                let stored = zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Stored);
                 let deflated = zip::write::SimpleFileOptions::default();
                 for (i, s) in slides.iter().enumerate() {
                     z.start_file(format!("images/{}", file_name(i + 1)), stored)?;
@@ -217,7 +225,10 @@ mod tests {
             hash: "0".into(),
             origin: "detected".into(),
             hidden: false,
-            appearances: apps.iter().map(|&(start, end)| Appearance { start, end }).collect(),
+            appearances: apps
+                .iter()
+                .map(|&(start, end)| Appearance { start, end })
+                .collect(),
             created_at: String::new(),
         }
     }
@@ -230,6 +241,7 @@ mod tests {
             text: text.into(),
             words: vec![],
             original_text: None,
+            speaker: None,
         }
     }
 
@@ -245,7 +257,10 @@ mod tests {
     #[test]
     fn markdown_follows_layout_and_transcript() {
         let img = Path::new("/x.jpg");
-        let slides = vec![slide(0, &[(0.0, 10.0), (30.0, 40.0)], img), slide(1, &[(10.0, 30.0)], img)];
+        let slides = vec![
+            slide(0, &[(0.0, 10.0), (30.0, 40.0)], img),
+            slide(1, &[(10.0, 30.0)], img),
+        ];
         let segs = vec![
             seg(0, 1.0, 4.0, "سلام"),
             seg(1, 12.0, 15.0, "دوم"),
@@ -259,8 +274,19 @@ mod tests {
         let md = markdown("t", &slides, &segs, &o);
         assert!(md.contains("## Slide 1 · 0:00–0:10, 0:30–0:40"));
         assert!(md.contains("**0:30–0:40**\n\nباز"));
-        let tl = markdown("t", &slides, &segs, &SlideExportOptions { layout: SlideLayout::Timeline, ..o });
-        let order: Vec<_> = tl.match_indices("## Slide").map(|(i, _)| &tl[i..i + 10]).collect();
+        let tl = markdown(
+            "t",
+            &slides,
+            &segs,
+            &SlideExportOptions {
+                layout: SlideLayout::Timeline,
+                ..o
+            },
+        );
+        let order: Vec<_> = tl
+            .match_indices("## Slide")
+            .map(|(i, _)| &tl[i..i + 10])
+            .collect();
         assert_eq!(order, vec!["## Slide 1", "## Slide 2", "## Slide 1"]);
         assert_eq!(csv(&slides).lines().count(), 4);
     }
@@ -270,7 +296,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let img = dir.path().join("a.jpg");
         std::fs::write(&img, tiny_jpeg()).unwrap();
-        let slides = vec![slide(0, &[(0.0, 5.0), (9.0, 12.0)], &img), slide(1, &[(5.0, 9.0)], &img)];
+        let slides = vec![
+            slide(0, &[(0.0, 5.0), (9.0, 12.0)], &img),
+            slide(1, &[(5.0, 9.0)], &img),
+        ];
         let pdf_path = dir.path().join("s.pdf");
         let o = SlideExportOptions {
             format: SlideFormat::Pdf,
@@ -285,11 +314,29 @@ mod tests {
         assert!(text.trim_end().ends_with("%%EOF"));
 
         let zip_path = dir.path().join("s.zip");
-        export("t", &slides, &[], &SlideExportOptions { format: SlideFormat::Md, ..o }, &zip_path).unwrap();
+        export(
+            "t",
+            &slides,
+            &[],
+            &SlideExportOptions {
+                format: SlideFormat::Md,
+                ..o
+            },
+            &zip_path,
+        )
+        .unwrap();
         let mut z = zip::ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
         let mut names: Vec<String> = z.file_names().flatten().map(|n| n.into_owned()).collect();
         names.sort();
-        assert_eq!(names, vec!["images/slide-01.jpg", "images/slide-02.jpg", "slides.csv", "slides.md"]);
+        assert_eq!(
+            names,
+            vec![
+                "images/slide-01.jpg",
+                "images/slide-02.jpg",
+                "slides.csv",
+                "slides.md"
+            ]
+        );
         assert!(z.by_name("slides.md").is_ok());
         assert!(export("t", &[], &[], &o, &zip_path).is_err());
     }

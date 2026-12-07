@@ -124,9 +124,16 @@ fn require_ffmpeg(state: &AppState) -> CmdResult<Ffmpeg> {
 
 /// Sources of a recording's video on its timeline (Connect screen shares are extracted to
 /// a scratch folder that the caller removes).
-fn sources(app: &AppHandle, rec: &Recording) -> anyhow::Result<(Vec<slides::VideoSource>, &'static str, PathBuf)> {
+fn sources(
+    app: &AppHandle,
+    rec: &Recording,
+) -> anyhow::Result<(Vec<slides::VideoSource>, &'static str, PathBuf)> {
     let state = app.state::<AppState>();
-    let scratch = state.paths.recording_dir(&rec.id).join("slides").join("streams");
+    let scratch = state
+        .paths
+        .recording_dir(&rec.id)
+        .join("slides")
+        .join("streams");
     let (v, kind) = slides::video_sources(&video_file(rec), &scratch)?;
     Ok((v, kind, scratch))
 }
@@ -137,7 +144,12 @@ pub async fn slide_preview_frame(app: AppHandle, id: String, time: f64) -> CmdRe
     tauri::async_runtime::spawn_blocking(move || -> CmdResult<PreviewFrame> {
         let state = app.state::<AppState>();
         let ff = require_ffmpeg(&state)?;
-        let rec = state.db.lock().unwrap().recording(&id).map_err(anyhow_err)?;
+        let rec = state
+            .db
+            .lock()
+            .unwrap()
+            .recording(&id)
+            .map_err(anyhow_err)?;
         let (srcs, _, scratch) = sources(&app, &rec).map_err(anyhow_err)?;
         // the share that is on screen at `time`, or the first one
         let src = srcs
@@ -160,7 +172,8 @@ pub async fn slide_preview_frame(app: AppHandle, id: String, time: f64) -> CmdRe
             }
         }
         let out = dir.join(format!("preview-{}.jpg", uuid::Uuid::new_v4().simple()));
-        ff.grab(&src.file, local, None, 1280, &out).map_err(anyhow_err)?;
+        ff.grab(&src.file, local, None, 1280, &out)
+            .map_err(anyhow_err)?;
         if scratch.starts_with(state.paths.recording_dir(&id)) {
             let _ = std::fs::remove_dir_all(&scratch);
         }
@@ -200,7 +213,12 @@ fn emit(app: &AppHandle, p: SlideProgress) {
 pub fn scan_slides(app: AppHandle, id: String, crop: Option<Crop>) -> CmdResult<()> {
     let state = app.state::<AppState>();
     let ff = require_ffmpeg(&state)?;
-    let rec = state.db.lock().unwrap().recording(&id).map_err(anyhow_err)?;
+    let rec = state
+        .db
+        .lock()
+        .unwrap()
+        .recording(&id)
+        .map_err(anyhow_err)?;
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut jobs = state.slide_jobs.lock().unwrap();
@@ -387,10 +405,16 @@ pub async fn add_slide_at(app: AppHandle, id: String, time: f64) -> CmdResult<Sl
             }],
             created_at: now_iso(),
         };
-        let saved = state.db.lock().unwrap().add_slide(&slide).map_err(anyhow_err)?;
-        state
-            .analytics
-            .capture("slide added", serde_json::json!({ "slides": existing.len() + 1 }));
+        let saved = state
+            .db
+            .lock()
+            .unwrap()
+            .add_slide(&slide)
+            .map_err(anyhow_err)?;
+        state.analytics.capture(
+            "slide added",
+            serde_json::json!({ "slides": existing.len() + 1 }),
+        );
         Ok(saved)
     })
     .await
@@ -398,7 +422,11 @@ pub async fn add_slide_at(app: AppHandle, id: String, time: f64) -> CmdResult<Sl
 }
 
 #[tauri::command]
-pub fn set_slide_hidden(state: State<'_, AppState>, slide_id: String, hidden: bool) -> CmdResult<Slide> {
+pub fn set_slide_hidden(
+    state: State<'_, AppState>,
+    slide_id: String,
+    hidden: bool,
+) -> CmdResult<Slide> {
     state
         .db
         .lock()

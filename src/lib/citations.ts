@@ -83,3 +83,46 @@ export function extractCitations(markdown: string): Citation[] {
   }
   return out;
 }
+
+/**
+ * Replace citation brackets in plain text with readable labels (or nothing), keeping
+ * highlight ranges pointing at the same characters. For note snippets in search results.
+ * `label` gets one bracket's citations and returns its replacement text.
+ */
+export function readableCitations(
+  text: string,
+  ranges: readonly [number, number][],
+  label: (cites: Citation[]) => string,
+): { text: string; ranges: [number, number][] } {
+  let out = "";
+  let last = 0;
+  // Pieces of the original text that survive, and where they went.
+  const kept: { from: number; to: number; at: number }[] = [];
+  for (const m of text.matchAll(CITATION_RE)) {
+    const cites = parseCitationGroup(m[1]);
+    if (!cites) continue;
+    const idx = m.index ?? 0;
+    kept.push({ from: last, to: idx, at: out.length });
+    out += text.slice(last, idx);
+    const replacement = label(cites);
+    out += replacement;
+    last = idx + m[0].length;
+    // A dropped citation between two spaces shouldn't leave a double space.
+    if (!replacement && out.endsWith(" ") && text[last] === " ") last++;
+  }
+  kept.push({ from: last, to: text.length, at: out.length });
+  out += text.slice(last);
+  const map = (pos: number, end: boolean): number | null => {
+    for (const k of kept) {
+      if (pos >= k.from && (end ? pos <= k.to : pos < k.to)) return k.at + (pos - k.from);
+    }
+    return null;
+  };
+  const mapped: [number, number][] = [];
+  for (const [a, b] of ranges) {
+    const s = map(a, false);
+    const e = map(b, true);
+    if (s != null && e != null && e > s) mapped.push([s, e]);
+  }
+  return { text: out, ranges: mapped };
+}

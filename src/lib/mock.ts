@@ -11,7 +11,11 @@ import type {
   ChatMessage,
   ChatThread,
   Doc,
+  ExportBlock,
   ExportFormat,
+  ExportOptions,
+  ExportPreview,
+  ExportRun,
   FixProgress,
   FixSummary,
   ModelInfo,
@@ -20,13 +24,19 @@ import type {
   NoteColor,
   NoteWithRecording,
   Recording,
+  RecordingDetail,
   SearchHit,
   Segment,
   Settings,
   Slide,
   SlideScan,
   SlideToolStatus,
+  SpeakerProgress,
+  SpeakerScope,
+  SpeakerUpdate,
   TagSummary,
+  Task,
+  TaskFields,
   TranscriptionProgress,
   UpdateStatus,
   Waveform,
@@ -46,18 +56,24 @@ import {
   initialModels,
   meetingAnalysis,
   mockDocHtml,
+  mockHardwareReport,
   podcastAnalysis,
 } from "./mockData";
+import { resolveDefaultModel } from "./modelRanking";
 import { containsPersian, findMatches, normalizeForMatch } from "./text";
 import { formatTime } from "./format";
 import { compareNotes } from "./notes";
 import { findActiveIndex } from "./segments";
+import { actionItemLine, addDays, CATEGORIES, isoDay, itemKey, parseDay, PRIORITIES } from "./tasks";
+import * as mockSpeakers from "./mockSpeakers";
+import { passesFilter, speakerName } from "./speakers";
 
 const EV = {
   model: "model://progress",
   transcription: "transcription://progress",
   llm: "llm://stream",
   fix: "transcript://fix-progress",
+  speakers: "speakers://progress",
   updated: "library://recording-updated",
   deleted: "library://recording-deleted",
   slides: "slides://progress",
@@ -152,6 +168,7 @@ interface RecState {
   embeddingsIndexed: boolean;
   job: { cancelled: boolean } | null;
   audioUrl: string | null;
+  spk: mockSpeakers.MockSpeakerState;
 }
 
 const BANKS: Record<Bank, { lines: string[]; seed: number }> = {
@@ -198,9 +215,11 @@ function setUpdate(patch: Partial<UpdateStatus>): void {
 let settings: Settings = {
   openrouterApiKey: "",
   llmModel: "deepseek/deepseek-v4-flash",
+  llmEffort: "default",
   embeddingModel: "baai/bge-m3",
   aiLanguage: "auto",
-  defaultModelId: "taraneh-wlarge",
+  transcriptionLanguage: "en",
+  defaultModelId: "",
   useGpu: true,
   threads: 0,
   copyIntoLibrary: true,
@@ -210,6 +229,9 @@ let settings: Settings = {
   persianDigits: true,
   preciseWordTimings: false,
   autoAnalyze: true,
+  autoAddTasks: false,
+  detectSpeakers: true,
+  speakerModelId: "speakers-campplus-voxceleb",
   analyticsEnabled: true,
   crashReportsEnabled: true,
   autoUpdate: true,
@@ -362,7 +384,11 @@ function seed(): void {
     embeddingsIndexed: true,
     job: null,
     audioUrl: null,
+    spk: { voices: mockSpeakers.mockVoices("meeting", meetingFull.length), speakers: [] },
   };
+  mockSpeakers.cluster(meeting.segments, meeting.spk, null);
+  mockSpeakers.rename(meeting.segments, meeting.spk, 0, "Reza", true, ago(60 * 49));
+  mockSpeakers.rename(meeting.segments, meeting.spk, 1, "Sara", true, ago(60 * 49));
   meeting.docs.push({
     id: "doc-timeline",
     recordingId: meeting.rec.id,
@@ -372,6 +398,7 @@ function seed(): void {
     model: settings.llmModel,
     createdAt: ago(60 * 48),
     updatedAt: ago(60 * 48),
+    speakers: [],
   });
   addMockThread(meeting.rec.id, "What were the main findings from the user interviews?", [
     {
@@ -465,6 +492,7 @@ function seed(): void {
     embeddingsIndexed: false,
     job: null,
     audioUrl: null,
+    spk: { voices: mockSpeakers.mockVoices("hafez", hafezFull.length), speakers: [] },
   };
 
   // 3. Imported but not transcribed yet.
@@ -488,6 +516,7 @@ function seed(): void {
     embeddingsIndexed: false,
     job: null,
     audioUrl: null,
+    spk: { voices: mockSpeakers.mockVoices("podcast", podcastFull.length), speakers: [] },
   };
 
   // 4. A format the backend can't decode: exercises the in-browser decode path.
@@ -509,6 +538,7 @@ function seed(): void {
     embeddingsIndexed: false,
     job: null,
     audioUrl: null,
+    spk: { voices: mockSpeakers.mockVoices("podcast", podcastFull.length), speakers: [] },
   };
 
   for (const s of [meeting, hafez, podcast, memo]) {
@@ -646,6 +676,251 @@ function deckAt(s: RecState, time: number): number {
   return (DECK_TIMES.find(([, a, b]) => t >= a && t < b) ?? DECK_TIMES[0])[0];
 }
 
+// ---- tasks ---------------------------------------------------------------------------
+
+let tasks: Task[] = [];
+
+function cleanTask(f: Partial<TaskFields>): TaskFields {
+  const title = (f.title ?? "").trim().split(/\s+/).join(" ");
+  if (!title) throw new Error("a task needs a title");
+  const owner = (f.owner ?? "").trim();
+  return {
+    title,
+    details: (f.details ?? "").trim(),
+    category: CATEGORIES.some((c) => c.id === f.category) ? f.category! : "task",
+    priority: PRIORITIES.some((p) => p.id === f.priority) ? f.priority! : "medium",
+    due: parseDay(f.due) ? f.due! : null,
+    owner: owner || null,
+  };
+}
+
+function addActionItems(s: RecState, texts: string[] | null): Task[] {
+  const have = new Set(tasks.filter((t) => t.recordingId === s.rec.id).map((t) => itemKey(t.sourceText ?? t.title)));
+  const added: Task[] = [];
+  for (const i of s.analysis?.actionItems ?? []) {
+    if ((texts && !texts.includes(i.text)) || have.has(itemKey(i.text))) continue;
+    have.add(itemKey(i.text));
+    const at = nowIso();
+    added.push({
+      id: uid("task"),
+      recordingId: s.rec.id,
+      recordingTitle: s.rec.title,
+      start: i.start,
+      title: i.text,
+      details: i.details,
+      category: i.category,
+      priority: i.priority,
+      due: i.due,
+      dueText: i.dueText,
+      owner: i.owner,
+      sourceText: i.text,
+      done: false,
+      doneAt: null,
+      createdAt: at,
+      updatedAt: at,
+    });
+  }
+  tasks = [...tasks, ...added];
+  return added;
+}
+
+function seedTasks(): void {
+  const meeting = recs.get("rec-meeting");
+  if (meeting?.analysis) addActionItems(meeting, meeting.analysis.actionItems.slice(0, 2).map((i) => i.text));
+  const at = ago(60 * 24 * 6);
+  const mine = (title: string, f: Partial<Task>): Task => ({
+    id: uid("task"),
+    recordingId: null,
+    recordingTitle: null,
+    start: null,
+    title,
+    details: "",
+    category: "task",
+    priority: "medium",
+    due: null,
+    dueText: null,
+    owner: null,
+    sourceText: null,
+    done: false,
+    doneAt: null,
+    createdAt: at,
+    updatedAt: at,
+    ...f,
+  });
+  tasks.push(
+    mine("Send the interview notes to the design team", { category: "follow-up", due: addDays(isoDay(), -2), priority: "high" }),
+    mine("Book a room for the user-testing sessions", { due: isoDay() }),
+    mine("Renew the OpenRouter credit", { done: true, doneAt: ago(60 * 30) }),
+  );
+}
+seedTasks();
+
+function getTask(id: string): Task {
+  const t = tasks.find((x) => x.id === id);
+  if (!t) throw new Error("task not found");
+  return t;
+}
+
+function saveTask(t: Task): Task {
+  tasks = tasks.map((x) => (x.id === t.id ? t : x));
+  return { ...t };
+}
+
+// ---- speakers ------------------------------------------------------------------------
+
+function speakerModelReady(): boolean {
+  return models.some((m) => m.engine === "speakers" && m.status === "ready");
+}
+
+function speakerState(s: RecState): Pick<RecordingDetail, "speakers" | "speakerTurns"> {
+  const u = mockSpeakers.update(s.segments, s.spk);
+  return { speakers: u.speakers, speakerTurns: u.speakerTurns };
+}
+
+const speakerJobs = new Map<string, { cancelled: boolean }>();
+
+async function runSpeakers(s: RecState): Promise<void> {
+  const id = s.rec.id;
+  const job = { cancelled: false };
+  speakerJobs.set(id, job);
+  const sp = (stage: SpeakerProgress["stage"], progress: number) => emit(EV.speakers, { recordingId: id, stage, progress, message: null });
+  try {
+    sp("loadingModel", 0);
+    await sleep(300);
+    for (let i = 1; i <= 10; i++) {
+      if (job.cancelled) return sp("cancelled", 0);
+      sp("embedding", i / 10);
+      await sleep(150);
+    }
+    sp("clustering", 1);
+    await sleep(200);
+    if (job.cancelled) return sp("cancelled", 0);
+    mockSpeakers.cluster(s.segments, s.spk, null);
+    sp("done", 1);
+  } finally {
+    speakerJobs.delete(id);
+  }
+}
+
+function speakerChange(args: Record<string, unknown>, fn: (s: RecState) => void): SpeakerUpdate {
+  const s = getRec(str(args, "id"));
+  if (speakerJobs.has(s.rec.id)) throw new Error("Wait until speaker detection finishes.");
+  fn(s);
+  return mockSpeakers.update(s.segments, s.spk);
+}
+
+const EXPORT_FORMATS: ExportFormat[] = ["txt", "md", "docx", "pdf", "srt", "vtt", "csv", "json"];
+
+/** A close-enough copy of `wwta_core::export` for the browser mock. */
+function mockExportPreview(s: RecState, format: ExportFormat, o: ExportOptions, limit: number): ExportPreview {
+  const segs = s.segments.slice(0, limit);
+  const who = (g: Segment) => (o.speakers && g.speaker != null ? speakerName(s.spk.speakers, g.speaker) : null);
+  const t = formatTime;
+  const ts = (x: number, sep: string) => {
+    const ms = Math.round(Math.max(0, x) * 1000);
+    const p = (n: number, w = 2) => String(n).padStart(w, "0");
+    return `${p(Math.floor(ms / 3_600_000))}:${p(Math.floor(ms / 60_000) % 60)}:${p(Math.floor(ms / 1000) % 60)}${sep}${p(ms % 1000, 3)}`;
+  };
+  const base = { shown: segs.length, total: s.segments.length };
+  const text = (body: string): ExportPreview => ({ ...base, kind: "text", text: body });
+  switch (format) {
+    case "txt":
+      return text(segs.map((g) => `${o.timestamps ? `[${t(g.start)}] ` : ""}${who(g) ? `${who(g)}: ` : ""}${g.text.trim()}`).join("\n") + "\n");
+    case "srt":
+      return text(segs.map((g, i) => `${i + 1}\n${ts(g.start, ",")} --> ${ts(g.end, ",")}\n${who(g) ? `${who(g)}: ` : ""}${g.text.trim()}\n\n`).join(""));
+    case "vtt":
+      return text("WEBVTT\n\n" + segs.map((g) => `${ts(g.start, ".")} --> ${ts(g.end, ".")}\n${who(g) ? `<v ${who(g)}>` : ""}${g.text.trim()}\n\n`).join(""));
+    case "csv": {
+      const q = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+      const sp = o.speakers && s.spk.speakers.length > 0;
+      const head = [...(o.timestamps ? ["start", "end"] : []), ...(sp ? ["speaker"] : []), "text"];
+      const rows = segs.map((g) => [...(o.timestamps ? [ts(g.start, "."), ts(g.end, ".")] : []), ...(sp ? [q(who(g) ?? "")] : []), q(g.text.trim())]);
+      return text([head, ...rows].map((r) => r.join(",")).join("\r\n") + "\r\n");
+    }
+    case "json":
+      return text(
+        JSON.stringify(
+          {
+            title: s.rec.title,
+            segments: segs.map(({ start, end, words, speaker, ...rest }) => ({
+              ...rest,
+              ...(o.timestamps ? { start, end, words } : {}),
+              ...(o.speakers && speaker != null ? { speaker } : {}),
+            })),
+            ...(o.analysis && s.analysis ? { analysis: s.analysis } : {}),
+            ...(o.notes && s.notes.length ? { notes: s.notes } : {}),
+          },
+          null,
+          2,
+        ),
+      );
+  }
+  const blocks: ExportBlock[] = [];
+  const a = o.analysis ? s.analysis : null;
+  // **bold** Markdown becomes bold runs
+  const md = (x: string): ExportRun[] => x.split(/\*\*(\S(?:.*?\S)?)\*\*/).map((t, i) => ({ text: t, style: i % 2 ? "bold" : "plain" }));
+  if (a?.summary) {
+    blocks.push({ kind: "heading", level: 2, text: "Summary" });
+    // a paragraph, then bullets, as the AI writes it
+    for (const p of a.summary.split(/\n\s*\n/)) {
+      const lines = p.split("\n").map((l) => l.trim()).filter(Boolean);
+      const text = lines.filter((l) => !/^[-*•] /.test(l)).join(" ");
+      if (text) blocks.push({ kind: "para", runs: md(text) });
+      for (const l of lines.filter((l) => /^[-*•] /.test(l))) blocks.push({ kind: "item", task: false, runs: md(l.slice(2)) });
+    }
+  }
+  if (a?.keyPoints.length) {
+    blocks.push({ kind: "heading", level: 2, text: "Key points" });
+    for (const k of a.keyPoints) blocks.push({ kind: "item", task: false, runs: md(k) });
+  }
+  if (a?.actionItems.length) {
+    blocks.push({ kind: "heading", level: 2, text: "Action items" });
+    for (const k of a.actionItems) blocks.push({ kind: "item", task: true, runs: md(actionItemLine(k)) });
+  }
+  if (o.notes && s.notes.length) {
+    blocks.push({ kind: "heading", level: 2, text: "Notes" });
+    for (const n of s.notes)
+      blocks.push({
+        kind: "item",
+        task: false,
+        runs: [...(o.timestamps ? [{ text: `${t(n.start)}\u200e–\u200e${t(n.end)}`, style: "muted" as const }, { text: " ", style: "plain" as const }] : []), ...md(n.body)],
+      });
+  }
+  if (blocks.length) blocks.push({ kind: "heading", level: 2, text: "Transcript" });
+  let last: number | null = null;
+  for (const g of segs) {
+    const c = a?.chapters.find((x) => x.startSegment === g.id);
+    if (c) {
+      blocks.push({ kind: "heading", level: 3, text: o.timestamps ? `${c.title} (${t(c.start)})` : c.title });
+      last = null;
+    }
+    const name = who(g);
+    if (name && g.speaker !== last) {
+      blocks.push({ kind: "speaker", name });
+      last = g.speaker ?? null;
+    } else if (!name && last != null) {
+      blocks.push({ kind: "speaker", name: "Unknown speaker" });
+      last = null;
+    }
+    blocks.push({
+      kind: "para",
+      runs: [...(o.timestamps ? [{ text: t(g.start), style: "muted" as const }, { text: " ", style: "plain" as const }] : []), { text: g.text.trim(), style: "plain" }],
+    });
+  }
+  const meta = [s.rec.durationSec ? t(s.rec.durationSec) : null, s.rec.createdAt.slice(0, 10)].filter(Boolean).join(" · ");
+  const doc = { title: s.rec.title, meta, rtl: segs.filter((g) => containsPersian(g.text)).length * 2 > segs.length, blocks };
+  if (format === "docx" || format === "pdf") return { ...base, kind: "document", doc };
+  const out = [`# ${doc.title}`, `*${meta}*`];
+  for (const b of blocks) {
+    const runs = (r: ExportRun[]) => r.map((x) => (x.style === "muted" ? `[${x.text}]` : x.style === "bold" ? `**${x.text}**` : x.text)).join("");
+    if (b.kind === "heading") out.push(`${"#".repeat(b.level)} ${b.text}`);
+    else if (b.kind === "speaker") out.push(`**${b.name}:**`);
+    else if (b.kind === "para") out.push(runs(b.runs));
+    else out.push(`- ${b.task ? "[ ] " : ""}${runs(b.runs)}`);
+  }
+  return text(out.join("\n\n") + "\n");
+}
+
 function getRec(id: string): RecState {
   const s = recs.get(id);
   if (!s) throw new Error("Recording not found. It may have been deleted.");
@@ -702,7 +977,7 @@ async function runInstall(model: ModelInfo, files: { name: string; size: number 
       }
       done += f.size;
     }
-    if (model.engine === "whisper") {
+    if (model.id === "taraneh-wlarge") {
       model.status = "converting";
       for (let i = 1; i <= 16; i++) {
         await sleep(150);
@@ -784,11 +1059,13 @@ async function runTranscription(s: RecState, model: ModelInfo): Promise<void> {
   s.rec.status = "ready";
   tprogress({ recordingId: id, stage: "done", progress: 1, message: null, newSegments: [] });
   touch(s);
+  if (settings.detectSpeakers && speakerModelReady()) await runSpeakers(s);
 
   if (settings.autoAnalyze && settings.openrouterApiKey.trim()) {
     await sleep(1600);
     if (!recs.has(id) || s.rec.status !== "ready") return;
     s.analysis = bankAnalysis(s.bank, s.segments);
+    if (settings.autoAddTasks && addActionItems(s, null).length) emit("tasks://changed", null);
     touch(s);
   }
 }
@@ -1051,6 +1328,11 @@ export const handlers: Record<string, Handler> = {
     await sleep(120);
     return { ...MOCK_SYSTEM };
   },
+  send_hardware_profile: async () => undefined,
+  get_hardware_report: async () => {
+    await sleep(400);
+    return mockHardwareReport(settings.useGpu);
+  },
   get_settings: async () => ({ ...settings }),
   save_settings: async (args) => {
     const next = args.settings as Settings;
@@ -1125,6 +1407,7 @@ export const handlers: Record<string, Handler> = {
       docs: [...s.docs],
       threads: threadsOf(s.rec.id),
       embeddingsIndexed: s.embeddingsIndexed,
+      ...speakerState(s),
     };
   },
   track_ui: () => undefined,
@@ -1167,6 +1450,7 @@ export const handlers: Record<string, Handler> = {
         embeddingsIndexed: false,
         job: null,
         audioUrl: null,
+        spk: { voices: mockSpeakers.mockVoices("podcast", full.length), speakers: [] },
       };
       recs.set(s.rec.id, s);
       const r = withAudio(s);
@@ -1199,14 +1483,15 @@ export const handlers: Record<string, Handler> = {
     if (s.job) s.job.cancelled = true;
     recs.delete(id);
     for (const [tid, t] of threads) if (t.thread.recordingId === id) threads.delete(tid);
+    tasks = tasks.map((t) => (t.recordingId === id ? { ...t, recordingId: null } : t));
     if (s.audioUrl) URL.revokeObjectURL(s.audioUrl);
     emit(EV.deleted, id);
   },
   transcribe: async (args) => {
     const s = getRec(str(args, "id"));
-    const modelId = optStr(args, "modelId") ?? settings.defaultModelId;
+    const modelId = optStr(args, "modelId") ?? resolveDefaultModel(models, settings)?.id ?? "";
     if (!models.some((m) => m.status === "ready")) {
-      throw new Error("No speech model is installed yet. Install one from the Models page.");
+      throw new Error("No speech model is installed yet. Install one from Settings → Speech models.");
     }
     const model = getModel(modelId);
     if (model.status !== "ready") throw new Error(`${model.name} isn't installed. Pick another model or install it first.`);
@@ -1269,8 +1554,21 @@ export const handlers: Record<string, Handler> = {
     const format = str(args, "format") as ExportFormat;
     str(args, "path");
     if (!s.segments.length) throw new Error("There's no transcript to export yet.");
-    if (!["txt", "srt", "vtt", "json", "md"].includes(format)) throw new Error(`Unknown format ${format}`);
-    await sleep(250);
+    if (!EXPORT_FORMATS.includes(format)) throw new Error(`Unknown format ${format}`);
+    await sleep(format === "pdf" || format === "docx" ? 600 : 250);
+  },
+  pdf_unsupported: async (args) => {
+    const s = getRec(str(args, "id"));
+    // the mock's transcripts are Persian; flag Chinese/Japanese text like the real check would
+    const cjk = s.segments.filter((x) => /[\u3040-\u30ff\u4e00-\u9fff]/.test(x.text)).length;
+    return cjk * 2 > s.segments.length ? "字" : null;
+  },
+  preview_export: async (args) => {
+    const s = getRec(str(args, "id"));
+    const format = str(args, "format") as ExportFormat;
+    if (!EXPORT_FORMATS.includes(format)) throw new Error(`Unknown format ${format}`);
+    await sleep(60);
+    return mockExportPreview(s, format, (args.options ?? {}) as ExportOptions, num(args, "limit", Infinity));
   },
 
   // ---- notes
@@ -1296,6 +1594,65 @@ export const handlers: Record<string, Handler> = {
     await sleep(150);
     s.notes = s.notes.filter((n) => n.id !== note.id);
   },
+  // ---- tasks
+  list_tasks: async () => {
+    await sleep(80);
+    return tasks.map((t) => ({ ...t, recordingTitle: (t.recordingId && recs.get(t.recordingId)?.rec.title) || t.recordingTitle }));
+  },
+  add_action_items: async (args) => {
+    const s = getRec(str(args, "recordingId"));
+    if (!s.analysis) throw new Error("analyze the recording first");
+    await sleep(150);
+    const texts = Array.isArray(args.texts) ? (args.texts as string[]) : null;
+    return addActionItems(s, texts).map((t) => ({ ...t }));
+  },
+  create_task: async (args) => {
+    const f = cleanTask((args.fields ?? {}) as Partial<TaskFields>);
+    const recordingId = optStr(args, "recordingId");
+    const s = recordingId ? getRec(recordingId) : null;
+    await sleep(120);
+    const at = nowIso();
+    const start = typeof args.start === "number" && args.start >= 0 ? args.start : null;
+    const t: Task = {
+      id: uid("task"),
+      recordingId,
+      recordingTitle: s?.rec.title ?? null,
+      start,
+      ...f,
+      dueText: null,
+      sourceText: null,
+      done: false,
+      doneAt: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    tasks = [...tasks, t];
+    return { ...t };
+  },
+  update_task: async (args) => {
+    const old = getTask(str(args, "id"));
+    const f = cleanTask((args.fields ?? {}) as Partial<TaskFields>);
+    await sleep(120);
+    return saveTask({ ...old, ...f, dueText: old.due === f.due ? old.dueText : null, updatedAt: nowIso() });
+  },
+  set_task_done: async (args) => {
+    const old = getTask(str(args, "id"));
+    const done = args.done === true;
+    await sleep(80);
+    return saveTask({ ...old, done, doneAt: done ? nowIso() : null, updatedAt: nowIso() });
+  },
+  delete_task: async (args) => {
+    getTask(str(args, "id"));
+    await sleep(80);
+    tasks = tasks.filter((t) => t.id !== args.id);
+  },
+  restore_task: async (args) => {
+    const t = args.task as Task;
+    await sleep(80);
+    tasks = [...tasks.filter((x) => x.id !== t.id), t];
+    return t;
+  },
+
   list_all_notes: async () => {
     await sleep(120);
     const out: NoteWithRecording[] = [];
@@ -1360,6 +1717,8 @@ export const handlers: Record<string, Handler> = {
     await sleep(1800);
     s.analysis = bankAnalysis(s.bank, s.segments);
     s.analysis.model = settings.llmModel;
+    if (s.spk.speakers.length) mockSpeakers.aiName(s.segments, s.spk);
+    if (settings.autoAddTasks && addActionItems(s, null).length) emit("tasks://changed", null);
     touch(s);
     return s.analysis;
   },
@@ -1451,12 +1810,23 @@ export const handlers: Record<string, Handler> = {
       requestId,
       recordingId ? ["Reading the overview…", `Searching for “${shorten(query, 4)}”…`] : [`Searching for “${shorten(query, 4)}”…`],
     );
+    // a speaker scope is a hard filter: only those speakers' sentences are read
+    const scope = (args.speakerScope ?? null) as SpeakerScope | null;
+    const inScope = (r: RecState, seg: Segment) => {
+      if (r === s && scope?.speakers.length) return passesFilter(seg, { mode: "only", ids: scope.speakers });
+      if (!s && scope?.profiles.length) {
+        const ids = r.spk.speakers.filter((x) => x.profileId && scope.profiles.includes(x.profileId)).map((x) => x.id);
+        return passesFilter(seg, { mode: "only", ids });
+      }
+      return true;
+    };
     let answer: string;
     if (s) {
-      answer = composeAnswer(s.segments, query, (seg) => `[${seg.id}]`, tagSegments([s], query));
+      const segs = s.segments.filter((seg) => inScope(s, seg));
+      answer = composeAnswer(segs, query, (seg) => `[${seg.id}]`, tagSegments([s], query).filter((seg) => inScope(s, seg)));
     } else {
-      const all = [...recs.values()].flatMap((r) => r.segments.map((seg) => ({ seg, r })));
-      const preferred = tagSegments([...recs.values()], query);
+      const all = [...recs.values()].flatMap((r) => r.segments.filter((seg) => inScope(r, seg)).map((seg) => ({ seg, r })));
+      const preferred = tagSegments([...recs.values()], query).filter((seg) => all.some((x) => x.seg === seg));
       const picks = preferred.length ? preferred : bestSegments(all.map((x) => x.seg), query, 3);
       const owner = (seg: Segment) => all.find((x) => x.seg === seg)!.r;
       answer = composeAnswer(picks, query, (seg) => `[rec:${owner(seg).rec.id}#${seg.id}]`, picks);
@@ -1599,6 +1969,7 @@ export const handlers: Record<string, Handler> = {
       model: settings.llmModel,
       createdAt: nowIso(),
       updatedAt: nowIso(),
+      speakers: Array.isArray(args.speakers) ? (args.speakers as number[]) : [],
     };
     s.docs.unshift(doc);
     return doc;
@@ -1619,6 +1990,71 @@ export const handlers: Record<string, Handler> = {
     const updated: Doc = { ...doc, html, updatedAt: nowIso(), model: settings.llmModel };
     owner.docs = owner.docs.map((d) => (d.id === docId ? updated : d));
     return updated;
+  },
+  // ---- speakers
+  detect_speakers: async (args) => {
+    const s = getRec(str(args, "id"));
+    if (!speakerModelReady()) throw new Error("Install a speaker model from Settings → Speech models to detect speakers.");
+    if (!s.segments.length) throw new Error("Transcribe the recording before detecting speakers.");
+    if (speakerJobs.has(s.rec.id)) throw new Error("Speakers are already being detected.");
+    emit(EV.speakers, { recordingId: s.rec.id, stage: "queued", progress: 0, message: null });
+    void runSpeakers(s);
+  },
+  cancel_speakers: async (args) => {
+    const job = speakerJobs.get(str(args, "id"));
+    if (job) job.cancelled = true;
+  },
+  set_speaker_count: async (args) =>
+    speakerChange(args, (s) => mockSpeakers.cluster(s.segments, s.spk, typeof args.count === "number" ? args.count : null)),
+  merge_speakers: async (args) => speakerChange(args, (s) => mockSpeakers.merge(s.segments, s.spk, num(args, "from"), num(args, "into"))),
+  split_speaker: async (args) => speakerChange(args, (s) => mockSpeakers.split(s.segments, s.spk, num(args, "speaker"))),
+  set_segment_speaker: async (args) =>
+    speakerChange(args, (s) => {
+      const seg = s.segments.find((x) => x.id === num(args, "segmentId"));
+      if (!seg) throw new Error("Segment not found.");
+      let to = typeof args.speaker === "number" ? args.speaker : null;
+      if (to === null) {
+        to = mockSpeakers.nextId(s.spk);
+        s.spk.speakers.push({ id: to, name: "", profileId: null, autoNamed: false, aiNamed: false, speechSec: 0, segmentCount: 0 });
+      }
+      seg.speaker = to;
+    }),
+  rename_speaker: async (args) =>
+    speakerChange(args, (s) => {
+      mockSpeakers.rename(s.segments, s.spk, num(args, "speaker"), str(args, "name").trim(), args.remember === true, nowIso());
+      for (const other of recs.values()) mockSpeakers.nameFromProfiles(other.segments, other.spk);
+    }),
+  name_speakers: async (args) => {
+    requireKey();
+    await sleep(900);
+    return speakerChange(args, (s) => {
+      if (!s.spk.speakers.length) throw new Error("Detect speakers before naming them.");
+      mockSpeakers.aiName(s.segments, s.spk);
+    });
+  },
+  clear_speakers: async (args) =>
+    speakerChange(args, (s) => {
+      for (const seg of s.segments) seg.speaker = null;
+      s.spk.speakers = [];
+    }),
+  list_speaker_profiles: async () =>
+    mockSpeakers.profiles.map(({ voice: _voice, ...p }) => ({
+      ...p,
+      recordingCount: [...recs.values()].filter((s) => s.spk.speakers.some((x) => x.profileId === p.id)).length,
+    })),
+  rename_speaker_profile: async (args) => {
+    const p = mockSpeakers.profiles.find((x) => x.id === str(args, "profileId"));
+    if (!p) throw new Error("That voice is no longer saved.");
+    p.name = str(args, "name").trim();
+    for (const s of recs.values()) for (const sp of s.spk.speakers) if (sp.profileId === p.id) sp.name = p.name;
+  },
+  delete_speaker_profile: async (args) => {
+    const id = str(args, "profileId");
+    const i = mockSpeakers.profiles.findIndex((x) => x.id === id);
+    if (i >= 0) mockSpeakers.profiles.splice(i, 1);
+    for (const s of recs.values())
+      for (const sp of s.spk.speakers)
+        if (sp.profileId === id) Object.assign(sp, { profileId: null, ...(sp.autoNamed ? { name: "", autoNamed: false } : {}) });
   },
   delete_doc: async (args) => {
     const docId = str(args, "docId");

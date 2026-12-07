@@ -3,6 +3,7 @@ import {
   formatByteProgress,
   formatBytes,
   formatDate,
+  formatDay,
   formatDuration,
   formatPrice,
   formatTime,
@@ -100,5 +101,14 @@ describe("formatPrice / pluralize", () => {
   it("pluralizes", () => {
     expect(pluralize(1, "segment")).toBe("1 segment");
     expect(pluralize(3, "segment")).toBe("3 segments");
+  });
+});
+
+describe("formatDay", () => {
+  it("names today and yesterday, else a short date", () => {
+    const now = new Date(2026, 10, 30, 12);
+    expect(formatDay(new Date(2026, 10, 30, 4).toISOString(), now)).toBe("Today");
+    expect(formatDay(new Date(2026, 10, 29, 23).toISOString(), now)).toBe("Yesterday");
+    expect(formatDay(new Date(2026, 10, 2).toISOString(), now)).not.toMatch(/Today|Yesterday|:/);
   });
 });

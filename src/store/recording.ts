@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { PENDING_NOTE_PREFIX, compareNotes, notePreview, upsertNote } from "../lib/notes";
 import { mergeSegments } from "../lib/segments";
+import { applySpeakerUpdate, type SpeakerFilter } from "../lib/speakers";
 import type {
   Analysis,
   Doc,
@@ -12,14 +13,26 @@ import type {
   RecordingDetail,
   SearchHit,
   Segment,
+  SpeakerUpdate,
   Waveform,
 } from "../lib/types";
+import { useApp } from "./app";
 import { attempt, toast } from "./toasts";
 
-export type PanelTab = "overview" | "notes" | "topics" | "ask" | "docs" | "slides" | "related";
+export type PanelTab = "ask" | "notes" | "overview" | "docs" | "slides" | "related";
 
 const LS_FONT = "wwta.transcriptFontSize";
 const LS_HIGHLIGHT_FIXES = "wwta.highlightFixes";
+const LS_SPEAKERS_PANEL = "wwta.speakersPanel";
+
+/** The speakers panel above the transcript starts closed. */
+function readSpeakersPanel(): boolean {
+  try {
+    return localStorage.getItem(LS_SPEAKERS_PANEL) === "1";
+  } catch {
+    return false;
+  }
+}
 export const FONT_SIZES = [15, 17, 19, 21, 24, 28] as const;
 
 function readHighlightFixes(): boolean {
@@ -78,10 +91,18 @@ interface RecordingState {
   tab: PanelTab;
   selectedTag: string | null;
   related: RelatedState | null;
+  /** Tab to go back to when the Related view is closed. */
+  relatedReturnTab: PanelTab;
   findOpen: boolean;
   fontSize: number;
   /** Mark the words an AI fix changed in the transcript. */
   highlightFixes: boolean;
+  /** Show only / hide some speakers' sentences in the transcript. */
+  speakerFilter: SpeakerFilter | null;
+  /** While a speaker filter is on, playback skips the sentences it hides. */
+  skipHidden: boolean;
+  /** The speakers panel above the transcript is open (remembered across recordings). */
+  speakersPanel: boolean;
   /** In-flight doc generation (new doc) for the Docs tab. */
   pendingDoc: { requestId: string; prompt: string } | null;
   /** Ask the transcript to scroll to (and briefly flash) a segment. */
@@ -103,12 +124,18 @@ interface RecordingState {
    *  The backend drops the semantic index when that happens, so it's marked as gone. */
   updateSegments: (recordingId: string, segs: Segment[]) => void;
   setAnalysis: (a: Analysis) => void;
+  /** A speaker change of `recordingId` (rename, merge, count…) came back from the backend. */
+  applySpeakers: (recordingId: string, u: SpeakerUpdate) => void;
+  setSpeakerFilter: (f: SpeakerFilter | null) => void;
+  setSkipHidden: (on: boolean) => void;
+  setSpeakersPanel: (open: boolean) => void;
   setEmbeddingsIndexed: (v: boolean) => void;
   upsertDoc: (doc: Doc) => void;
   removeDoc: (docId: string) => void;
   setTab: (tab: PanelTab) => void;
   selectTag: (tag: string | null) => void;
   findRelated: (seg: Segment) => Promise<void>;
+  closeRelated: () => void;
   setFindOpen: (open: boolean) => void;
   setFontSize: (size: number) => void;
   setHighlightFixes: (on: boolean) => void;
@@ -143,12 +170,16 @@ export const useRecording = create<RecordingState>((set, get) => ({
   error: null,
   waveform: null,
   waveformError: null,
-  tab: "overview",
+  tab: "ask",
   selectedTag: null,
   related: null,
+  relatedReturnTab: "ask",
   findOpen: false,
   fontSize: readFont(),
   highlightFixes: readHighlightFixes(),
+  speakerFilter: null,
+  skipHidden: false,
+  speakersPanel: readSpeakersPanel(),
   pendingDoc: null,
   reveal: null,
   noteDraft: null,
@@ -167,12 +198,14 @@ export const useRecording = create<RecordingState>((set, get) => ({
       selectedTag: null,
       related: null,
       findOpen: false,
+      speakerFilter: null,
+      skipHidden: false,
       pendingDoc: null,
       reveal: null,
       noteDraft: null,
       noteEditor: null,
       noteReveal: null,
-      tab: get().tab === "related" ? "overview" : get().tab,
+      tab: get().tab === "related" ? "ask" : get().tab,
     });
     await get().reload();
     void get().loadWaveform();
@@ -253,6 +286,28 @@ export const useRecording = create<RecordingState>((set, get) => ({
     if (detail) set({ detail: { ...detail, analysis } });
   },
 
+  applySpeakers: (recordingId, u) => {
+    const { id, detail, speakerFilter } = get();
+    if (id !== recordingId || !detail) return;
+    const known = new Set(u.speakers.map((s) => s.id));
+    const ids = speakerFilter?.ids.filter((x) => known.has(x)) ?? [];
+    set({
+      detail: { ...detail, segments: applySpeakerUpdate(detail.segments, u), speakers: u.speakers, speakerTurns: u.speakerTurns },
+      speakerFilter: speakerFilter && ids.length ? { ...speakerFilter, ids } : null,
+    });
+  },
+
+  setSpeakerFilter: (speakerFilter) => set({ speakerFilter: speakerFilter?.ids.length ? speakerFilter : null }),
+  setSkipHidden: (skipHidden) => set({ skipHidden }),
+  setSpeakersPanel: (speakersPanel) => {
+    try {
+      localStorage.setItem(LS_SPEAKERS_PANEL, speakersPanel ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+    set({ speakersPanel });
+  },
+
   setEmbeddingsIndexed: (embeddingsIndexed) => {
     const { detail } = get();
     if (detail) set({ detail: { ...detail, embeddingsIndexed } });
@@ -275,10 +330,21 @@ export const useRecording = create<RecordingState>((set, get) => ({
   setTab: (tab) => set({ tab }),
   selectTag: (selectedTag) => set({ selectedTag }),
 
+  closeRelated: () => {
+    const { tab, relatedReturnTab } = get();
+    set({ related: null, tab: tab === "related" ? relatedReturnTab : tab });
+  },
+
   findRelated: async (seg) => {
     const id = get().id;
     if (!id) return;
-    set({ related: { segmentId: seg.id, text: seg.text, hits: null, error: null }, tab: "related" });
+    const tab = get().tab;
+    useApp.getState().showPanel();
+    set({
+      related: { segmentId: seg.id, text: seg.text, hits: null, error: null },
+      tab: "related",
+      relatedReturnTab: tab === "related" ? get().relatedReturnTab : tab,
+    });
     try {
       const hits = await api.relatedSegments(id, seg.id, 12);
       if (get().related?.segmentId === seg.id) set({ related: { segmentId: seg.id, text: seg.text, hits, error: null } });

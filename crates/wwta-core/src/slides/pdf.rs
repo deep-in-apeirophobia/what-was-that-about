@@ -67,7 +67,12 @@ pub fn write(title: &str, pages: &[Page], out: &mut impl Write) -> Result<()> {
         buf.extend_from_slice(body);
         buf.extend_from_slice(b"\nendobj\n");
     };
-    obj(&mut buf, &mut offsets, 1, b"<< /Type /Catalog /Pages 2 0 R >>");
+    obj(
+        &mut buf,
+        &mut offsets,
+        1,
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+    );
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", page_id(i))).collect();
     obj(
         &mut buf,
@@ -120,7 +125,11 @@ pub fn write(title: &str, pages: &[Page], out: &mut impl Write) -> Result<()> {
             &mut buf,
             &mut offsets,
             cid,
-            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()).as_bytes(),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            )
+            .as_bytes(),
         );
         let cs = if jpeg_components(&p.jpeg) == 1 {
             "/DeviceGray"
@@ -157,7 +166,10 @@ mod tests {
 
     #[test]
     fn escapes_captions() {
-        assert_eq!(pdf_string("Slide (1) \\ 0:10–0:20"), "(Slide \\(1\\) \\\\ 0:10-0:20)");
+        assert_eq!(
+            pdf_string("Slide (1) \\ 0:10–0:20"),
+            "(Slide \\(1\\) \\\\ 0:10-0:20)"
+        );
         assert_eq!(pdf_text_string("سلام"), "<FEFF0633064406270645>");
     }
 }

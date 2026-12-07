@@ -1,18 +1,21 @@
 import { useState } from "react";
 import clsx from "clsx";
+import { DisclosureChevron } from "./ui/Disclosure";
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronDown,
-  Cpu,
   Download,
   ExternalLink,
   FolderInput,
-  Gpu,
+  Gauge,
+  Star,
+  Target,
   Trash2,
   X,
 } from "lucide-react";
-import type { ModelInfo, ModelProgress } from "../lib/types";
+import type { ModelEstimate, ModelInfo, ModelLanguage, ModelProgress } from "../lib/types";
+import { ESTIMATE_MARGIN, formatPerHour, formatSpeed, type RankedModel } from "../lib/modelRanking";
+import { languageName } from "../lib/languages";
 import { formatByteProgress, formatBytes } from "../lib/format";
 import { openExternal, pickModelFiles } from "../lib/platform";
 import { useModels } from "../store/models";
@@ -86,12 +89,108 @@ export function ManualInstall({ model }: { model: ModelInfo }) {
   );
 }
 
-export function ModelCard({ model, recommended }: { model: ModelInfo; recommended?: boolean }) {
+const FIT_TONE = { fast: "ok", good: "ok", slow: "warn", tooBig: "danger", unavailable: "danger" } as const;
+
+/** An estimate just above real time: too close to count on (see `ESTIMATE_MARGIN`). */
+const borderline = (e: ModelEstimate) => !e.measured && e.fit === "good" && e.speed < ESTIMATE_MARGIN;
+
+/** How fast the model runs on this computer, in words. */
+/** `plain`: just the time it takes, for first-run choices; the full line adds where it runs and the speed factor. */
+export function estimateText(e: ModelEstimate, plain = false): string {
+  switch (e.fit) {
+    case "unavailable":
+      return e.note ?? "Can't run on this computer";
+    case "tooBig":
+      return e.note ?? "Needs more memory than this computer has";
+    default: {
+      const where = e.device === "gpu" ? "on the GPU" : "on the CPU";
+      const verdict =
+        e.fit === "slow"
+          ? "Slower than real time"
+          : borderline(e)
+            ? "About real time, may be slower"
+            : e.fit === "fast"
+              ? "Fast"
+              : "Faster than real time";
+      if (plain) {
+        const time = formatPerHour(e.speed);
+        return e.fit === "slow" || borderline(e) ? `${verdict}: ${time}` : time[0].toUpperCase() + time.slice(1);
+      }
+      return `${verdict} ${where}: ${formatPerHour(e.speed)} (${formatSpeed(e.speed)})`;
+    }
+  }
+}
+
+export function EstimateLine({ estimate, plain = false }: { estimate: ModelEstimate | null; plain?: boolean }) {
+  if (!estimate) return null;
+  const tone = borderline(estimate) ? "warn" : FIT_TONE[estimate.fit];
+  // only a speed that's a problem gets a color; "fast" is the normal case
+  return (
+    <div className={clsx("flex items-start gap-1.5 text-[12.5px]", { ok: "text-muted", warn: "text-warn", danger: "text-danger" }[tone])}>
+      <Gauge className="mt-0.5 size-3.5 shrink-0" />
+      <span>
+        {estimateText(estimate, plain)}
+        {/* estimates are explained once, in the page intro; a measurement is worth saying */}
+        {!plain && estimate.measured && estimate.fit !== "unavailable" && estimate.fit !== "tooBig" && (
+          <span className="text-faint"> · measured on this computer</span>
+        )}
+        {!plain && estimate.note && estimate.fit !== "unavailable" && estimate.fit !== "tooBig" && <span className="text-faint"> · {estimate.note}</span>}
+      </span>
+    </div>
+  );
+}
+
+export function AccuracyLine({ score, language }: { score: ModelLanguage | null; language: string }) {
+  if (language === "auto") return null;
+  const isChar = language === "zh" || language === "ja" || language === "yue";
+  return (
+    <div className="flex items-start gap-1.5 text-[12.5px] text-muted">
+      <Target className="mt-0.5 size-3.5 shrink-0 text-faint" />
+      {score?.errorRate != null ? (
+        <span title={`${score.benchmark}. Lower is better.`}>
+          {score.errorRate.toFixed(1)}% {isChar ? "character" : "word"} error rate in {languageName(language)}
+        </span>
+      ) : (
+        <span>Supports {languageName(language)}; no comparable published accuracy</span>
+      )}
+    </div>
+  );
+}
+
+function Disclosure({ open, onToggle, children }: { open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      className="flex items-center gap-1 text-[12px] font-medium text-muted hover:text-fg"
+    >
+      <DisclosureChevron open={open} />
+      {children}
+    </button>
+  );
+}
+
+export function ModelCard({
+  model,
+  ranked,
+  language,
+  isDefault,
+  onMakeDefault,
+}: {
+  model: ModelInfo;
+  /** Ranking for the selected language (accuracy, estimate, recommendation). */
+  ranked?: RankedModel;
+  language?: string;
+  isDefault?: boolean;
+  onMakeDefault?: () => void;
+}) {
+  const recommended = ranked?.recommended;
   const progress = useModels((s) => s.progress[model.id]);
   const install = useModels((s) => s.install);
   const cancel = useModels((s) => s.cancel);
   const remove = useModels((s) => s.remove);
-  const [manualOpen, setManualOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const installing = model.status === "downloading" || model.status === "converting" || !!progress;
   const ready = model.status === "ready" && !installing;
@@ -104,48 +203,34 @@ export function ModelCard({ model, recommended }: { model: ModelInfo; recommende
       )}
     >
       <div className="flex items-start gap-4">
-        <div
-          className={clsx(
-            "flex size-10 shrink-0 items-center justify-center rounded-xl",
-            model.engine === "whisper" ? "bg-accent-soft text-accent" : "bg-ok-soft text-ok",
-          )}
-        >
-          {model.engine === "whisper" ? <Gpu className="size-5" /> : <Cpu className="size-5" />}
-        </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[15px] font-semibold">{model.name}</h3>
-            <Badge tone={model.engine === "whisper" ? "accent" : "ok"}>{model.recommendedFor}</Badge>
-            {recommended && <Badge tone="warn">Recommended for this computer</Badge>}
+            <Badge>{model.recommendedFor}</Badge>
+            {recommended && <Badge tone="accent">Recommended for this computer</Badge>}
+            {isDefault && ready && (
+              <Badge tone="accent">
+                <Star className="size-3" /> Default
+              </Badge>
+            )}
           </div>
           <p className="mt-1 text-[13px] leading-relaxed text-muted">{model.description}</p>
-          <dl className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-faint">
-            <div>
-              <dt className="inline">Engine: </dt>
-              <dd className="inline text-muted">{model.engine === "whisper" ? "whisper.cpp" : "Shenava (ONNX)"}</dd>
+          {(ranked || language) && (
+            <div className="mt-2 space-y-1">
+              {language && <AccuracyLine score={ranked?.score ?? null} language={language} />}
+              <EstimateLine estimate={ranked?.estimate ?? null} />
             </div>
-            <div>
-              <dt className="inline">License: </dt>
-              <dd className="inline text-muted">{model.license}</dd>
-            </div>
-            <div>
-              <dt className="inline">Download: </dt>
-              <dd className="inline text-muted">{formatBytes(model.downloadBytes)}</dd>
-            </div>
-            <div>
-              <dt className="inline">On disk: </dt>
-              <dd className="inline text-muted">{formatBytes(model.diskBytes)}</dd>
-            </div>
-            {model.homepage && (
-              <button
-                type="button"
-                onClick={() => openExternal(model.homepage).catch((e) => toast.error("Couldn't open the link", e))}
-                className="inline-flex items-center gap-1 text-accent hover:underline"
-              >
-                Model page <ExternalLink className="size-3" />
-              </button>
-            )}
-          </dl>
+          )}
+          {/* Size, then specs and manual install folded away, for the few who need them. */}
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-faint">
+            <span>
+              {formatBytes(model.downloadBytes)} download
+              {model.diskBytes !== model.downloadBytes && <> · {formatBytes(model.diskBytes)} on disk</>}
+            </span>
+            <Disclosure open={detailsOpen} onToggle={() => setDetailsOpen((o) => !o)}>
+              {ready ? "Details" : "Details and manual install"}
+            </Disclosure>
+          </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {ready && (
@@ -153,6 +238,11 @@ export function ModelCard({ model, recommended }: { model: ModelInfo; recommende
               <span className="flex items-center gap-1 text-[12.5px] font-medium text-ok">
                 <CheckCircle2 className="size-4" /> Installed
               </span>
+              {!isDefault && onMakeDefault && (
+                <Button size="sm" icon={<Star className="size-3.5" />} onClick={onMakeDefault}>
+                  Use by default
+                </Button>
+              )}
               <Button size="sm" variant="danger-ghost" icon={<Trash2 className="size-3.5" />} onClick={() => setConfirmDelete(true)}>
                 Delete
               </Button>
@@ -164,7 +254,8 @@ export function ModelCard({ model, recommended }: { model: ModelInfo; recommende
             </Button>
           )}
           {!ready && !installing && (
-            <Button variant="primary" icon={<Download className="size-3.5" />} onClick={() => void install(model.id)}>
+            // one filled Install on the page: the recommended model's (or a card shown on its own)
+            <Button variant={recommended || !ranked ? "primary" : "secondary"} icon={<Download className="size-3.5" />} onClick={() => void install(model.id)}>
               {model.status === "error" ? "Retry install" : "Install"}
             </Button>
           )}
@@ -190,24 +281,46 @@ export function ModelCard({ model, recommended }: { model: ModelInfo; recommende
         </div>
       )}
 
-      {!ready && (
-        <div className="mt-4 border-t border-line pt-3">
-          <button
-            type="button"
-            onClick={() => setManualOpen((o) => !o)}
-            aria-expanded={manualOpen}
-            className="flex items-center gap-1.5 text-[12.5px] font-medium text-muted hover:text-fg"
-          >
-            <ChevronDown className={clsx("size-3.5 transition-transform", manualOpen && "rotate-180")} />
-            Manual install — I downloaded the files myself
-          </button>
-          {manualOpen && (
-            <div className="mt-3">
-              <ManualInstall model={model} />
+      <div>
+          {detailsOpen && (
+            <div className="mt-3 space-y-2 border-t border-line pt-3">
+              <dl className="flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-faint">
+                <div>
+                  <dt className="inline">Engine: </dt>
+                  <dd className="inline text-muted">
+                    {model.engine === "whisper" ? "whisper.cpp (GPU or CPU)" : model.engine === "speakers" ? "sherpa-onnx speaker embeddings" : "ONNX (CPU)"}
+                  </dd>
+                </div>
+                {model.params && (
+                  <div>
+                    <dt className="inline">Size: </dt>
+                    <dd className="inline text-muted">{model.params} parameters</dd>
+                  </div>
+                )}
+                <div>
+                  <dt className="inline">License: </dt>
+                  <dd className="inline text-muted">{model.license}</dd>
+                </div>
+                {model.homepage && (
+                  <button
+                    type="button"
+                    onClick={() => openExternal(model.homepage).catch((e) => toast.error("Couldn't open the link", e))}
+                    className="inline-flex items-center gap-1 text-accent hover:underline"
+                  >
+                    Model page <ExternalLink className="size-3" />
+                  </button>
+                )}
+              </dl>
+              {model.licenseNote && <p className="text-[11.5px] leading-relaxed text-faint">{model.licenseNote}</p>}
             </div>
           )}
-        </div>
-      )}
+        {!ready && detailsOpen && (
+          <div className="mt-4">
+            <div className="eyebrow mb-1.5">Manual install — I downloaded the files myself</div>
+            <ManualInstall model={model} />
+          </div>
+        )}
+      </div>
 
       <ConfirmDialog
         open={confirmDelete}

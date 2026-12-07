@@ -3,6 +3,7 @@ import {
   citationHref,
   extractCitations,
   linkifyCitations,
+  readableCitations,
   parseCitationGroup,
   parseCiteHref,
 } from "./citations";
@@ -79,5 +80,23 @@ describe("parseCiteHref", () => {
 describe("extractCitations", () => {
   it("collects every citation in order", () => {
     expect(extractCitations("a [2] b [rec:z#3-4]").map((c) => c.start)).toEqual([2, 3]);
+  });
+});
+
+describe("readableCitations", () => {
+  it("swaps citation brackets for labels and keeps highlights on the same words", () => {
+    const text = "see [rec:abc#4] for hafez";
+    const start = text.indexOf("hafez");
+    const r = readableCitations(text, [[start, start + 5]], (c) => `(${c[0].recordingId})`);
+    expect(r.text).toBe("see (abc) for hafez");
+    const [a, b] = r.ranges[0];
+    expect(r.text.slice(a, b)).toBe("hafez");
+  });
+
+  it("drops highlights that fell inside a removed citation", () => {
+    const text = "x [12] y";
+    const r = readableCitations(text, [[3, 5]], () => "");
+    expect(r.text).toBe("x y");
+    expect(r.ranges).toEqual([]);
   });
 });

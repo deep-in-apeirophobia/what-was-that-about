@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
+import { DisclosureChevron } from "./ui/Disclosure";
 import {
   ArrowUp,
   AudioLines,
@@ -37,6 +38,7 @@ import {
 import { toast } from "../store/toasts";
 import { Button, IconButton } from "./ui/Button";
 import { ConfirmDialog, Dialog } from "./ui/Dialog";
+import { SpeakerScopePicker } from "./SpeakerScopePicker";
 import { Markdown } from "./ui/Markdown";
 import { Menu } from "./ui/Menu";
 import { Spinner, inputClass, textareaClass } from "./ui/misc";
@@ -173,9 +175,11 @@ function DraftChip({ d, onRemove }: { d: DraftAttachment; onRemove: () => void }
 
 // ------------------------------------------------------------------ messages
 
+const TOP_FADE = "linear-gradient(to bottom, transparent 0, black 32px)";
+
 function UserBubble({ content, attachments }: { content: string; attachments: ChatAttachment[] }) {
   return (
-    <div className="flex flex-col items-end gap-1.5">
+    <div data-user-message className="flex flex-col items-end gap-1.5">
       {attachments.length > 0 && (
         <div className="flex max-w-[90%] flex-wrap justify-end gap-1.5">
           {attachments.map((a) => (
@@ -213,7 +217,7 @@ function AssistantMessage({
   contextNote?: string | null;
 }) {
   return (
-    <div className="text-[13.5px]">
+    <div className="text-[13.5px]" title={!streaming && model ? `Answered by ${model}` : undefined}>
       {content ? (
         <Markdown content={content} onCite={onCite} renderCite={renderCite} className="font-fa" />
       ) : (
@@ -231,13 +235,8 @@ function AssistantMessage({
         </div>
       )}
       {streaming && content && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-accent align-middle" />}
-      {!streaming && (model || contextNote) && (
-        <div className="mt-1.5 text-[11px] text-faint">
-          {model}
-          {model && contextNote && " · "}
-          {contextNote}
-        </div>
-      )}
+      {/* The model id is developer detail: it's in the message's tooltip, not under every answer. */}
+      {!streaming && contextNote && <div className="mt-1.5 text-[11px] text-faint">{contextNote}</div>}
     </div>
   );
 }
@@ -502,6 +501,12 @@ function Composer({
 
   return (
     <div className="border-t border-line p-3">
+      <SpeakerScopePicker
+        recordingId={scope}
+        value={chat.speakerScope}
+        onChange={(v) => useChats.getState().setSpeakerScope(scope, v)}
+        className="mb-1.5"
+      />
       {chat.drafts.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1.5">
           {chat.drafts.map((d) => (
@@ -620,12 +625,23 @@ export function ChatPanel({
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
+    if (!el || !stickToBottom.current) return;
+    // Follow the newest exchange, but never scroll its question out of view: a long answer
+    // should be read from its first line.
+    const questions = el.querySelectorAll<HTMLElement>("[data-user-message]");
+    const lastQ = questions[questions.length - 1];
+    const bottom = el.scrollHeight - el.clientHeight;
+    const qTop = lastQ ? el.scrollTop + lastQ.getBoundingClientRect().top - el.getBoundingClientRect().top - 12 : bottom;
+    el.scrollTop = Math.min(bottom, qTop);
   }, [messages.length, streamText, pending, chat.activeId]);
 
+  // Prominent in an empty conversation; folded away once it has started.
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  useEffect(() => setSuggestionsOpen(false), [chat.activeId]);
   const showSuggestions = suggestions.length > 0 && !chat.pending && messages.length < 4 && !blocked && chat.drafts.length === 0;
   const ask = (q: string) => {
     stickToBottom.current = true;
+    setSuggestionsOpen(false);
     void useChats.getState().ask(scope, q);
   };
 
@@ -634,7 +650,10 @@ export function ChatPanel({
       <ThreadBar scope={scope} chat={chat} thread={thread} />
       <div
         ref={scrollRef}
-        className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4"
+        className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 pt-8 pb-4"
+        // Fade about one line under the conversation header; the top padding matches, so nothing
+        // looks faded until the conversation scrolls.
+        style={{ maskImage: TOP_FADE, WebkitMaskImage: TOP_FADE }}
         onScroll={(e) => {
           const el = e.currentTarget;
           stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -680,7 +699,19 @@ export function ChatPanel({
         )}
       </div>
 
-      {showSuggestions && (
+      {showSuggestions && messages.length > 0 && !suggestionsOpen && (
+        <div className="px-4 pb-2">
+          <button
+            type="button"
+            onClick={() => setSuggestionsOpen(true)}
+            className="flex items-center gap-1 text-[12px] font-medium text-muted transition-colors hover:text-fg"
+          >
+            <DisclosureChevron open={false} />
+            Suggested questions
+          </button>
+        </div>
+      )}
+      {showSuggestions && (messages.length === 0 || suggestionsOpen) && (
         <div className="flex flex-wrap gap-1.5 px-4 pb-2">
           {suggestions.slice(0, 4).map((s) => (
             <button

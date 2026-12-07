@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import {
   AlertCircle,
-  Crosshair,
+  
   Pause,
   Play,
   RotateCcw,
@@ -18,7 +18,7 @@ import { errorMessage } from "../../lib/errors";
 import { formatTime } from "../../lib/format";
 import { ASSET_NEEDS_BLOB, mediaUrl, playableUrl } from "../../lib/platform";
 import { nextSegmentTime, previousSegmentTime } from "../../lib/segments";
-import type { Chapter, Note, Recording, Segment, Waveform as WaveformData } from "../../lib/types";
+import type { Chapter, Note, Recording, Segment, Speaker, SpeakerTurn, Waveform as WaveformData } from "../../lib/types";
 import { RATES, usePlayer } from "../../store/player";
 import { IconButton } from "../ui/Button";
 import { Menu } from "../ui/Menu";
@@ -202,6 +202,8 @@ export function PlayerBar({
   waveformError,
   chapters,
   notes,
+  speakers,
+  turns,
 }: {
   recording: Recording;
   segments: readonly Segment[];
@@ -209,13 +211,14 @@ export function PlayerBar({
   waveformError: string | null;
   chapters: readonly Chapter[];
   notes: readonly Note[];
+  speakers: Speaker[];
+  turns: readonly SpeakerTurn[];
 }) {
   const { ref, el, source } = useAudioElement(recording);
   const playing = usePlayer((s) => s.playing);
   const duration = usePlayer((s) => s.duration);
   const rate = usePlayer((s) => s.rate);
-  const follow = usePlayer((s) => s.follow);
-  const { toggle, skip, seek, setRate, setFollow } = usePlayer.getState();
+  const { toggle, skip, seek, setRate } = usePlayer.getState();
   const total = duration || recording.durationSec || waveform?.durationSec || 0;
 
   const prevSentence = () => seek(previousSegmentTime(segments, usePlayer.getState().time));
@@ -229,7 +232,7 @@ export function PlayerBar({
       <audio ref={ref} src={source.url ?? undefined} preload="metadata" />
       <div className="relative min-h-[44px]">
         {waveform && el ? (
-          <Waveform media={el} data={waveform} chapters={chapters} notes={notes} />
+          <Waveform media={el} data={waveform} chapters={chapters} notes={notes} speakers={speakers} turns={turns} />
         ) : (
           <div className="flex h-[44px] items-center justify-center text-[12px] text-faint">
             {waveformError ? "Waveform unavailable" : recording.status === "needsDecode" ? "Waveform appears after decoding" : <Spinner className="size-3.5" />}
@@ -263,7 +266,7 @@ export function PlayerBar({
           <IconButton label="Back 5 seconds (←)" onClick={() => skip(-5)}>
             <RotateCcw className="size-4" />
           </IconButton>
-          <IconButton label={playing ? "Pause (Space)" : "Play (Space)"} onClick={toggle} variant="primary" size="lg" disabled={!source.url}>
+          <IconButton label={playing ? "Pause (Space)" : "Play (Space)"} onClick={toggle} variant="primary" size="lg" disabled={!source.url} data-player-keys>
             {playing ? <Pause className="size-4.5" fill="currentColor" /> : <Play className="size-4.5 translate-x-px" fill="currentColor" />}
           </IconButton>
           <IconButton label="Forward 5 seconds (→)" onClick={() => skip(5)}>
@@ -292,13 +295,6 @@ export function PlayerBar({
             )}
           />
           <VolumeControl />
-          <IconButton
-            label={follow ? "Follow along: on" : "Follow along: off"}
-            active={follow}
-            onClick={() => setFollow(!follow)}
-          >
-            <Crosshair className="size-4" />
-          </IconButton>
         </div>
       </div>
     </div>

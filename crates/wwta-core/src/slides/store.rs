@@ -50,9 +50,9 @@ fn insert_slide(conn: &Connection, s: &Slide) -> Result<()> {
 
 impl Db {
     fn slide_appearances(&self, slide_id: &str) -> Result<Vec<Appearance>> {
-        let mut st = self
-            .conn
-            .prepare("SELECT start, end FROM slide_appearances WHERE slide_id = ?1 ORDER BY start")?;
+        let mut st = self.conn.prepare(
+            "SELECT start, end FROM slide_appearances WHERE slide_id = ?1 ORDER BY start",
+        )?;
         let rows = st.query_map([slide_id], |r| {
             Ok(Appearance {
                 start: r.get(0)?,
@@ -184,7 +184,8 @@ impl Db {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        self.conn.execute("DELETE FROM slides WHERE id = ?1", [id])?;
+        self.conn
+            .execute("DELETE FROM slides WHERE id = ?1", [id])?;
         if let Some((_, rid)) = &found {
             self.renumber_slides(rid)?;
         }
@@ -214,6 +215,7 @@ mod tests {
             has_analysis: false,
             tags: vec![],
             blurb: None,
+            language: None,
         })
         .unwrap();
     }
@@ -229,7 +231,10 @@ mod tests {
             hash: "ff".into(),
             origin: origin.into(),
             hidden: false,
-            appearances: apps.iter().map(|&(start, end)| Appearance { start, end }).collect(),
+            appearances: apps
+                .iter()
+                .map(|&(start, end)| Appearance { start, end })
+                .collect(),
             created_at: now_iso(),
         }
     }
@@ -240,15 +245,32 @@ mod tests {
         rec(&db);
         let scan = SlideScan {
             recording_id: "r".into(),
-            crop: Some(Crop { x: 0.0, y: 0.1, w: 0.8, h: 0.8 }),
+            crop: Some(Crop {
+                x: 0.0,
+                y: 0.1,
+                w: 0.8,
+                h: 0.8,
+            }),
             source: "video".into(),
             frames: 100,
             created_at: now_iso(),
         };
-        db.replace_detected_slides(&scan, &[slide("a", "detected", &[(50.0, 60.0)]), slide("b", "detected", &[(0.0, 10.0), (70.0, 80.0)])])
+        db.replace_detected_slides(
+            &scan,
+            &[
+                slide("a", "detected", &[(50.0, 60.0)]),
+                slide("b", "detected", &[(0.0, 10.0), (70.0, 80.0)]),
+            ],
+        )
+        .unwrap();
+        db.add_slide(&slide("m", "manual", &[(20.0, 30.0)]))
             .unwrap();
-        db.add_slide(&slide("m", "manual", &[(20.0, 30.0)])).unwrap();
-        let ids: Vec<_> = db.slides("r").unwrap().iter().map(|s| (s.id.clone(), s.idx)).collect();
+        let ids: Vec<_> = db
+            .slides("r")
+            .unwrap()
+            .iter()
+            .map(|s| (s.id.clone(), s.idx))
+            .collect();
         assert_eq!(ids, vec![("b".into(), 0), ("m".into(), 1), ("a".into(), 2)]);
         assert_eq!(db.slide("b").unwrap().appearances.len(), 2);
         assert_eq!(db.slide_scan("r").unwrap().unwrap().crop, scan.crop);
@@ -257,7 +279,12 @@ mod tests {
             .replace_detected_slides(&scan, &[slide("c", "detected", &[(40.0, 45.0)])])
             .unwrap();
         assert_eq!(removed.len(), 2);
-        let ids: Vec<_> = db.slides("r").unwrap().iter().map(|s| s.id.clone()).collect();
+        let ids: Vec<_> = db
+            .slides("r")
+            .unwrap()
+            .iter()
+            .map(|s| s.id.clone())
+            .collect();
         assert_eq!(ids, vec!["m", "c"]);
 
         assert!(db.set_slide_hidden("c", true).unwrap().hidden);

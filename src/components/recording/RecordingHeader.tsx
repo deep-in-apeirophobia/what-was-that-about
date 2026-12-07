@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Download, Ellipsis, Sparkles, Trash2, Undo2, X } from "lucide-react";
+import { ChevronLeft, Download, Ellipsis, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatDate, formatDuration, pluralize } from "../../lib/format";
 import { fileName, mayHaveVideo } from "../../lib/platform";
-import type { ExportFormat, RecordingDetail } from "../../lib/types";
+import type { RecordingDetail } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { useLibrary } from "../../store/library";
 import { useModels } from "../../store/models";
@@ -13,18 +13,12 @@ import { hasApiKey, useSettings } from "../../store/settings";
 import { attempt, toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
 import { ConfirmDialog } from "../ui/Dialog";
-import { Menu } from "../ui/Menu";
+import { Menu, type MenuItem } from "../ui/Menu";
 import { StatusBadge, isRunning } from "../RecordingStatus";
-import { analyzeRecording, cancelTranscription, enableSemanticSearch, exportTranscript, revertTranscriptFixes } from "./actions";
-import { TranscribeButton } from "./TranscribeControls";
-
-const EXPORTS: { format: ExportFormat; label: string; hint: string }[] = [
-  { format: "txt", label: "Plain text", hint: ".txt" },
-  { format: "md", label: "Markdown with chapters", hint: ".md" },
-  { format: "srt", label: "Subtitles (SRT)", hint: ".srt" },
-  { format: "vtt", label: "Subtitles (WebVTT)", hint: ".vtt" },
-  { format: "json", label: "JSON with word timings", hint: ".json" },
-];
+import { cancelTranscription, enableSemanticSearch, revertTranscriptFixes, startTranscription } from "./actions";
+import { AnalyzeButton } from "./AnalyzeButton";
+import { ExportDialog } from "./ExportDialog";
+import { TranscribeButton, readyModels } from "./TranscribeControls";
 
 function EditableTitle({ id, title }: { id: string; title: string }) {
   const [editing, setEditing] = useState(false);
@@ -89,24 +83,35 @@ function EditableTitle({ id, title }: { id: string; title: string }) {
 }
 
 export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
-  const { recording, analysis } = detail;
+  const { recording } = detail;
   const navigate = useApp((s) => s.navigate);
   const progress = useLibrary((s) => s.progress[recording.id]);
   const fixing = useLibrary((s) => !!s.fixing[recording.id]);
   const models = useModels((s) => s.models);
   const settings = useSettings((s) => s.settings);
-  const [analyzing, setAnalyzing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const fixedCount = detail.segments.filter((s) => s.originalText != null).length;
   const running = isRunning(recording);
   const ready = recording.status === "ready" && detail.segments.length > 0;
+  // a video's slides can be exported before (or without) a transcript
   const video = mayHaveVideo(recording.sourcePath);
-  const slideCount = useSlides((s) => s.info[recording.id]?.slides.length ?? 0);
+  const slidesExport = useSlides((s) => s.exportFor === recording.id);
   const keyOk = hasApiKey(settings);
   const modelName = recording.modelId ? (models.find((m) => m.id === recording.modelId)?.name ?? recording.modelId) : null;
+
+  const installed = readyModels(models);
+  const retranscribeItems: MenuItem[] = installed.length
+    ? installed.map((m) => ({
+        key: `retranscribe-${m.id}`,
+        label: installed.length > 1 ? `Re-transcribe with ${m.name}` : "Re-transcribe",
+        icon: <RefreshCw />,
+        onSelect: () => void startTranscription(recording.id, m.id),
+      }))
+    : [{ key: "retranscribe", label: "Re-transcribe (install a speech model)…", icon: <RefreshCw />, onSelect: () => navigate({ name: "models" }) }];
 
   const onDelete = async () => {
     setDeleting(true);
@@ -125,37 +130,20 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
 
   return (
     <header className="shrink-0 border-b border-line px-5 pt-3 pb-3">
-      <nav aria-label="Breadcrumb" className="mb-1 flex items-center gap-1 text-[12px] text-faint">
-        <button type="button" onClick={() => navigate({ name: "library" })} className="hover:text-fg">
+      {/* The recording has one name (its title); the source file is in the title's tooltip. */}
+      <nav aria-label="Breadcrumb" className="mb-1 flex items-center text-[12px] text-faint">
+        <button type="button" onClick={() => navigate({ name: "library" })} className="flex items-center gap-1 hover:text-fg">
+          <ChevronLeft className="size-3" />
           Library
         </button>
-        <ChevronRight className="size-3" />
-        <span className="truncate" title={recording.sourcePath}>
-          {fileName(recording.sourcePath)}
-        </span>
       </nav>
       <div className="flex items-center gap-3">
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col" title={`File: ${fileName(recording.sourcePath)}`}>
           <EditableTitle id={recording.id} title={recording.title} />
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
             <span className="tabular-nums">{formatDuration(recording.durationSec)}</span>
             <span className="text-faint">·</span>
             <span>{formatDate(recording.createdAt)}</span>
-            {modelName && (
-              <>
-                <span className="text-faint">·</span>
-                <span title="Speech model used">{modelName}</span>
-              </>
-            )}
-            {analysis && (
-              <>
-                <span className="text-faint">·</span>
-                <span className="flex items-center gap-1" title="AI analysis">
-                  <Sparkles className="size-3 text-accent" />
-                  {analysis.model.split("/").pop()}
-                </span>
-              </>
-            )}
             <StatusBadge recording={recording} progress={progress} />
           </div>
         </div>
@@ -165,61 +153,22 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
             <Button icon={<X className="size-3.5" />} onClick={() => void cancelTranscription(recording.id)}>
               Cancel transcription
             </Button>
-          ) : recording.status !== "needsDecode" && recording.status !== "new" ? (
+          ) : recording.status === "error" ? (
+            // Re-transcribing a finished recording lives in the "⋯" menu; a failed one gets a retry here.
             <TranscribeButton recording={recording} />
           ) : null}
-          {ready && (
-            <Button
-              variant={analysis ? "secondary" : "primary"}
-              icon={<Sparkles className="size-3.5" />}
-              loading={analyzing}
-              disabled={!keyOk}
-              title={keyOk ? "Summary, chapters and topics" : "Add an OpenRouter key in Settings first"}
-              onClick={async () => {
-                setAnalyzing(true);
-                await analyzeRecording(recording.id);
-                setAnalyzing(false);
-              }}
-            >
-              {analysis ? "Re-analyze" : "Analyze with AI"}
-            </Button>
-          )}
+          {/* Once analyzed, "Re-analyze" lives on the Summary tab. */}
+          {ready && keyOk && !detail.analysis && <AnalyzeButton detail={detail} />}
+          <Button icon={<Download className="size-3.5" />} disabled={!ready && !video} onClick={() => setExporting(true)}>
+            Export
+          </Button>
           <Menu
             align="end"
             items={[
-              { heading: "Export transcript" },
-              ...EXPORTS.map((e) => ({
-                key: e.format,
-                label: e.label,
-                hint: e.hint,
-                disabled: !ready,
-                onSelect: () => void exportTranscript(recording, e.format),
-              })),
-              ...(video
-                ? [
-                    "separator" as const,
-                    { heading: "Export slides" },
-                    {
-                      key: "slides",
-                      label: slideCount ? "PDF, images or Markdown…" : "Find slides in the video…",
-                      hint: slideCount ? pluralize(slideCount, "slide") : undefined,
-                      onSelect: () => {
-                        if (slideCount) useSlides.getState().openExport(recording.id);
-                        else useRecording.getState().setTab("slides");
-                      },
-                    },
-                  ]
+              // which speech model made the transcript matters only when choosing another
+              ...(recording.status === "ready"
+                ? [...(modelName ? [{ heading: `Transcribed with ${modelName}` }] : []), ...retranscribeItems, "separator" as const]
                 : []),
-            ]}
-            trigger={(p) => (
-              <Button {...p} icon={<Download className="size-3.5" />} disabled={!ready && !video}>
-                Export
-              </Button>
-            )}
-          />
-          <Menu
-            align="end"
-            items={[
               {
                 key: "semantic",
                 label: detail.embeddingsIndexed ? "Semantic search enabled" : "Enable semantic search",
@@ -251,6 +200,17 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
           />
         </div>
       </div>
+      {(ready || video) && (
+        <ExportDialog
+          detail={detail}
+          open={exporting || slidesExport}
+          slidesFirst={slidesExport}
+          onClose={() => {
+            setExporting(false);
+            useSlides.getState().closeExport();
+          }}
+        />
+      )}
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this recording?"

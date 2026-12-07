@@ -618,7 +618,10 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let voice = vec!["cameraVoip_1_3.flv".to_string(), "x/cameraVoip_2_5.flv".to_string()];
+        let voice = vec![
+            "cameraVoip_1_3.flv".to_string(),
+            "x/cameraVoip_2_5.flv".to_string(),
+        ];
         let shares = place_shares(
             &starts,
             &voice,
@@ -627,8 +630,20 @@ mod tests {
                 ("screenshare_9_9.flv".into(), PathBuf::from("/s/a.flv")),
             ],
         );
-        assert_eq!(shares[0], ScreenShare { file: "/s/a.flv".into(), offset: 0.0 });
-        assert_eq!(shares[1], ScreenShare { file: "/s/b.flv".into(), offset: 60.0 });
+        assert_eq!(
+            shares[0],
+            ScreenShare {
+                file: "/s/a.flv".into(),
+                offset: 0.0
+            }
+        );
+        assert_eq!(
+            shares[1],
+            ScreenShare {
+                file: "/s/b.flv".into(),
+                offset: 60.0
+            }
+        );
     }
 
     #[test]

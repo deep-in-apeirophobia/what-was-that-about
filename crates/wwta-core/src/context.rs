@@ -23,17 +23,20 @@ pub const MAX_SECTION_TOKENS: usize = 12_000;
 pub const SECTIONS_PER_GROUP: usize = 6;
 
 /// Rough token count, erring high. Persian/Arabic script costs about one token per
-/// 1.5–2 characters in current tokenizers; Latin text, digits and brackets one per 3–4.
+/// 1.5–2 characters in current tokenizers; Latin text, digits and brackets one per 3–4;
+/// Chinese and Japanese characters about one each.
 pub fn estimate_tokens(s: &str) -> usize {
-    let (mut ascii, mut other) = (0usize, 0usize);
+    let (mut ascii, mut cjk, mut other) = (0usize, 0usize, 0usize);
     for c in s.chars() {
         if c.is_ascii() {
             ascii += 1;
+        } else if crate::text::is_unspaced(c) {
+            cjk += 1;
         } else {
             other += 1;
         }
     }
-    ascii.div_ceil(3) + (other * 2).div_ceil(3)
+    ascii.div_ceil(3) + cjk + (other * 2).div_ceil(3)
 }
 
 /// Tokens available for the prompt once `answer_tokens` are reserved for the reply, with a
@@ -163,6 +166,13 @@ pub fn clip_middle(s: &str, max_tokens: usize) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn cjk_costs_a_token_per_character() {
+        assert_eq!(estimate_tokens("今天天气很好"), 6);
+        assert_eq!(estimate_tokens("abcdef"), 2);
+        assert_eq!(estimate_tokens("سلام"), 3);
+    }
+
     fn seg(id: u32, start: f64, text: &str) -> Segment {
         Segment {
             id,
@@ -171,6 +181,7 @@ mod tests {
             text: text.into(),
             words: vec![],
             original_text: None,
+            speaker: None,
         }
     }
 
