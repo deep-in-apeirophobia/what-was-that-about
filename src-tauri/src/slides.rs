@@ -391,11 +391,8 @@ pub async fn add_slide_at(app: AppHandle, id: String, time: f64) -> CmdResult<Sl
         grabbed.map_err(anyhow_err)?;
         let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
         let (width, height) = slides::jpeg_size(&bytes).unwrap_or((0, 0));
-        let end = existing
-            .iter()
-            .flat_map(|s| s.appearances.iter().map(|a| a.start))
-            .filter(|&s| s > time + 0.5)
-            .fold(rec.duration_sec.unwrap_or(time + 30.0), f64::min);
+        // until the next slide comes up (the store ends it there), or the recording ends
+        let end = rec.duration_sec.unwrap_or(time + 30.0);
         let slide = Slide {
             id: slide_id,
             recording_id: id.clone(),

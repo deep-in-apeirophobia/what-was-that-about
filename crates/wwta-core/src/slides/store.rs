@@ -22,13 +22,20 @@ fn slide_from_row(r: &Row) -> rusqlite::Result<Slide> {
     })
 }
 
-/// End any of the recording's slide appearances that span `t` at `t` (a slide added there
-/// takes over).
-fn cut_at(conn: &Connection, recording_id: &str, t: f64) -> Result<()> {
+/// One slide on screen at a time: every appearance of the recording ends no later than the
+/// next one starts (whichever slide that is), so nothing said is counted under two slides.
+/// Detected slides never overlap; this settles slides the user added among them, after an
+/// addition or a rescan. Appearances that start together (a slide captured again at the
+/// moment it came up) are left alone.
+fn end_at_next_start(conn: &Connection, recording_id: &str) -> Result<()> {
     conn.execute(
-        "UPDATE slide_appearances SET \"end\" = ?2 \
-         WHERE recording_id = ?1 AND start < ?2 AND \"end\" > ?2",
-        params![recording_id, t],
+        "UPDATE slide_appearances AS a SET \"end\" = ( \
+             SELECT MIN(b.start) FROM slide_appearances b \
+             WHERE b.recording_id = a.recording_id AND b.start > a.start) \
+         WHERE a.recording_id = ?1 AND \"end\" > ( \
+             SELECT MIN(b.start) FROM slide_appearances b \
+             WHERE b.recording_id = a.recording_id AND b.start > a.start)",
+        [recording_id],
     )?;
     Ok(())
 }
@@ -120,20 +127,8 @@ impl Db {
         for s in slides {
             insert_slide(&tx, s)?;
         }
-        // slides the user added keep cutting short the detected ones they replaced
-        let manual_starts: Vec<f64> = {
-            let mut st = tx.prepare(
-                "SELECT a.start FROM slide_appearances a JOIN slides s ON s.id = a.slide_id \
-                 WHERE s.recording_id = ?1 AND s.origin = 'manual'",
-            )?;
-            let v = st
-                .query_map([rid], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            v
-        };
-        for t in manual_starts {
-            cut_at(&tx, rid, t)?;
-        }
+        // slides the user added and the newly detected ones take turns again
+        end_at_next_start(&tx, rid)?;
         tx.commit()?;
         self.renumber_slides(rid)?;
         let kept: std::collections::HashSet<String> =
@@ -184,13 +179,11 @@ impl Db {
             .optional()?)
     }
 
-    /// Add a slide the user captured. A slide that was on screen when it starts is cut short
-    /// there, so no two slides are up at once and nothing said is counted twice.
+    /// Add a slide the user captured. It takes over from the slide that was on screen when it
+    /// starts, and gives way to the next one (see [`end_at_next_start`]).
     pub fn add_slide(&self, s: &Slide) -> Result<Slide> {
-        if let Some(start) = s.appearances.iter().map(|a| a.start).reduce(f64::min) {
-            cut_at(&self.conn, &s.recording_id, start)?;
-        }
         insert_slide(&self.conn, s)?;
+        end_at_next_start(&self.conn, &s.recording_id)?;
         self.renumber_slides(&s.recording_id)?;
         self.slide(&s.id)
     }
@@ -320,6 +313,24 @@ mod tests {
         // the manual slide at 20 s still cuts short the detected one it replaced
         let c = db.slide("c").unwrap().appearances;
         assert_eq!((c[0].start, c[0].end), (15.0, 20.0));
+        // and a slide the rescan found inside the manual one's time ends it
+        db.replace_detected_slides(
+            &scan,
+            &[
+                slide("c", "detected", &[(15.0, 25.0)]),
+                slide("d", "detected", &[(25.0, 40.0)]),
+            ],
+        )
+        .unwrap();
+        let m = db.slide("m").unwrap().appearances;
+        assert_eq!((m[0].start, m[0].end), (20.0, 25.0));
+        db.delete_slide("d").unwrap();
+        // a capture just before the next slide gives way to it
+        db.add_slide(&slide("m3", "manual", &[(14.8, 30.0)]))
+            .unwrap();
+        let m3 = db.slide("m3").unwrap().appearances;
+        assert_eq!((m3[0].start, m3[0].end), (14.8, 15.0));
+        db.delete_slide("m3").unwrap();
         let ids: Vec<_> = db
             .slides("r")
             .unwrap()
