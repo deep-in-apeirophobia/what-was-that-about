@@ -121,7 +121,7 @@ pub fn scan(
     for (si, src) in sources.iter().enumerate() {
         let mut frames: Vec<Frame> = Vec::new();
         let mut last_t = 0.0;
-        ff.sample_gray(
+        let failed = ff.sample_gray(
             &src.file,
             params.interval,
             crop,
@@ -137,6 +137,18 @@ pub fn scan(
                 progress((((done_before + t) / total) as f32).min(0.99));
             },
         )?;
+        // stopping near the end is a damaged tail and fine; stopping well before the video's
+        // length would pass a part of it off as the whole (and replace slides found before)
+        if let Some(err) = failed {
+            let length = ff.probe(&src.file).ok().and_then(|i| i.duration);
+            if let Some(length) = length.filter(|&d| last_t + 2.0 * params.interval + 10.0 < d) {
+                bail!(
+                    "ffmpeg stopped reading the video at {} of {}: {err}",
+                    crate::text::fmt_time(last_t),
+                    crate::text::fmt_time(length)
+                );
+            }
+        }
         done_before += last_t;
         frames_seen += frames.len() as u32;
         for mut f in detect::detect(&frames, params) {

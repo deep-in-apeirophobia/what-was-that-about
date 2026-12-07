@@ -229,7 +229,7 @@ impl Ffmpeg {
         h: usize,
         cancel: &AtomicBool,
         mut on_frame: impl FnMut(f64, &[u8]),
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         let mut vf = Vec::new();
         if let Some(c) = crop_filter(crop) {
             vf.push(c);
@@ -279,7 +279,9 @@ impl Ffmpeg {
         if !status.success() && n == 0 {
             bail!("ffmpeg failed: {}", tail.trim());
         }
-        Ok(())
+        // ffmpeg gave up after some frames (often the damaged end of an interrupted recording):
+        // the caller decides whether that's the end of the video
+        Ok((!status.success()).then(|| tail.trim().to_string()))
     }
 
     /// Save the frame at `time` (seconds) as a JPEG at most `max_width` wide.
