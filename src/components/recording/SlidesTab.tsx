@@ -21,6 +21,7 @@ import { usePlayer } from "../../store/player";
 import { useRecording } from "../../store/recording";
 import { slideAt, useSlides } from "../../store/slides";
 import { attempt, toast } from "../../store/toasts";
+import { Banner } from "../ui/Banner";
 import { Button, IconButton } from "../ui/Button";
 import { Menu } from "../ui/Menu";
 import { EmptyState, ProgressBar, Spinner, Switch, timePillClass } from "../ui/misc";
@@ -87,6 +88,13 @@ function FfmpegMissing() {
   );
 }
 
+async function locateMovedFile(recordingId: string, title: string): Promise<void> {
+  const p = await pickMovedFile(title);
+  if (!p) return;
+  const rec = await attempt("Couldn't use that file", () => api.relinkSource(recordingId, p));
+  if (rec) await useSlides.getState().load(recordingId);
+}
+
 function SourceMissing({ recordingId }: { recordingId: string }) {
   const title = useRecording((s) => s.detail?.recording.title ?? "");
   return (
@@ -94,22 +102,48 @@ function SourceMissing({ recordingId }: { recordingId: string }) {
       icon={<FolderSearch />}
       title="The video file has moved"
       action={
-        <Button
-          variant="primary"
-          icon={<FolderSearch className="size-3.5" />}
-          onClick={async () => {
-            const p = await pickMovedFile(title);
-            if (!p) return;
-            const rec = await attempt("Couldn't use that file", () => api.relinkSource(recordingId, p));
-            if (rec) await useSlides.getState().load(recordingId);
-          }}
-        >
+        <Button variant="primary" icon={<FolderSearch className="size-3.5" />} onClick={() => void locateMovedFile(recordingId, title)}>
           Locate the file…
         </Button>
       }
     >
       This recording wasn't copied into the library, and the original isn't where it was imported from.
     </EmptyState>
+  );
+}
+
+/** Over slides already found, when new ones can't be: ffmpeg is gone, or the video moved. */
+function CantReadVideo({ recordingId, missing }: { recordingId: string; missing: "ffmpeg" | "source" }) {
+  const title = useRecording((s) => s.detail?.recording.title ?? "");
+  const loading = useSlides((s) => s.toolLoading);
+  return missing === "source" ? (
+    <Banner
+      tone="warn"
+      icon={<FolderSearch />}
+      title="The video file has moved."
+      className="m-3 mb-0"
+      action={
+        <Button size="sm" onClick={() => void locateMovedFile(recordingId, title)}>
+          Locate…
+        </Button>
+      }
+    >
+      These slides stay; finding or adding more needs it.
+    </Banner>
+  ) : (
+    <Banner
+      tone="warn"
+      icon={<Presentation />}
+      title="ffmpeg wasn't found."
+      className="m-3 mb-0"
+      action={
+        <Button size="sm" loading={loading} onClick={() => void useSlides.getState().loadTool()}>
+          Check again
+        </Button>
+      }
+    >
+      These slides stay; finding or adding more needs it.
+    </Banner>
   );
 }
 
@@ -347,9 +381,10 @@ export function SlidesTab() {
       </div>
     );
   }
-  if (!tool.ffmpeg) return <FfmpegMissing />;
-  if (info.sourceMissing) return <SourceMissing recordingId={recordingId} />;
-  if (rescan || (!info.scan && info.slides.length === 0)) {
+  // slides already found stay usable without ffmpeg or the video; finding more needs both
+  const cantRead = !tool.ffmpeg ? "ffmpeg" : info.sourceMissing ? "source" : null;
+  if (cantRead && !info.slides.length) return cantRead === "ffmpeg" ? <FfmpegMissing /> : <SourceMissing recordingId={recordingId} />;
+  if (!cantRead && (rescan || (!info.scan && info.slides.length === 0))) {
     return <ScanSetup recordingId={recordingId} initialCrop={info.scan?.crop ?? null} onCancel={rescan ? () => setRescan(false) : undefined} />;
   }
 
@@ -370,6 +405,7 @@ export function SlidesTab() {
             variant="ghost"
             icon={<Camera className="size-3.5" />}
             loading={adding}
+            disabled={!!cantRead}
             title="Add the frame at the playhead as a slide"
             onClick={async () => {
               setAdding(true);
@@ -386,7 +422,7 @@ export function SlidesTab() {
           <Menu
             align="end"
             items={[
-              { key: "rescan", label: "Find slides again…", icon: <RefreshCw />, onSelect: () => setRescan(true) },
+              { key: "rescan", label: "Find slides again…", icon: <RefreshCw />, disabled: !!cantRead, onSelect: () => setRescan(true) },
               {
                 key: "hidden",
                 label: showHidden ? "Don't show hidden slides" : `Show hidden slides (${hiddenCount})`,
@@ -399,6 +435,7 @@ export function SlidesTab() {
           />
         </div>
       </div>
+      {cantRead && <CantReadVideo recordingId={recordingId} missing={cantRead} />}
       {visible.length === 0 ? (
         <EmptyState icon={<Presentation />} title="No slides found">
           Nothing stayed on screen long enough. Try choosing the part of the screen with the slides (Find slides again), or add
