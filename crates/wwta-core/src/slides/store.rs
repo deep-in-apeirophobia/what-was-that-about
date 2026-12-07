@@ -230,6 +230,8 @@ impl Db {
         self.conn
             .execute("DELETE FROM slides WHERE id = ?1", [id])?;
         if let Some((_, rid, _)) = &found {
+            // ...but never past the next slide (one that starts where the capture did)
+            end_at_next_start(&self.conn, rid)?;
             self.renumber_slides(rid)?;
         }
         Ok(found.map(|f| f.0))
@@ -362,6 +364,11 @@ mod tests {
             .unwrap();
         assert_eq!(db.slide("c").unwrap().appearances[0].end, 18.0);
         db.delete_slide("m4").unwrap();
+        assert_eq!(db.slide("c").unwrap().appearances[0].end, 20.0);
+        // ...but not past a slide that starts where the capture did
+        db.add_slide(&slide("m5", "manual", &[(20.0, 100.0)]))
+            .unwrap();
+        db.delete_slide("m5").unwrap();
         assert_eq!(db.slide("c").unwrap().appearances[0].end, 20.0);
         // a capture just before the next slide gives way to it
         db.add_slide(&slide("m3", "manual", &[(14.8, 30.0)]))
