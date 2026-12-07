@@ -147,6 +147,13 @@ export async function pickSavePath(baseName: string, format: ExportFormat): Prom
 
 const VIDEO_EXTENSIONS = ["mp4", "m4v", "mkv", "mov", "webm", "avi", "wmv", "flv", "f4v", "ts", "mts", "m2ts", "3gp", "zip"];
 
+/** Is this a video file the player can show (not an Adobe Connect archive, whose screen shares
+ *  are separate streams)? */
+export function isVideoFile(path: string | null | undefined): boolean {
+  const ext = path && /\.([a-z0-9]+)$/i.exec(fileName(path))?.[1]?.toLowerCase();
+  return !!ext && ext !== "zip" && VIDEO_EXTENSIONS.includes(ext);
+}
+
 /** Could this recording have video (and so slides)? Adobe Connect archives (ZIP or an
  *  extracted folder, which has no extension) count: their screen shares are video. */
 export function mayHaveVideo(sourcePath: string | null | undefined): boolean {

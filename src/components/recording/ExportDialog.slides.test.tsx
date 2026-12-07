@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { RecordingDetail, Slide } from "../../lib/types";
 
 const exportSlides = vi.fn((..._args: unknown[]) => Promise.resolve());
+const previewExport = vi.fn((..._args: unknown[]) => new Promise(() => {}));
 vi.mock("../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/api")>()),
   api: {
-    previewExport: vi.fn(() => new Promise(() => {})),
+    previewExport: (...args: unknown[]) => previewExport(...args),
     pdfUnsupported: vi.fn(() => Promise.resolve(null)),
     exportSlides: (...args: unknown[]) => exportSlides(...args),
   },
@@ -82,6 +83,39 @@ describe("slide export", () => {
     expect(screen.getByRole("radio", { name: /^Slides PDF/ }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("radio", { name: /^Word/ })).toHaveProperty("disabled", true);
     expect(screen.getByText("No slides yet")).toBeTruthy();
+  });
+});
+
+describe("transcript options", () => {
+  it("sit above the preview, with Slides for a video's documents", async () => {
+    useSlides.setState({ info: { r1: { scan: null, slides: SLIDES, running: false, sourceMissing: false } } });
+    render(<ExportDialog detail={detail("/x/talk.mp4")} open onClose={() => {}} />);
+    const chip = (name: RegExp) => within(screen.getByRole("group", { name: "Include" })).queryByRole("checkbox", { name });
+    expect(chip(/^Slides$/)?.getAttribute("aria-checked")).toBe("true");
+    await vi.waitFor(() => expect(previewExport).toHaveBeenCalled());
+    expect(previewExport.mock.calls.at(-1)?.[2]).toMatchObject({ slides: true });
+
+    fireEvent.click(chip(/^Slides$/)!);
+    expect(chip(/^Slides$/)?.getAttribute("aria-checked")).toBe("false");
+
+    // subtitles carry neither slides nor a timestamps choice
+    fireEvent.click(screen.getByRole("radio", { name: /^SRT/ }));
+    expect(chip(/^Slides/)).toBeNull();
+    expect(chip(/^Timestamps/)).toBeNull();
+    expect(chip(/^Speaker names/)?.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("says to find slides first when the video has none", () => {
+    useSlides.setState({ info: { r1: { scan: null, slides: [], running: false, sourceMissing: false } } });
+    render(<ExportDialog detail={detail("/x/talk.mp4")} open onClose={() => {}} />);
+    const chip = within(screen.getByRole("group", { name: "Include" })).getByRole("checkbox", { name: /^Slides/ });
+    expect(chip.getAttribute("title")).toBe("Find slides first");
+    expect(chip.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("has no Slides option without a video", () => {
+    render(<ExportDialog detail={detail("/x/memo.m4a")} open onClose={() => {}} />);
+    expect(within(screen.getByRole("group", { name: "Include" })).queryByRole("checkbox", { name: /^Slides/ })).toBeNull();
   });
 });
 

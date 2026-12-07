@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import {
   AlertCircle,
-  
+
   Pause,
   Play,
   RotateCcw,
   RotateCw,
   SkipBack,
   SkipForward,
+  Video,
+  VideoOff,
   Volume1,
   Volume2,
   VolumeX,
@@ -16,21 +18,23 @@ import {
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
 import { formatTime } from "../../lib/format";
-import { ASSET_NEEDS_BLOB, mediaUrl, playableUrl } from "../../lib/platform";
+import { ASSET_NEEDS_BLOB, isVideoFile, mediaUrl, playableUrl } from "../../lib/platform";
 import { nextSegmentTime, previousSegmentTime } from "../../lib/segments";
 import type { Chapter, Note, Recording, Segment, Speaker, SpeakerTurn, Waveform as WaveformData } from "../../lib/types";
 import { RATES, usePlayer } from "../../store/player";
 import { IconButton } from "../ui/Button";
 import { Menu } from "../ui/Menu";
 import { Spinner } from "../ui/misc";
+import { VideoWindow, useVideoWindow } from "./VideoWindow";
 import { Waveform } from "./Waveform";
 
 type Source = { url: string | null; kind: "original" | "fallback"; error: string | null; preparing: boolean };
 
-/** Owns the single <audio> element and keeps the player store in sync with it. */
-function useAudioElement(recording: Recording) {
-  const ref = useRef<HTMLAudioElement>(null);
-  const [el, setEl] = useState<HTMLAudioElement | null>(null);
+/** Owns the single media element (<audio>, or <video> for a video) and keeps the player store
+ *  in sync with it. */
+function useMediaElement(recording: Recording) {
+  const ref = useRef<HTMLMediaElement | null>(null);
+  const [el, setEl] = useState<HTMLMediaElement | null>(null);
   const [source, setSource] = useState<Source>(() => ({
     url: ASSET_NEEDS_BLOB ? null : mediaUrl(recording.audioPath),
     kind: "original",
@@ -214,7 +218,10 @@ export function PlayerBar({
   speakers: Speaker[];
   turns: readonly SpeakerTurn[];
 }) {
-  const { ref, el, source } = useAudioElement(recording);
+  const { ref, el, source } = useMediaElement(recording);
+  // a video file plays in the floating window; its fallback (a WAV) has sound only
+  const video = isVideoFile(recording.sourcePath);
+  const videoHidden = useVideoWindow((s) => s.hidden);
   const playing = usePlayer((s) => s.playing);
   const duration = usePlayer((s) => s.duration);
   const rate = usePlayer((s) => s.rate);
@@ -229,7 +236,11 @@ export function PlayerBar({
 
   return (
     <div className="shrink-0 border-t border-line bg-surface px-5 pt-2.5 pb-3">
-      <audio ref={ref} src={source.url ?? undefined} preload="metadata" />
+      {video ? (
+        <VideoWindow ref={ref as React.RefObject<HTMLVideoElement>} src={source.url ?? undefined} title={recording.title} />
+      ) : (
+        <audio ref={ref as React.RefObject<HTMLAudioElement>} src={source.url ?? undefined} preload="metadata" />
+      )}
       <div className="relative min-h-[44px]">
         {waveform && el ? (
           <Waveform media={el} data={waveform} chapters={chapters} notes={notes} speakers={speakers} turns={turns} />
@@ -278,6 +289,15 @@ export function PlayerBar({
         </div>
 
         <div className="flex flex-1 items-center justify-end gap-2">
+          {video && (
+            <IconButton
+              label={videoHidden ? "Show video" : "Hide video"}
+              aria-pressed={!videoHidden}
+              onClick={() => useVideoWindow.getState().setHidden(!videoHidden)}
+            >
+              {videoHidden ? <VideoOff className="size-4" /> : <Video className="size-4" />}
+            </IconButton>
+          )}
           <Menu
             side="top"
             align="end"

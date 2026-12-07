@@ -887,11 +887,32 @@ function mockExportPreview(s: RecState, format: ExportFormat, o: ExportOptions, 
       });
   }
   if (blocks.length) blocks.push({ kind: "heading", level: 2, text: "Transcript" });
+  // each time a slide was shown, before what was said while it was up
+  const showings = o.slides
+    ? (slideState.get(s.rec.id)?.slides ?? [])
+        .filter((x) => !x.hidden)
+        .flatMap((x) => x.appearances.map((ap) => ({ start: ap.start, slide: x })))
+        .sort((p, q) => p.start - q.start)
+    : [];
+  let nextSlide = 0;
   let last: number | null = null;
   for (const g of segs) {
     const c = a?.chapters.find((x) => x.startSegment === g.id);
     if (c) {
       blocks.push({ kind: "heading", level: 3, text: o.timestamps ? `${c.title} (${t(c.start)})` : c.title });
+      last = null;
+    }
+    while (nextSlide < showings.length && showings[nextSlide].start < g.start + 0.5) {
+      const { start, slide } = showings[nextSlide++];
+      const n = slide.idx + 1;
+      blocks.push({
+        kind: "slide",
+        number: n,
+        image: slide.imagePath,
+        width: slide.width,
+        height: slide.height,
+        caption: o.timestamps ? `Slide ${n} · ${t(start)}` : `Slide ${n}`,
+      });
       last = null;
     }
     const name = who(g);
@@ -916,6 +937,8 @@ function mockExportPreview(s: RecState, format: ExportFormat, o: ExportOptions, 
     if (b.kind === "heading") out.push(`${"#".repeat(b.level)} ${b.text}`);
     else if (b.kind === "speaker") out.push(`**${b.name}:**`);
     else if (b.kind === "para") out.push(runs(b.runs));
+    else if (b.kind === "slide")
+      out.push(`![${b.caption}](${`${s.rec.title} slides`.replace(/ /g, "%20")}/slide-${String(b.number).padStart(2, "0")}.jpg)\n\n*${b.caption}*`);
     else out.push(`- ${b.task ? "[ ] " : ""}${runs(b.runs)}`);
   }
   return text(out.join("\n\n") + "\n");

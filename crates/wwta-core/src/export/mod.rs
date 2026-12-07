@@ -2,16 +2,19 @@
 //!
 //! Plain text, subtitles, CSV and JSON are written straight from the segments. Markdown, Word
 //! and PDF are rendered from one document model ([`Doc`]), which is also what the export dialog
-//! previews for Word and PDF, so all three read the same.
+//! previews for Word and PDF, so all three read the same. Those three can also show the slides
+//! found in a video, each followed by what was said while it was on screen.
 
 mod docx;
 mod pdf;
 
 use std::fmt::Write as _;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::llm::{speaker_names, SpeakerNames};
+use crate::slides::Slide;
 use crate::text::fmt_time;
 use crate::types::{Analysis, Note, Segment, Speaker};
 
@@ -69,6 +72,9 @@ pub struct ExportOptions {
     pub analysis: bool,
     /// The user's notes.
     pub notes: bool,
+    /// Slides found in the video, each before what was said while it was shown (Markdown, Word
+    /// and PDF).
+    pub slides: bool,
 }
 
 impl Default for ExportOptions {
@@ -78,6 +84,7 @@ impl Default for ExportOptions {
             speakers: true,
             analysis: true,
             notes: true,
+            slides: false,
         }
     }
 }
@@ -95,6 +102,8 @@ pub struct Source<'a> {
     pub analysis: Option<&'a Analysis>,
     pub notes: &'a [Note],
     pub speakers: &'a [Speaker],
+    /// The recording's slides; hidden ones are left out.
+    pub slides: &'a [Slide],
 }
 
 impl Source<'_> {
@@ -149,6 +158,31 @@ impl Source<'_> {
             &[]
         }
     }
+
+    /// Every time a slide that isn't hidden was shown, in order: (start, slide).
+    fn slide_showings(&self, o: &ExportOptions) -> Vec<(f64, &Slide)> {
+        if !o.slides {
+            return vec![];
+        }
+        let mut v: Vec<(f64, &Slide)> = self
+            .slides
+            .iter()
+            .filter(|s| !s.hidden)
+            .flat_map(|s| s.appearances.iter().map(move |a| (a.start, s)))
+            .collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        v
+    }
+}
+
+/// Folder of a Markdown export's slide images, next to the `.md` file: "<name> slides".
+pub fn slide_dir_name(md_stem: &str) -> String {
+    format!("{} slides", md_stem.trim())
+}
+
+/// A slide's image file inside that folder.
+fn slide_file(number: u32) -> String {
+    format!("slide-{number:02}.jpg")
 }
 
 /// The finished file.
@@ -170,10 +204,51 @@ pub fn render(format: Format, src: &Source, o: &ExportOptions) -> anyhow::Result
             b.extend(csv(src, o).into_bytes());
             b
         }
-        _ => render_text(format, src, o)
+        _ => render_text(format, src, o, &slide_dir_name(src.title))
             .expect("every other format is text")
             .into_bytes(),
     })
+}
+
+/// Render and save the export at `path`. A Markdown export with slides also writes their
+/// images into a folder beside it (see [`slide_dir_name`]), which its links point to.
+pub fn write(format: Format, src: &Source, o: &ExportOptions, path: &Path) -> anyhow::Result<()> {
+    let body = if format == Format::Md {
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| src.title.to_string());
+        let dir_name = slide_dir_name(&stem);
+        let doc = build_doc(src, o);
+        let slides = doc_slides(&doc);
+        if !slides.is_empty() {
+            let dir = path.with_file_name(&dir_name);
+            std::fs::create_dir_all(&dir)?;
+            for (number, image) in slides {
+                std::fs::copy(image, dir.join(slide_file(number)))?;
+            }
+        }
+        markdown(&doc, &dir_name).into_bytes()
+    } else {
+        render(format, src, o)?
+    };
+    std::fs::write(path, body)?;
+    Ok(())
+}
+
+/// The distinct slides a document shows: (number, image path).
+fn doc_slides(doc: &Doc) -> Vec<(u32, &str)> {
+    let mut v: Vec<(u32, &str)> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Slide { number, image, .. } => Some((*number, image.as_str())),
+            _ => None,
+        })
+        .collect();
+    v.sort_by_key(|x| x.0);
+    v.dedup_by_key(|x| x.0);
+    v
 }
 
 /// What the export dialog shows: the file itself for text formats, the document model for
@@ -186,7 +261,7 @@ pub enum Preview {
 }
 
 pub fn preview(format: Format, src: &Source, o: &ExportOptions) -> Preview {
-    match render_text(format, src, o) {
+    match render_text(format, src, o, &slide_dir_name(src.title)) {
         Some(text) => Preview::Text { text },
         None => Preview::Document {
             doc: build_doc(src, o),
@@ -194,7 +269,8 @@ pub fn preview(format: Format, src: &Source, o: &ExportOptions) -> Preview {
     }
 }
 
-fn render_text(format: Format, src: &Source, o: &ExportOptions) -> Option<String> {
+/// `slide_dir` is where a Markdown export's slide images go (relative to the file).
+fn render_text(format: Format, src: &Source, o: &ExportOptions, slide_dir: &str) -> Option<String> {
     let names = src.names(o);
     Some(match format {
         Format::Txt => txt(src.shown(), &names, o.timestamps),
@@ -202,7 +278,7 @@ fn render_text(format: Format, src: &Source, o: &ExportOptions) -> Option<String
         Format::Vtt => vtt(src.shown(), &names),
         Format::Csv => csv(src, o),
         Format::Json => json(src, o),
-        Format::Md => markdown(&build_doc(src, o)),
+        Format::Md => markdown(&build_doc(src, o), slide_dir),
         Format::Docx | Format::Pdf => return None,
     })
 }
@@ -395,6 +471,17 @@ pub enum Block {
     Item {
         runs: Vec<Run>,
         task: bool,
+    },
+    /// A slide from the video, shown before what was said while it was on screen.
+    Slide {
+        /// 1-based, in order of first appearance.
+        number: u32,
+        /// The JPEG on disk.
+        image: String,
+        width: u32,
+        height: u32,
+        /// "Slide 3 · 1:34"
+        caption: String,
     },
 }
 
@@ -598,6 +685,22 @@ pub fn build_doc(src: &Source, o: &ExportOptions) -> Doc {
     }
     let names = src.names(o);
     let chapters = analysis.map(|a| a.chapters.as_slice()).unwrap_or(&[]);
+    let showings = src.slide_showings(o);
+    let mut next_slide = 0;
+    let slide_block = |(start, s): (f64, &Slide)| {
+        let number = s.idx + 1;
+        Block::Slide {
+            number,
+            image: s.image_path.clone(),
+            width: s.width,
+            height: s.height,
+            caption: if o.timestamps {
+                format!("Slide {number} · {}", fmt_time(start))
+            } else {
+                format!("Slide {number}")
+            },
+        }
+    };
     let mut last_speaker = None;
     for s in src.shown() {
         if let Some(c) = chapters.iter().find(|c| c.start_segment == s.id) {
@@ -608,6 +711,13 @@ pub fn build_doc(src: &Source, o: &ExportOptions) -> Doc {
             };
             blocks.push(Block::Heading { level: 3, text });
             last_speaker = None; // name the speaker again under a new heading
+        }
+        // slides that came up before this sentence started (a sentence already under way
+        // when a slide changes stays with the slide before)
+        while let Some(&sh) = showings.get(next_slide).filter(|sh| sh.0 < s.start + 0.5) {
+            blocks.push(slide_block(sh));
+            next_slide += 1;
+            last_speaker = None;
         }
         match who(s, &names) {
             Some(name) if last_speaker != s.speaker => {
@@ -632,6 +742,10 @@ pub fn build_doc(src: &Source, o: &ExportOptions) -> Doc {
         runs.push(Run::plain(s.text.trim()));
         blocks.push(Block::Para { runs });
     }
+    // slides after the last sentence, unless the transcript was cut short (the preview)
+    if src.shown().len() == src.segments.len() {
+        blocks.extend(showings[next_slide..].iter().copied().map(slide_block));
+    }
 
     let shown = src.shown();
     let rtl_segments = shown.iter().filter(|s| is_rtl(&s.text)).count();
@@ -647,7 +761,8 @@ pub fn build_doc(src: &Source, o: &ExportOptions) -> Doc {
     }
 }
 
-fn markdown(doc: &Doc) -> String {
+/// `slide_dir`: the folder the slide images are in, relative to the Markdown file.
+fn markdown(doc: &Doc, slide_dir: &str) -> String {
     fn runs(rs: &[Run]) -> String {
         rs.iter()
             .map(|r| match r.style {
@@ -674,6 +789,20 @@ fn markdown(doc: &Doc) -> String {
             }
             Block::Item { runs: r, task } => {
                 let _ = writeln!(o, "- {}{}", if *task { "[ ] " } else { "" }, runs(r));
+            }
+            Block::Slide {
+                number, caption, ..
+            } => {
+                // spaces as %20: every Markdown reader takes that in a link
+                let link = format!("{slide_dir}/{}", slide_file(*number)).replace(' ', "%20");
+                let _ = write!(
+                    o,
+                    "![{caption}]({link})
+
+*{caption}*
+
+"
+                );
             }
         }
     }
@@ -804,6 +933,7 @@ mod tests {
             analysis: a,
             notes,
             speakers: sp,
+            slides: &[],
         }
     }
 
@@ -1142,6 +1272,163 @@ mod tests {
             rtl: false,
             blocks: vec![Block::Para { runs: r }],
         };
-        assert!(markdown(&doc).contains("we agreed on **20 interviews** and **فارسی**, not"));
+        assert!(markdown(&doc, "t slides")
+            .contains("we agreed on **20 interviews** and **فارسی**, not"));
+    }
+
+    // ---- slides
+
+    const JPEG: &[u8] = include_bytes!("testdata/slide.jpg");
+
+    fn slide(idx: u32, image: &Path, hidden: bool, shown: &[(f64, f64)]) -> Slide {
+        Slide {
+            id: format!("s{idx}"),
+            recording_id: "r".into(),
+            idx,
+            image_path: image.to_string_lossy().into_owned(),
+            width: 16,
+            height: 9,
+            hash: String::new(),
+            origin: "detected".into(),
+            hidden,
+            appearances: shown
+                .iter()
+                .map(|&(start, end)| crate::slides::Appearance { start, end })
+                .collect(),
+            created_at: String::new(),
+        }
+    }
+
+    /// Sentences at 1.5, 3.5, 5.5, 7.5 and 9.5 s; slide 1 at 0 s and again at 8 s, slide 2 at
+    /// 4.2 s, and a hidden slide 3 at 6 s.
+    fn with_slides(dir: &Path) -> (Vec<Segment>, Vec<Slide>) {
+        let image = dir.join("a.jpg");
+        std::fs::write(&image, JPEG).unwrap();
+        let segs = (0..5).map(|i| seg(i, None, &format!("s{i}"))).collect();
+        let slides = vec![
+            slide(0, &image, false, &[(0.0, 4.0), (8.0, 10.0)]),
+            slide(1, &image, false, &[(4.2, 8.0)]),
+            slide(2, &image, true, &[(6.0, 7.0)]),
+        ];
+        (segs, slides)
+    }
+
+    fn outline(doc: &Doc) -> Vec<String> {
+        doc.blocks
+            .iter()
+            .map(|b| match b {
+                Block::Slide { caption, .. } => caption.clone(),
+                Block::Para { runs } => runs.last().map(|r| r.text.clone()).unwrap_or_default(),
+                _ => "-".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn slides_come_before_what_was_said_while_they_were_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (segs, slides) = with_slides(dir.path());
+        let mut s = src(&segs, None, &[], &[]);
+        s.slides = &slides;
+        let on = ExportOptions {
+            slides: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            outline(&build_doc(&s, &on)),
+            [
+                "Slide 1 · 0:00",
+                "s0",
+                "s1",
+                "Slide 2 · 0:04",
+                "s2",
+                "s3",
+                "Slide 1 · 0:08",
+                "s4"
+            ]
+        );
+        // off by default, and without timestamps the caption has no time
+        assert_eq!(
+            outline(&build_doc(&s, &ExportOptions::default())),
+            ["s0", "s1", "s2", "s3", "s4"]
+        );
+        let no_times = ExportOptions {
+            timestamps: false,
+            ..on
+        };
+        assert_eq!(outline(&build_doc(&s, &no_times))[0], "Slide 1");
+        // the preview (a cut transcript) leaves out slides after the last sentence it shows
+        s.limit = 2;
+        assert_eq!(outline(&build_doc(&s, &on)), ["Slide 1 · 0:00", "s0", "s1"]);
+    }
+
+    #[test]
+    fn markdown_with_slides_writes_their_images_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (segs, slides) = with_slides(dir.path());
+        let mut s = src(&segs, None, &[], &[]);
+        s.slides = &slides;
+        let o = ExportOptions {
+            slides: true,
+            ..Default::default()
+        };
+        let out = dir.path().join("Team call.md");
+        write(Format::Md, &s, &o, &out).unwrap();
+        let md = std::fs::read_to_string(&out).unwrap();
+        assert!(md.contains("![Slide 2 · 0:04](Team%20call%20slides/slide-02.jpg)"));
+        assert_eq!(md.matches("slide-01.jpg").count(), 2);
+        let images = dir.path().join("Team call slides");
+        assert_eq!(std::fs::read(images.join("slide-01.jpg")).unwrap(), JPEG);
+        assert!(images.join("slide-02.jpg").is_file());
+        // the hidden slide isn't written
+        assert!(!images.join("slide-03.jpg").exists());
+    }
+
+    #[test]
+    fn word_and_pdf_embed_the_slides() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let (segs, slides) = with_slides(dir.path());
+        let mut s = src(&segs, None, &[], &[]);
+        s.slides = &slides;
+        let o = ExportOptions {
+            slides: true,
+            ..Default::default()
+        };
+
+        let docx = render(Format::Docx, &s, &o).unwrap();
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(docx)).unwrap();
+        let mut part = |name: &str| {
+            let mut v = vec![];
+            z.by_name(name).unwrap().read_to_end(&mut v).unwrap();
+            v
+        };
+        assert_eq!(part("word/media/slide-1.jpeg"), JPEG);
+        let rels = String::from_utf8(part("word/_rels/document.xml.rels")).unwrap();
+        assert!(rels.contains(r#"Id="rIdSlide2""#));
+        let d = String::from_utf8(part("word/document.xml")).unwrap();
+        let mut r = quick_xml::Reader::from_str(&d);
+        loop {
+            match r.read_event() {
+                Ok(quick_xml::events::Event::Eof) => break,
+                Ok(_) => {}
+                Err(e) => panic!("document.xml: {e}"),
+            }
+        }
+        // three pictures (slide 1 twice), each drawing with its own id
+        assert_eq!(d.matches("<wp:inline").count(), 3);
+        for id in 1..=3 {
+            assert!(d.contains(&format!(r#"<wp:docPr id="{id}""#)));
+        }
+
+        let pdf = render(Format::Pdf, &s, &o).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        let without = render(Format::Pdf, &s, &ExportOptions::default()).unwrap();
+        assert!(pdf.len() > without.len() + JPEG.len() / 2);
+
+        // a slide whose image is gone is left out rather than failing the export
+        std::fs::remove_file(dir.path().join("a.jpg")).unwrap();
+        assert!(render(Format::Pdf, &s, &o).is_ok());
+        assert!(render(Format::Docx, &s, &o).is_ok());
     }
 }

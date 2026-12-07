@@ -8,11 +8,12 @@
 use std::ops::Range;
 
 use krilla::color::rgb;
-use krilla::geom::Point;
+use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
+use krilla::image::Image;
 use krilla::metadata::Metadata;
 use krilla::num::NormalizedF32;
 use krilla::page::PageSettings;
-use krilla::paint::Fill;
+use krilla::paint::{Fill, Stroke};
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use krilla::Document;
 use rustybuzz::{Direction, Face, UnicodeBuffer};
@@ -141,6 +142,29 @@ struct Line {
     pieces: Vec<Piece>,
 }
 
+/// A slide image placed on a page (top-left corner and size, in points).
+struct Pic {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    jpeg: std::sync::Arc<Vec<u8>>,
+}
+
+/// Space above a slide and between it and its caption.
+const SLIDE_BEFORE: f32 = 12.0;
+const SLIDE_GAP: f32 = 4.0;
+/// A slide is at most this share of the page's text height, so tall ones leave room.
+const SLIDE_MAX_H: f32 = 0.55;
+const CAPTION: Look = Look {
+    size: 8.5,
+    leading: 1.4,
+    before: 0.0,
+    after: 10.0,
+    bold: false,
+    color: MUTED,
+};
+
 /// Shape `text` in one direction. Advances come back in em units.
 fn shape(face: &Face, text: &str, rtl: bool) -> (Vec<KrillaGlyph>, f32) {
     let mut buf = UnicodeBuffer::new();
@@ -182,6 +206,10 @@ fn shape(face: &Face, text: &str, rtl: bool) -> (Vec<KrillaGlyph>, f32) {
 struct Layout<'a> {
     fonts: &'a Fonts,
     pages: Vec<Vec<Line>>,
+    /// Images of each page (same length as `pages`).
+    pics: Vec<Vec<Pic>>,
+    /// Slide images read so far, by path (a slide shown twice is read once).
+    jpegs: std::collections::HashMap<String, Option<std::sync::Arc<Vec<u8>>>>,
     /// Top of the free space on the current page.
     y: f32,
 }
@@ -191,13 +219,64 @@ impl<'a> Layout<'a> {
         Self {
             fonts,
             pages: vec![vec![]],
+            pics: vec![vec![]],
+            jpegs: Default::default(),
             y: MARGIN_TOP,
         }
     }
 
     fn new_page(&mut self) {
         self.pages.push(vec![]);
+        self.pics.push(vec![]);
         self.y = MARGIN_TOP;
+    }
+
+    fn page_empty(&self) -> bool {
+        self.pages.last().is_none_or(|p| p.is_empty())
+            && self.pics.last().is_none_or(|p| p.is_empty())
+    }
+
+    /// A slide across the text width (shorter when tall), with its caption under it; both
+    /// move to the next page together when they don't fit. A missing image is left out.
+    fn slide(&mut self, image: &str, width: u32, height: u32, caption: &str) {
+        let jpeg = self
+            .jpegs
+            .entry(image.to_string())
+            .or_insert_with(|| std::fs::read(image).ok().map(std::sync::Arc::new))
+            .clone();
+        let Some(jpeg) = jpeg else { return };
+        let max_h = (PAGE_H - MARGIN_TOP - MARGIN_BOTTOM) * SLIDE_MAX_H;
+        let ratio = if width > 0 && height > 0 {
+            height as f32 / width as f32
+        } else {
+            9.0 / 16.0
+        };
+        let (mut w, mut h) = (CONTENT_W, CONTENT_W * ratio);
+        if h > max_h {
+            (w, h) = (max_h / ratio, max_h);
+        }
+        let caption_h = CAPTION.size * CAPTION.leading;
+        if !self.page_empty() {
+            self.y += SLIDE_BEFORE;
+        }
+        if h + SLIDE_GAP + caption_h > self.room() && !self.page_empty() {
+            self.new_page();
+        }
+        self.pics.last_mut().expect("a page").push(Pic {
+            x: MARGIN_X + (CONTENT_W - w) / 2.0,
+            y: self.y,
+            w,
+            h,
+            jpeg,
+        });
+        self.y += h + SLIDE_GAP;
+        // the caption stays on the slide's page, centred under it
+        let caption = [Run::plain(caption)];
+        self.paragraph(&caption, CAPTION, None, 0, Some(false));
+        if let Some(line) = self.pages.last_mut().and_then(|p| p.last_mut()) {
+            let w: f32 = line.pieces.iter().map(|p| p.width).sum();
+            line.x = MARGIN_X + (CONTENT_W - w) / 2.0;
+        }
     }
 
     fn room(&self) -> f32 {
@@ -231,11 +310,11 @@ impl<'a> Layout<'a> {
         let bidi = BidiInfo::new(&text, Some(if rtl { Level::rtl() } else { Level::ltr() }));
         let line_h = look.size * look.leading;
 
-        if self.pages.last().is_some_and(|p| !p.is_empty()) {
+        if !self.page_empty() {
             self.y += look.before;
         }
         let needed = line_h * (lines.len().min(2) + keep) as f32;
-        if needed > self.room() && self.pages.last().is_some_and(|p| !p.is_empty()) {
+        if needed > self.room() && !self.page_empty() {
             self.new_page();
         }
         for (i, range) in lines.into_iter().enumerate() {
@@ -460,7 +539,7 @@ impl<'a> Layout<'a> {
     }
 }
 
-fn lay_out(doc: &Doc, fonts: &Fonts) -> Vec<Vec<Line>> {
+fn lay_out(doc: &Doc, fonts: &Fonts) -> (Vec<Vec<Line>>, Vec<Vec<Pic>>) {
     let mut l = Layout::new(fonts);
     // the title keeps its own direction when it has one; the line under it follows
     let title = [Run::plain(doc.title.as_str())];
@@ -487,9 +566,16 @@ fn lay_out(doc: &Doc, fonts: &Fonts) -> Vec<Vec<Line>> {
             }
             Block::Para { runs } => l.lines(runs, None),
             Block::Item { runs, .. } => l.lines(runs, Some("•")),
+            Block::Slide {
+                image,
+                width,
+                height,
+                caption,
+                ..
+            } => l.slide(image, *width, *height, caption),
         }
     }
-    l.pages
+    (l.pages, l.pics)
 }
 
 /// Every piece of text the PDF draws.
@@ -503,6 +589,7 @@ fn doc_texts(doc: &Doc) -> impl Iterator<Item = &str> {
                 Block::Para { runs } | Block::Item { runs, .. } => {
                     runs.iter().map(|r| r.text.as_str()).collect()
                 }
+                Block::Slide { caption, .. } => vec![caption.as_str()],
             }
         }))
 }
@@ -566,7 +653,7 @@ pub fn write(doc: &Doc) -> anyhow::Result<Vec<u8>> {
         );
     }
     let fonts = Fonts::load()?;
-    let pages = lay_out(doc, &fonts);
+    let (pages, pics) = lay_out(doc, &fonts);
 
     let mut document = Document::new();
     document.set_metadata(
@@ -580,6 +667,31 @@ pub fn write(doc: &Doc) -> anyhow::Result<Vec<u8>> {
             PageSettings::from_wh(PAGE_W, PAGE_H).ok_or_else(|| anyhow::anyhow!("page size"))?,
         );
         let mut surface = page.surface();
+        for pic in &pics[n] {
+            let image = Image::from_jpeg(pic.jpeg.as_ref().clone().into(), true)
+                .map_err(|e| anyhow::anyhow!("couldn't read a slide image: {e}"))?;
+            surface.push_transform(&Transform::from_translate(pic.x, pic.y));
+            surface.draw_image(
+                image,
+                Size::from_wh(pic.w, pic.h).ok_or_else(|| anyhow::anyhow!("slide size"))?,
+            );
+            surface.pop();
+            // a hairline around it, so a white slide doesn't melt into the page
+            let mut border = PathBuilder::new();
+            if let Some(r) = Rect::from_xywh(pic.x, pic.y, pic.w, pic.h) {
+                border.push_rect(r);
+            }
+            if let Some(border) = border.finish() {
+                surface.set_fill(None);
+                surface.set_stroke(Some(Stroke {
+                    paint: rgb::Color::new(0xd4, 0xd4, 0xd4).into(),
+                    width: 0.5,
+                    ..Default::default()
+                }));
+                surface.draw_path(&border);
+                surface.set_stroke(None);
+            }
+        }
         let footer = format!("{} / {}", n + 1, total);
         let (glyphs, w) = shape(&fonts.regular.1, &footer, false);
         let footer = Line {
@@ -712,8 +824,8 @@ mod tests {
         let short = write(&sample(3)).unwrap();
         assert!(short.starts_with(b"%PDF-"));
         let fonts = Fonts::load().unwrap();
-        assert_eq!(lay_out(&sample(3), &fonts).len(), 1);
-        let pages = lay_out(&sample(200), &fonts);
+        assert_eq!(lay_out(&sample(3), &fonts).0.len(), 1);
+        let (pages, _) = lay_out(&sample(200), &fonts);
         assert!(pages.len() > 5, "{} pages", pages.len());
         // every line stays inside the margins
         for line in pages.iter().flatten() {
@@ -751,7 +863,7 @@ mod tests {
         doc.blocks.push(Block::Para {
             runs: super::super::inline_md(&format!("a**{}**", "i".repeat(180))),
         });
-        for line in lay_out(&doc, &fonts).iter().flatten() {
+        for line in lay_out(&doc, &fonts).0.iter().flatten() {
             let w: f32 = line.pieces.iter().map(|p| p.width).sum();
             assert!(line.x >= MARGIN_X - 0.01 && line.x + w <= PAGE_W - MARGIN_X + 0.01);
         }

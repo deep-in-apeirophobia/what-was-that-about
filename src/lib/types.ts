@@ -720,6 +720,8 @@ export interface ExportOptions {
   /** AI summary, key points, action items and chapter headings. */
   analysis: boolean;
   notes: boolean;
+  /** Slides found in the video, each before what was said while it was shown (Markdown, Word, PDF). */
+  slides: boolean;
 }
 
 /** Word and PDF exports are built from this; the export dialog previews it. */
@@ -740,7 +742,9 @@ export type ExportBlock =
   | { kind: "heading"; level: number; text: string }
   | { kind: "speaker"; name: string }
   | { kind: "para"; runs: ExportRun[] }
-  | { kind: "item"; runs: ExportRun[]; task: boolean };
+  | { kind: "item"; runs: ExportRun[]; task: boolean }
+  /** `image` is the JPEG on disk; `number` is 1-based. */
+  | { kind: "slide"; number: number; image: string; width: number; height: number; caption: string };
 
 /** The first `shown` of `total` segments of an export. */
 export type ExportPreview = { shown: number; total: number } & (

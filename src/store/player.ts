@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { toast } from "./toasts";
 
-// One <audio> element (owned by the Player component) drives everything that
+// One <audio> or <video> element (owned by the Player component) drives everything that
 // depends on playback time. Components subscribe with narrow selectors (e.g. the
 // active segment index) so a time tick only re-renders what actually changed.
 
@@ -27,7 +27,8 @@ function write(key: string, v: string): void {
 export const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
 interface PlayerState {
-  el: HTMLAudioElement | null;
+  /** The one <audio> or <video> element (a video recording plays in a <video>). */
+  el: HTMLMediaElement | null;
   time: number;
   duration: number;
   playing: boolean;
@@ -35,7 +36,7 @@ interface PlayerState {
   volume: number;
   muted: boolean;
   follow: boolean;
-  attach: (el: HTMLAudioElement | null) => void;
+  attach: (el: HTMLMediaElement | null) => void;
   seek: (time: number, play?: boolean) => void;
   play: () => void;
   pause: () => void;

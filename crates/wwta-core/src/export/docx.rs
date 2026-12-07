@@ -1,7 +1,7 @@
 //! Word (.docx) export: a minimal WordprocessingML package written by hand.
 //!
 //! Persian paragraphs get `w:bidi` and their runs `w:rtl`, so Word lays them out right to left
-//! and uses the complex-script font. Text is set in Calibri and Tahoma, which come with Windows
+//! and uses the complex-script font. Slides are inline JPEG pictures in `word/media`. Text is set in Calibri and Tahoma, which come with Windows
 //! and macOS and both cover Persian; Word substitutes on machines without them.
 
 use std::io::Write;
@@ -12,13 +12,30 @@ use zip::{CompressionMethod, ZipWriter};
 use super::{is_rtl, runs_rtl, Block, Doc, Run, Style};
 
 const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>"#;
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>"#;
 
 const RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>"#;
 
-const DOC_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+/// The styles relationship; each slide image adds one (`rIdSlide<n>`).
+fn doc_rels(slides: &[(u32, &str)]) -> String {
+    let mut out = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#,
+    );
+    for (n, _) in slides {
+        out.push_str(&format!(
+            r#"<Relationship Id="rIdSlide{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/slide-{n}.jpeg"/>"#
+        ));
+    }
+    out.push_str("</Relationships>");
+    out
+}
+
+/// Text width of the page (A4 less 2 cm margins each side), in EMU (1 twip = 635 EMU).
+const TEXT_W_EMU: u64 = (11906 - 2 * 1134) * 635;
+/// A slide is at most this tall (about 13 cm), so tall ones leave room on the page.
+const SLIDE_MAX_H_EMU: u64 = 4_680_000;
 
 /// Sizes are in half-points, spacing in twentieths of a point.
 const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -30,22 +47,35 @@ const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="320" w:after="120"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="Speaker"><w:name w:val="Speaker"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="200" w:after="40"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="2F6FC4"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:customStyle="1" w:styleId="Slide"><w:name w:val="Slide"/><w:basedOn w:val="Normal"/><w:next w:val="Caption"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="60"/><w:jc w:val="center"/></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="200"/><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="60"/><w:ind w:start="360" w:hanging="360"/></w:pPr></w:style>
 </w:styles>"#;
 
 pub fn write(doc: &Doc) -> anyhow::Result<Vec<u8>> {
     let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    // slides whose image can be read; the others are left out of the document
+    let slides: Vec<(u32, &str)> = super::doc_slides(doc)
+        .into_iter()
+        .filter(|(_, path)| std::path::Path::new(path).is_file())
+        .collect();
     for (name, body) in [
         ("[Content_Types].xml", CONTENT_TYPES.to_string()),
         ("_rels/.rels", RELS.to_string()),
         ("docProps/core.xml", core(doc)),
-        ("word/_rels/document.xml.rels", DOC_RELS.to_string()),
+        ("word/_rels/document.xml.rels", doc_rels(&slides)),
         ("word/styles.xml", STYLES.to_string()),
-        ("word/document.xml", document(doc)),
+        ("word/document.xml", document(doc, &slides)),
     ] {
         zip.start_file(name, opts)?;
         zip.write_all(body.as_bytes())?;
+    }
+    // JPEG doesn't compress further
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    for (n, path) in &slides {
+        zip.start_file(format!("word/media/slide-{n}.jpeg"), stored)?;
+        zip.write_all(&std::fs::read(path)?)?;
     }
     Ok(zip.finish()?.into_inner())
 }
@@ -58,8 +88,10 @@ fn core(doc: &Doc) -> String {
     )
 }
 
-fn document(doc: &Doc) -> String {
+fn document(doc: &Doc, slides: &[(u32, &str)]) -> String {
     let mut body = String::new();
+    // every drawing needs its own id, also when a slide is shown again
+    let mut drawing_id = 0u32;
     // the title keeps its own direction when it has one; the line under it follows
     let title = [Run::plain(doc.title.as_str())];
     let title_rtl = super::direction(&doc.title).unwrap_or(doc.rtl);
@@ -93,12 +125,49 @@ fn document(doc: &Doc) -> String {
                 let bullet = if *task { "☐" } else { "•" };
                 para(&mut body, "ListParagraph", runs, Some(bullet), None)
             }
+            Block::Slide {
+                number,
+                width,
+                height,
+                caption,
+                ..
+            } => {
+                if !slides.iter().any(|(n, _)| n == number) {
+                    continue;
+                }
+                drawing_id += 1;
+                picture(&mut body, *number, drawing_id, *width, *height);
+                para(
+                    &mut body,
+                    "Caption",
+                    &[Run::muted(caption.as_str())],
+                    None,
+                    Some(false),
+                );
+            }
         }
     }
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>"#
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>{body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>"#
     )
+}
+
+/// A slide as an inline picture across the text width (shorter when tall), kept with its
+/// caption.
+fn picture(out: &mut String, number: u32, id: u32, width: u32, height: u32) {
+    let (w, h) = if width > 0 && height > 0 {
+        (width as u64, height as u64)
+    } else {
+        (16, 9)
+    };
+    let (mut cx, mut cy) = (TEXT_W_EMU, TEXT_W_EMU * h / w);
+    if cy > SLIDE_MAX_H_EMU {
+        (cx, cy) = (SLIDE_MAX_H_EMU * w / h, SLIDE_MAX_H_EMU);
+    }
+    out.push_str(&format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="Slide"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{id}" name="Slide {number}" descr="Slide {number}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{id}" name="slide-{number}.jpeg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdSlide{number}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:ln w="6350"><a:solidFill><a:srgbClr val="D4D4D4"/></a:solidFill></a:ln></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+    ));
 }
 
 /// `rtl` sets the direction; by default it follows the text.

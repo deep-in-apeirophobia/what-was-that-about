@@ -202,7 +202,7 @@ export function Waveform({
   turns = [],
   speakers = [],
 }: {
-  media: HTMLAudioElement | null;
+  media: HTMLMediaElement | null;
   data: WaveformData;
   chapters: readonly Chapter[];
   notes: readonly Note[];
