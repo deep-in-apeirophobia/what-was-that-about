@@ -135,6 +135,33 @@ CREATE TABLE IF NOT EXISTS embeddings (
     vector BLOB NOT NULL,
     PRIMARY KEY (recording_id, chunk)
 );
+CREATE TABLE IF NOT EXISTS slides (
+    id TEXT PRIMARY KEY,
+    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    idx INTEGER NOT NULL,
+    image_path TEXT NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    hidden INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS slides_recording ON slides(recording_id, idx);
+CREATE TABLE IF NOT EXISTS slide_appearances (
+    slide_id TEXT NOT NULL REFERENCES slides(id) ON DELETE CASCADE,
+    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    start REAL NOT NULL,
+    end REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS slide_appearances_slide ON slide_appearances(slide_id, start);
+CREATE TABLE IF NOT EXISTS slide_scans (
+    recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE,
+    crop TEXT,
+    source TEXT NOT NULL,
+    frames INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
 "#;
 
 #[derive(Debug, Clone)]
@@ -352,6 +379,17 @@ impl Db {
     pub fn set_playback_wav(&self, id: &str, path: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE recordings SET playback_wav_path = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, path, now_iso()],
+        )?;
+        Ok(())
+    }
+
+    /// Point a recording at its original file in a new place. When the recording plays
+    /// straight from that file (not copied into the library), playback follows it.
+    pub fn relink_source(&self, id: &str, path: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE recordings SET audio_path = CASE WHEN audio_path = source_path THEN ?2 ELSE audio_path END, \
+             source_path = ?2, updated_at = ?3 WHERE id = ?1",
             params![id, path, now_iso()],
         )?;
         Ok(())

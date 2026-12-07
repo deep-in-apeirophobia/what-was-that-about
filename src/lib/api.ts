@@ -33,6 +33,13 @@ import type {
   Note,
   NoteColor,
   NoteWithRecording,
+  Crop,
+  PreviewFrame,
+  Slide,
+  SlideExportOptions,
+  SlideProgress,
+  SlideToolStatus,
+  SlidesInfo,
 } from "./types";
 
 export const isTauri = (): boolean =>
@@ -75,6 +82,8 @@ export const EVENTS = {
   recordingDeleted: "library://recording-deleted",
   /** Payload: UpdateStatus */
   updateStatus: "update://status",
+  /** Payload: SlideProgress */
+  slidesProgress: "slides://progress",
 } as const;
 
 export const onModelProgress = (cb: (p: ModelProgress) => void) => listen(EVENTS.modelProgress, cb);
@@ -84,6 +93,7 @@ export const onLlmStream = (cb: (p: LlmStreamEvent) => void) => listen(EVENTS.ll
 export const onFixProgress = (cb: (p: FixProgress) => void) => listen(EVENTS.transcriptFix, cb);
 export const onRecordingUpdated = (cb: (r: Recording) => void) => listen(EVENTS.recordingUpdated, cb);
 export const onRecordingDeleted = (cb: (id: string) => void) => listen(EVENTS.recordingDeleted, cb);
+export const onSlidesProgress = (cb: (p: SlideProgress) => void) => listen(EVENTS.slidesProgress, cb);
 export const onUpdateStatus = (cb: (s: UpdateStatus) => void) => listen(EVENTS.updateStatus, cb);
 
 export const api = {
@@ -220,6 +230,20 @@ export const api = {
     invoke<Doc>("revise_doc", { docId, instruction, requestId }),
   deleteDoc: (docId: string) => invoke<void>("delete_doc", { docId }),
   cancelLlm: (requestId: string) => invoke<void>("cancel_llm", { requestId }),
+
+  // slides
+  slidesToolStatus: () => invoke<SlideToolStatus>("slides_tool_status"),
+  setFfmpegPath: (path: string | null) => invoke<SlideToolStatus>("set_ffmpeg_path", { path }),
+  getSlides: (id: string) => invoke<SlidesInfo>("get_slides", { id }),
+  slidePreviewFrame: (id: string, time: number) => invoke<PreviewFrame>("slide_preview_frame", { id, time }),
+  scanSlides: (id: string, crop: Crop | null) => invoke<void>("scan_slides", { id, crop }),
+  cancelSlideScan: (id: string) => invoke<void>("cancel_slide_scan", { id }),
+  addSlideAt: (id: string, time: number) => invoke<Slide>("add_slide_at", { id, time }),
+  setSlideHidden: (slideId: string, hidden: boolean) => invoke<Slide>("set_slide_hidden", { slideId, hidden }),
+  deleteSlide: (slideId: string) => invoke<void>("delete_slide", { slideId }),
+  exportSlides: (id: string, slideIds: string[], options: SlideExportOptions, path: string) =>
+    invoke<void>("export_slides", { id, slideIds, options, path }),
+  relinkSource: (id: string, path: string) => invoke<Recording>("relink_source", { id, path }),
 };
 
 export type Api = typeof api;

@@ -1,0 +1,269 @@
+//! Slides in the library database (tables `slides`, `slide_appearances`, `slide_scans`).
+
+use anyhow::{anyhow, Result};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+
+use super::{Appearance, Crop, Slide, SlideScan};
+use crate::db::Db;
+
+fn slide_from_row(r: &Row) -> rusqlite::Result<Slide> {
+    Ok(Slide {
+        id: r.get("id")?,
+        recording_id: r.get("recording_id")?,
+        idx: r.get("idx")?,
+        image_path: r.get("image_path")?,
+        width: r.get("width")?,
+        height: r.get("height")?,
+        hash: r.get("hash")?,
+        origin: r.get("origin")?,
+        hidden: r.get::<_, i64>("hidden")? != 0,
+        appearances: vec![],
+        created_at: r.get("created_at")?,
+    })
+}
+
+fn insert_slide(conn: &Connection, s: &Slide) -> Result<()> {
+    conn.execute(
+        "INSERT INTO slides (id, recording_id, idx, image_path, width, height, hash, origin, hidden, created_at) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        params![
+            s.id,
+            s.recording_id,
+            s.idx,
+            s.image_path,
+            s.width,
+            s.height,
+            s.hash,
+            s.origin,
+            s.hidden as i64,
+            s.created_at
+        ],
+    )?;
+    for a in &s.appearances {
+        conn.execute(
+            "INSERT INTO slide_appearances (slide_id, recording_id, start, end) VALUES (?1,?2,?3,?4)",
+            params![s.id, s.recording_id, a.start, a.end],
+        )?;
+    }
+    Ok(())
+}
+
+impl Db {
+    fn slide_appearances(&self, slide_id: &str) -> Result<Vec<Appearance>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT start, end FROM slide_appearances WHERE slide_id = ?1 ORDER BY start")?;
+        let rows = st.query_map([slide_id], |r| {
+            Ok(Appearance {
+                start: r.get(0)?,
+                end: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Number the recording's slides by first appearance.
+    fn renumber_slides(&self, recording_id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE slides SET idx = (SELECT COUNT(*) FROM slides o WHERE o.recording_id = slides.recording_id AND \
+             ((SELECT MIN(start) FROM slide_appearances WHERE slide_id = o.id), o.created_at, o.id) < \
+             ((SELECT MIN(start) FROM slide_appearances WHERE slide_id = slides.id), slides.created_at, slides.id)) \
+             WHERE recording_id = ?1",
+            [recording_id],
+        )?;
+        Ok(())
+    }
+
+    /// Replace the detected slides of a recording (slides added by hand stay). Returns the
+    /// image paths of the slides that were removed.
+    pub fn replace_detected_slides(
+        &mut self,
+        scan: &SlideScan,
+        slides: &[Slide],
+    ) -> Result<Vec<String>> {
+        let rid = &scan.recording_id;
+        let tx = self.conn.transaction()?;
+        let old: Vec<String> = {
+            let mut st = tx.prepare(
+                "SELECT image_path FROM slides WHERE recording_id = ?1 AND origin = 'detected'",
+            )?;
+            let v = st
+                .query_map([rid], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            v
+        };
+        tx.execute(
+            "DELETE FROM slides WHERE recording_id = ?1 AND origin = 'detected'",
+            [rid],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO slide_scans (recording_id, crop, source, frames, created_at) VALUES (?1,?2,?3,?4,?5)",
+            params![
+                rid,
+                scan.crop.map(|c| serde_json::to_string(&c).unwrap_or_default()),
+                scan.source,
+                scan.frames,
+                scan.created_at
+            ],
+        )?;
+        for s in slides {
+            insert_slide(&tx, s)?;
+        }
+        tx.commit()?;
+        self.renumber_slides(rid)?;
+        let kept: std::collections::HashSet<String> =
+            slides.iter().map(|s| s.image_path.clone()).collect();
+        Ok(old.into_iter().filter(|p| !kept.contains(p)).collect())
+    }
+
+    pub fn slides(&self, recording_id: &str) -> Result<Vec<Slide>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT * FROM slides WHERE recording_id = ?1 ORDER BY idx, created_at")?;
+        let mut slides: Vec<Slide> = st
+            .query_map([recording_id], slide_from_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        for s in &mut slides {
+            s.appearances = self.slide_appearances(&s.id)?;
+        }
+        Ok(slides)
+    }
+
+    pub fn slide(&self, id: &str) -> Result<Slide> {
+        let mut s = self
+            .conn
+            .query_row("SELECT * FROM slides WHERE id = ?1", [id], slide_from_row)
+            .optional()?
+            .ok_or_else(|| anyhow!("slide not found"))?;
+        s.appearances = self.slide_appearances(id)?;
+        Ok(s)
+    }
+
+    pub fn slide_scan(&self, recording_id: &str) -> Result<Option<SlideScan>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT * FROM slide_scans WHERE recording_id = ?1",
+                [recording_id],
+                |r| {
+                    let crop: Option<String> = r.get("crop")?;
+                    Ok(SlideScan {
+                        recording_id: r.get("recording_id")?,
+                        crop: crop.and_then(|c| serde_json::from_str::<Crop>(&c).ok()),
+                        source: r.get("source")?,
+                        frames: r.get("frames")?,
+                        created_at: r.get("created_at")?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Add a slide captured by hand.
+    pub fn add_slide(&self, s: &Slide) -> Result<Slide> {
+        insert_slide(&self.conn, s)?;
+        self.renumber_slides(&s.recording_id)?;
+        self.slide(&s.id)
+    }
+
+    pub fn set_slide_hidden(&self, id: &str, hidden: bool) -> Result<Slide> {
+        self.conn.execute(
+            "UPDATE slides SET hidden = ?2 WHERE id = ?1",
+            params![id, hidden as i64],
+        )?;
+        self.slide(id)
+    }
+
+    /// Delete a slide; returns its image path.
+    pub fn delete_slide(&self, id: &str) -> Result<Option<String>> {
+        let found: Option<(String, String)> = self
+            .conn
+            .query_row(
+                "SELECT image_path, recording_id FROM slides WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        self.conn.execute("DELETE FROM slides WHERE id = ?1", [id])?;
+        if let Some((_, rid)) = &found {
+            self.renumber_slides(rid)?;
+        }
+        Ok(found.map(|f| f.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{now_iso, Recording, RecordingStatus};
+
+    fn rec(db: &Db) {
+        db.insert_recording(&Recording {
+            id: "r".into(),
+            title: "t".into(),
+            source_path: "/v.mp4".into(),
+            audio_path: "/v.mp4".into(),
+            playback_wav_path: None,
+            duration_sec: Some(100.0),
+            created_at: now_iso(),
+            updated_at: now_iso(),
+            status: RecordingStatus::Ready,
+            model_id: None,
+            error: None,
+            segment_count: 0,
+            has_analysis: false,
+            tags: vec![],
+            blurb: None,
+        })
+        .unwrap();
+    }
+
+    fn slide(id: &str, origin: &str, apps: &[(f64, f64)]) -> Slide {
+        Slide {
+            id: id.into(),
+            recording_id: "r".into(),
+            idx: 0,
+            image_path: format!("/img/{id}.jpg"),
+            width: 1280,
+            height: 720,
+            hash: "ff".into(),
+            origin: origin.into(),
+            hidden: false,
+            appearances: apps.iter().map(|&(start, end)| Appearance { start, end }).collect(),
+            created_at: now_iso(),
+        }
+    }
+
+    #[test]
+    fn rescans_keep_manual_slides_and_order_by_first_appearance() {
+        let mut db = Db::open_in_memory().unwrap();
+        rec(&db);
+        let scan = SlideScan {
+            recording_id: "r".into(),
+            crop: Some(Crop { x: 0.0, y: 0.1, w: 0.8, h: 0.8 }),
+            source: "video".into(),
+            frames: 100,
+            created_at: now_iso(),
+        };
+        db.replace_detected_slides(&scan, &[slide("a", "detected", &[(50.0, 60.0)]), slide("b", "detected", &[(0.0, 10.0), (70.0, 80.0)])])
+            .unwrap();
+        db.add_slide(&slide("m", "manual", &[(20.0, 30.0)])).unwrap();
+        let ids: Vec<_> = db.slides("r").unwrap().iter().map(|s| (s.id.clone(), s.idx)).collect();
+        assert_eq!(ids, vec![("b".into(), 0), ("m".into(), 1), ("a".into(), 2)]);
+        assert_eq!(db.slide("b").unwrap().appearances.len(), 2);
+        assert_eq!(db.slide_scan("r").unwrap().unwrap().crop, scan.crop);
+
+        let removed = db
+            .replace_detected_slides(&scan, &[slide("c", "detected", &[(40.0, 45.0)])])
+            .unwrap();
+        assert_eq!(removed.len(), 2);
+        let ids: Vec<_> = db.slides("r").unwrap().iter().map(|s| s.id.clone()).collect();
+        assert_eq!(ids, vec!["m", "c"]);
+
+        assert!(db.set_slide_hidden("c", true).unwrap().hidden);
+        assert_eq!(db.delete_slide("m").unwrap().as_deref(), Some("/img/m.jpg"));
+        assert_eq!(db.slides("r").unwrap()[0].idx, 0);
+        db.delete_recording("r").unwrap();
+        assert!(db.slides("r").unwrap().is_empty());
+    }
+}

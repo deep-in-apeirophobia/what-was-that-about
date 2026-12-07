@@ -7,6 +7,7 @@ mod docproto;
 mod events;
 #[cfg(target_os = "linux")]
 mod linux_dpi;
+mod slides;
 mod state;
 mod sysinfo;
 mod telemetry;
@@ -93,6 +94,7 @@ pub fn run() {
                 model_jobs: Mutex::default(),
                 model_status: Mutex::default(),
                 llm_jobs: Mutex::default(),
+                slide_jobs: Mutex::default(),
                 llm_models: tokio::sync::Mutex::new(None),
                 analytics,
             });
@@ -193,6 +195,17 @@ pub fn run() {
             commands::revise_doc,
             commands::delete_doc,
             commands::cancel_llm,
+            slides::slides_tool_status,
+            slides::set_ffmpeg_path,
+            slides::get_slides,
+            slides::slide_preview_frame,
+            slides::scan_slides,
+            slides::cancel_slide_scan,
+            slides::add_slide_at,
+            slides::set_slide_hidden,
+            slides::delete_slide,
+            slides::export_slides,
+            slides::relink_source,
             commands::get_update_status,
             commands::check_for_updates,
             commands::apply_update,

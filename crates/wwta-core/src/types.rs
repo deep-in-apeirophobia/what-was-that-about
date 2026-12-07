@@ -445,6 +445,9 @@ pub struct Settings {
     pub auto_update: bool,
     /// "stable" | "nightly"; empty follows the channel the installed build came from.
     pub update_channel: String,
+    /// ffmpeg executable for finding slides in videos; empty = look on PATH and in common
+    /// install folders.
+    pub ffmpeg_path: String,
 }
 
 impl Default for Settings {
@@ -468,6 +471,7 @@ impl Default for Settings {
             crash_reports_enabled: true,
             auto_update: true,
             update_channel: String::new(),
+            ffmpeg_path: String::new(),
         }
     }
 }

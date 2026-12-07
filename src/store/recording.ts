@@ -16,7 +16,7 @@ import type {
 } from "../lib/types";
 import { attempt, toast } from "./toasts";
 
-export type PanelTab = "overview" | "notes" | "topics" | "ask" | "docs" | "related";
+export type PanelTab = "overview" | "notes" | "topics" | "ask" | "docs" | "slides" | "related";
 
 const LS_FONT = "wwta.transcriptFontSize";
 const LS_HIGHLIGHT_FIXES = "wwta.highlightFixes";

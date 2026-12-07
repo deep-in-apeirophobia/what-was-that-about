@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronRight, Download, Ellipsis, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatDate, formatDuration, pluralize } from "../../lib/format";
-import { fileName } from "../../lib/platform";
+import { fileName, mayHaveVideo } from "../../lib/platform";
 import type { ExportFormat, RecordingDetail } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { useLibrary } from "../../store/library";
 import { useModels } from "../../store/models";
 import { useRecording } from "../../store/recording";
+import { useSlides } from "../../store/slides";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { attempt, toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
@@ -102,6 +103,8 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
   const fixedCount = detail.segments.filter((s) => s.originalText != null).length;
   const running = isRunning(recording);
   const ready = recording.status === "ready" && detail.segments.length > 0;
+  const video = mayHaveVideo(recording.sourcePath);
+  const slideCount = useSlides((s) => s.info[recording.id]?.slides.length ?? 0);
   const keyOk = hasApiKey(settings);
   const modelName = recording.modelId ? (models.find((m) => m.id === recording.modelId)?.name ?? recording.modelId) : null;
 
@@ -192,9 +195,24 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
                 disabled: !ready,
                 onSelect: () => void exportTranscript(recording, e.format),
               })),
+              ...(video
+                ? [
+                    "separator" as const,
+                    { heading: "Export slides" },
+                    {
+                      key: "slides",
+                      label: slideCount ? "PDF, images or Markdown…" : "Find slides in the video…",
+                      hint: slideCount ? pluralize(slideCount, "slide") : undefined,
+                      onSelect: () => {
+                        if (slideCount) useSlides.getState().openExport(recording.id);
+                        else useRecording.getState().setTab("slides");
+                      },
+                    },
+                  ]
+                : []),
             ]}
             trigger={(p) => (
-              <Button {...p} icon={<Download className="size-3.5" />} disabled={!ready}>
+              <Button {...p} icon={<Download className="size-3.5" />} disabled={!ready && !video}>
                 Export
               </Button>
             )}

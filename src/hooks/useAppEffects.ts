@@ -8,6 +8,7 @@ import {
   onRecordingDeleted,
   onRecordingUpdated,
   onTranscriptionProgress,
+  onSlidesProgress,
   onUpdateStatus,
 } from "../lib/api";
 import { listenFileDrop, isTypingTarget } from "../lib/platform";
@@ -17,6 +18,7 @@ import { useLibrary } from "../store/library";
 import { useModels } from "../store/models";
 import { useRecording } from "../store/recording";
 import { useSettings } from "../store/settings";
+import { useSlides } from "../store/slides";
 import { useStreams } from "../store/streams";
 import { toast } from "../store/toasts";
 import { useUpdates } from "../store/updates";
@@ -75,6 +77,7 @@ export function useBackendEvents(): void {
     onModelProgress((p) => useModels.getState().applyProgress(p)),
     onLlmStream((e) => useStreams.getState().apply(e)),
     onUpdateStatus((s) => useUpdates.getState().apply(s)),
+    onSlidesProgress((p) => useSlides.getState().applyProgress(p)),
   ]);
 }
 

@@ -26,6 +26,7 @@ const base: Settings = {
   crashReportsEnabled: true,
   autoUpdate: true,
   updateChannel: "",
+  ffmpegPath: "",
 };
 
 describe("useSettings.patch", () => {

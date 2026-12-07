@@ -9,6 +9,7 @@ pub const LLM_STREAM: &str = "llm://stream";
 pub const TRANSCRIPT_FIX: &str = "transcript://fix-progress";
 pub const RECORDING_UPDATED: &str = "library://recording-updated";
 pub const RECORDING_DELETED: &str = "library://recording-deleted";
+pub const SLIDES_PROGRESS: &str = "slides://progress";
 
 pub fn recording_updated(app: &AppHandle, db: &Db, id: &str) {
     if let Ok(Some(r)) = db.get_recording(id) {

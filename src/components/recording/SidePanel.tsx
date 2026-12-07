@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import clsx from "clsx";
 import { scopeKey, useChats } from "../../store/chat";
 import { useRecording, type PanelTab } from "../../store/recording";
@@ -5,20 +6,25 @@ import { AskTab } from "./AskTab";
 import { DocsTab } from "./DocsTab";
 import { NotesTab } from "./NotesTab";
 import { OverviewTab } from "./OverviewTab";
+import { mayHaveVideo } from "../../lib/platform";
+import { useSlides } from "../../store/slides";
 import { RelatedTab } from "./RelatedTab";
+import { SlideExportDialog } from "./SlideExport";
+import { SlidesTab } from "./SlidesTab";
 import { TopicsTab } from "./TopicsTab";
 
-const TABS: { id: PanelTab; label: string }[] = [
+const ALL_TABS: { id: PanelTab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "notes", label: "Notes" },
   { id: "topics", label: "Topics" },
   { id: "ask", label: "Ask" },
   { id: "docs", label: "Docs" },
+  { id: "slides", label: "Slides" },
   { id: "related", label: "Related" },
 ];
 
 export function SidePanel() {
-  const tab = useRecording((s) => s.tab);
+  const chosenTab = useRecording((s) => s.tab);
   const setTab = useRecording((s) => s.setTab);
   const docCount = useRecording((s) => s.detail?.docs.length ?? 0);
   const recordingId = useRecording((s) => s.id);
@@ -27,6 +33,16 @@ export function SidePanel() {
   const threadCount = loadedThreads ?? detailThreads;
   const noteCount = useRecording((s) => s.detail?.notes.length ?? 0);
   const hasRelated = useRecording((s) => !!s.related);
+  const video = useRecording((s) => (s.detail ? mayHaveVideo(s.detail.recording.sourcePath) : false));
+  const slideCount = useSlides((s) => (recordingId ? (s.info[recordingId]?.slides.filter((x) => !x.hidden).length ?? 0) : 0));
+  const TABS = video ? ALL_TABS : ALL_TABS.filter((t) => t.id !== "slides");
+  // the Slides tab stays chosen when moving to an audio-only recording
+  const tab = chosenTab === "slides" && !video ? "overview" : chosenTab;
+
+  // slide counts for the tab and the Export menu, without waiting for the tab to open
+  useEffect(() => {
+    if (recordingId && video) void useSlides.getState().load(recordingId);
+  }, [recordingId, video]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -48,7 +64,7 @@ export function SidePanel() {
       >
         {TABS.map((t) => {
           const selected = t.id === tab;
-          const count = t.id === "docs" ? docCount : t.id === "ask" ? threadCount : t.id === "notes" ? noteCount : 0;
+          const count = t.id === "docs" ? docCount : t.id === "ask" ? threadCount : t.id === "notes" ? noteCount : t.id === "slides" ? slideCount : 0;
           return (
             <button
               key={t.id}
@@ -83,8 +99,10 @@ export function SidePanel() {
         {tab === "topics" && <TopicsTab />}
         {tab === "ask" && <AskTab />}
         {tab === "docs" && <DocsTab />}
+        {tab === "slides" && video && <SlidesTab />}
         {tab === "related" && <RelatedTab />}
       </div>
+      <SlideExportDialog />
     </aside>
   );
 }

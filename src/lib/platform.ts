@@ -3,7 +3,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { isTauri } from "./api";
 import { IMAGE_EXTENSIONS, VOICE_EXTENSIONS } from "./attachments";
-import type { ExportFormat } from "./types";
+import type { ExportFormat, SlideExportFormat } from "./types";
 
 export const AUDIO_EXTENSIONS = [
   "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "oga", "webm",
@@ -140,6 +140,49 @@ export async function pickSavePath(baseName: string, format: ExportFormat): Prom
     defaultPath,
     filters: [{ name: FORMAT_NAMES[format], extensions: [format] }],
   });
+}
+
+const VIDEO_EXTENSIONS = ["mp4", "m4v", "mkv", "mov", "webm", "avi", "wmv", "flv", "f4v", "ts", "mts", "m2ts", "3gp", "zip"];
+
+/** Could this recording have video (and so slides)? Adobe Connect archives (ZIP or an
+ *  extracted folder, which has no extension) count: their screen shares are video. */
+export function mayHaveVideo(sourcePath: string): boolean {
+  const name = fileName(sourcePath);
+  const dot = name.lastIndexOf(".");
+  if (dot < 0) return true;
+  return VIDEO_EXTENSIONS.includes(name.slice(dot + 1).toLowerCase());
+}
+
+const SLIDE_FORMATS: Record<SlideExportFormat, { ext: string; name: string }> = {
+  pdf: { ext: "pdf", name: "PDF" },
+  images: { ext: "zip", name: "ZIP archive" },
+  md: { ext: "zip", name: "ZIP archive" },
+};
+
+/** Ask where to save a slide export. Returns null when cancelled. */
+export async function pickSlideExportPath(baseName: string, format: SlideExportFormat): Promise<string | null> {
+  const safe = baseName.replace(/[\\/:*?"<>|]+/g, " ").trim() || "slides";
+  const { ext, name } = SLIDE_FORMATS[format];
+  const defaultPath = `${safe} - slides.${ext}`;
+  if (!isTauri()) return `/home/you/Downloads/${defaultPath}`;
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  return save({ title: "Export slides", defaultPath, filters: [{ name, extensions: [ext] }] });
+}
+
+/** Pick the ffmpeg program. */
+export async function pickFfmpeg(): Promise<string | null> {
+  if (!isTauri()) return "/usr/bin/ffmpeg";
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const res = await open({ multiple: false, title: "Choose the ffmpeg program" });
+  return typeof res === "string" ? res : null;
+}
+
+/** Pick the moved original of a recording. */
+export async function pickMovedFile(title: string): Promise<string | null> {
+  if (!isTauri()) return "/home/you/Videos/moved.mp4";
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const res = await open({ multiple: false, title: `Where is “${title}” now?` });
+  return typeof res === "string" ? res : null;
 }
 
 /** Open a URL in the system browser. */
