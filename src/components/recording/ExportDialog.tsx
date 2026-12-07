@@ -16,6 +16,7 @@ import type {
   SlideExportFormat,
   SlideExportLayout,
 } from "../../lib/types";
+import { useApp } from "../../store/app";
 import { useRecording } from "../../store/recording";
 import { useSlides } from "../../store/slides";
 import { Button } from "../ui/Button";
@@ -335,6 +336,7 @@ export function ExportDialog({
 
   const findSlides = () => {
     onClose();
+    useApp.getState().showPanel();
     useRecording.getState().setTab("slides");
   };
 

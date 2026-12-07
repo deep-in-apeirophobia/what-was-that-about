@@ -22,6 +22,17 @@ fn slide_from_row(r: &Row) -> rusqlite::Result<Slide> {
     })
 }
 
+/// End any of the recording's slide appearances that span `t` at `t` (a slide added there
+/// takes over).
+fn cut_at(conn: &Connection, recording_id: &str, t: f64) -> Result<()> {
+    conn.execute(
+        "UPDATE slide_appearances SET \"end\" = ?2 \
+         WHERE recording_id = ?1 AND start < ?2 AND \"end\" > ?2",
+        params![recording_id, t],
+    )?;
+    Ok(())
+}
+
 fn insert_slide(conn: &Connection, s: &Slide) -> Result<()> {
     conn.execute(
         "INSERT INTO slides (id, recording_id, idx, image_path, width, height, hash, origin, hidden, created_at) \
@@ -109,6 +120,20 @@ impl Db {
         for s in slides {
             insert_slide(&tx, s)?;
         }
+        // slides the user added keep cutting short the detected ones they replaced
+        let manual_starts: Vec<f64> = {
+            let mut st = tx.prepare(
+                "SELECT a.start FROM slide_appearances a JOIN slides s ON s.id = a.slide_id \
+                 WHERE s.recording_id = ?1 AND s.origin = 'manual'",
+            )?;
+            let v = st
+                .query_map([rid], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            v
+        };
+        for t in manual_starts {
+            cut_at(&tx, rid, t)?;
+        }
         tx.commit()?;
         self.renumber_slides(rid)?;
         let kept: std::collections::HashSet<String> =
@@ -159,16 +184,11 @@ impl Db {
             .optional()?)
     }
 
-    /// Add a slide captured by hand.
-    /// Add a slide (one the user captured). A slide that was on screen when it starts is cut
-    /// short there, so no two slides are up at once and nothing said is counted twice.
+    /// Add a slide the user captured. A slide that was on screen when it starts is cut short
+    /// there, so no two slides are up at once and nothing said is counted twice.
     pub fn add_slide(&self, s: &Slide) -> Result<Slide> {
         if let Some(start) = s.appearances.iter().map(|a| a.start).reduce(f64::min) {
-            self.conn.execute(
-                "UPDATE slide_appearances SET \"end\" = ?2 \
-                 WHERE recording_id = ?1 AND start < ?2 AND \"end\" > ?2",
-                params![s.recording_id, start],
-            )?;
+            cut_at(&self.conn, &s.recording_id, start)?;
         }
         insert_slide(&self.conn, s)?;
         self.renumber_slides(&s.recording_id)?;
@@ -294,16 +314,19 @@ mod tests {
         db.delete_slide("m2").unwrap();
 
         let removed = db
-            .replace_detected_slides(&scan, &[slide("c", "detected", &[(40.0, 45.0)])])
+            .replace_detected_slides(&scan, &[slide("c", "detected", &[(15.0, 45.0)])])
             .unwrap();
         assert_eq!(removed.len(), 2);
+        // the manual slide at 20 s still cuts short the detected one it replaced
+        let c = db.slide("c").unwrap().appearances;
+        assert_eq!((c[0].start, c[0].end), (15.0, 20.0));
         let ids: Vec<_> = db
             .slides("r")
             .unwrap()
             .iter()
             .map(|s| s.id.clone())
             .collect();
-        assert_eq!(ids, vec!["m", "c"]);
+        assert_eq!(ids, vec!["c", "m"]);
 
         assert!(db.set_slide_hidden("c", true).unwrap().hidden);
         assert_eq!(db.delete_slide("m").unwrap().as_deref(), Some("/img/m.jpg"));
