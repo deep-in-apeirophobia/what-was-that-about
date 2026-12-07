@@ -77,6 +77,16 @@ fn times(apps: &[Appearance]) -> String {
         .join(", ")
 }
 
+/// Times for a one-line PDF caption: a slide shown many times lists the first few and how
+/// many more (the CSV and Markdown have them all).
+fn caption_times(apps: &[Appearance]) -> String {
+    const SHOWN: usize = 5;
+    if apps.len() <= SHOWN + 1 {
+        return times(apps);
+    }
+    format!("{}, +{} more", times(&apps[..SHOWN]), apps.len() - SHOWN)
+}
+
 /// Transcript said during an appearance (segments whose middle falls inside it).
 pub fn spoken_during(segs: &[Segment], a: &Appearance) -> String {
     segs.iter()
@@ -163,16 +173,27 @@ pub fn export(
     if slides.is_empty() {
         bail!("choose at least one slide to export");
     }
-    let tmp = out.with_extension("part");
+    // written beside the target under a name nothing else uses, then moved into place
+    let tmp = out.with_file_name(format!(
+        ".{}.{}.part",
+        out.file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default(),
+        uuid::Uuid::new_v4().simple()
+    ));
     let result = (|| -> Result<()> {
-        let mut f = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        let mut f = std::io::BufWriter::new(file);
         match o.format {
             SlideFormat::Pdf => {
                 let mut pages = Vec::new();
                 for e in entries(slides, o.layout) {
                     pages.push(pdf::Page {
                         jpeg: read_image(e.slide)?,
-                        caption: format!("Slide {} · {}", e.number, times(&e.appearances)),
+                        caption: format!("Slide {} · {}", e.number, caption_times(&e.appearances)),
                     });
                 }
                 pdf::write(title, &pages, &mut f)?;
@@ -339,5 +360,31 @@ mod tests {
         );
         assert!(z.by_name("slides.md").is_ok());
         assert!(export("t", &[], &[], &o, &zip_path).is_err());
+
+        // a file of the user's that happens to be called like a temporary one is left alone,
+        // and no temporary file stays behind
+        std::fs::write(dir.path().join("s.part"), b"mine").unwrap();
+        export("t", &slides, &[], &o, &pdf_path).unwrap();
+        assert_eq!(std::fs::read(dir.path().join("s.part")).unwrap(), b"mine");
+        let leftovers = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
+            .count();
+        assert_eq!(leftovers, 1);
+    }
+
+    #[test]
+    fn a_slide_shown_many_times_keeps_its_caption_short() {
+        let apps: Vec<Appearance> = (0..20)
+            .map(|i| Appearance {
+                start: i as f64 * 60.0,
+                end: i as f64 * 60.0 + 30.0,
+            })
+            .collect();
+        let c = caption_times(&apps);
+        assert!(c.starts_with("0:00–0:30, 1:00–1:30"));
+        assert!(c.ends_with(", +15 more"));
+        assert_eq!(caption_times(&apps[..6]), times(&apps[..6]));
     }
 }
