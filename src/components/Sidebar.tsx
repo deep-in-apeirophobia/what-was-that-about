@@ -97,6 +97,8 @@ function TasksEntry({ collapsed, active, urgent, overdue, open }: { collapsed: b
       onClick={() => navigate({ name: "tasks" })}
       aria-current={active ? "page" : undefined}
       aria-label={label}
+      // the breakdown on hover too ("2 due, 1 overdue"), as on the rail
+      title={label}
       className={clsx(
         "relative flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium transition-colors [&_svg]:size-4 [&_svg]:shrink-0",
         // current: the open recording's row style

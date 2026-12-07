@@ -26,7 +26,8 @@ const fieldsOf = (t: Task): TaskFields => ({
 });
 
 /** The checkbox to move to when a row leaves the list (ticked or reopened, or deleted): the
- *  next one, else the one before, else the Show filter's current choice. */
+ *  next one, else the one before, else the Show filter's current choice, else (the last task
+ *  gone, and the filters with it) the New task field. */
 function focusAfterLeaving(row: HTMLElement | null): void {
   const boxes = Array.from(document.querySelectorAll<HTMLElement>("[data-task-id] button[role=checkbox]"));
   const i = boxes.findIndex((b) => row?.contains(b));
@@ -34,7 +35,8 @@ function focusAfterLeaving(row: HTMLElement | null): void {
   const id = next?.closest<HTMLElement>("[data-task-id]")?.dataset.taskId;
   requestAnimationFrame(() =>
     ((id && document.querySelector<HTMLElement>(`[data-task-id="${id}"] button[role=checkbox]`)) ||
-      document.querySelector<HTMLElement>('[role=radiogroup][aria-label="Show"] [aria-checked=true]'))?.focus(),
+      document.querySelector<HTMLElement>('[role=radiogroup][aria-label="Show"] [aria-checked=true]') ||
+      document.querySelector<HTMLElement>('input[aria-label="New task"]'))?.focus(),
   );
 }
 
@@ -66,7 +68,7 @@ function TaskRow({
     { key: "today", label: "Today", checked: task.due === today, onSelect: () => reschedule(today) },
     { key: "tomorrow", label: "Tomorrow", checked: task.due === addDays(today, 1), onSelect: () => reschedule(addDays(today, 1)) },
     { key: "week", label: "In a week", checked: task.due === addDays(today, 7), onSelect: () => reschedule(addDays(today, 7)) },
-    // a choice like the others (so it lines up), checked when there's no date
+    // a choice like the others, so it lines up (only offered when there is a date)
     ...(withNone ? [{ key: "nodate", label: "No due date", checked: false, onSelect: () => reschedule(null) }] : []),
   ];
   // the due date has one control, its chip; the ⋯ menu keeps the rest
@@ -84,7 +86,8 @@ function TaskRow({
     { key: "delete", label: "Delete task", icon: <Trash2 />, danger: true, onSelect: onDelete },
   ];
   return (
-    <li data-task-id={task.id} className={clsx("group flex items-start gap-3 px-4 py-3 transition-colors last:rounded-b-xl", flash && "bg-active-row")}>
+    // scroll margin: a row scrolled or moved to stops clear of the sticky New task field
+    <li data-task-id={task.id} className={clsx("group flex scroll-mt-16 items-start gap-3 px-4 py-3 transition-colors last:rounded-b-xl", flash && "bg-active-row")}>
       {/* a 24px target around an 18px circle */}
       <button
         type="button"
@@ -196,7 +199,7 @@ function TaskRow({
             <button
               type="button"
               disabled={!inLibrary}
-              title={inLibrary ? "Play where it was said" : "The recording was deleted"}
+              title={!inLibrary ? "The recording was deleted" : task.start != null ? "Play where it was said" : "Open the recording"}
               onClick={() => task.recordingId && openRecording(task.recordingId, task.start != null ? { time: task.start + 0.001, play: true } : undefined)}
               className="inline-flex min-w-0 items-center gap-1 rounded px-1 hover:bg-hover hover:text-fg disabled:pointer-events-none"
             >
@@ -215,7 +218,8 @@ function TaskRow({
         items={items}
         trigger={(p) => (
           // full strength: dimmed it fell under 3:1 against the card
-          <IconButton {...p} label="Task actions" size="sm">
+          // named with its task: a screen reader lists many of these
+          <IconButton {...p} label={`Task actions: ${task.title}`} title="Task actions" size="sm">
             <Ellipsis className="size-4" />
           </IconButton>
         )}
@@ -353,7 +357,7 @@ export function TasksView({ focus }: { focus?: string }) {
       <div className="min-h-0 flex-1 overflow-y-auto p-6">
         <div className="mx-auto max-w-3xl">
           {/* stays at the top while the list scrolls, so revealing a new task never hides it */}
-          <div className="sticky -top-6 z-10 -mx-6 -mt-6 bg-canvas px-6 pt-6 pb-1">
+          <div className="sticky -top-6 z-10 -mx-6 -mt-6 bg-canvas px-6 pt-6 pb-3">
             <QuickAdd onAdded={reveal} />
           </div>
           {error ? (
@@ -369,16 +373,15 @@ export function TasksView({ focus }: { focus?: string }) {
             </div>
           ) : tasks.length === 0 ? (
             <EmptyState icon={<ListTodo />} title="No tasks yet" className="pt-14">
-              Homework, readings and other action items from a recording's <b className="font-medium text-fg">Summary</b> land
-              here. Add them there after analyzing a recording, or turn on{" "}
+              Action items from a recording's <b className="font-medium text-fg">Summary</b> land here. Type one above, or turn on{" "}
               <button type="button" className="text-accent hover:underline" onClick={() => goToSettings("auto-add-tasks", true)}>
                 Add action items to Tasks
-              </button>{" "}
-              in Settings. You can also type one above.
+              </button>
+              .
             </EmptyState>
           ) : (
             <>
-              {/* status and text on one row, kinds under them: nothing jumps between views */}
+              {/* status, kind and text on one row: nothing jumps between views */}
               <div className="mt-4 flex items-center gap-2">
                 <Segmented<TaskShow>
                   label="Show"
@@ -397,7 +400,7 @@ export function TasksView({ focus }: { focus?: string }) {
                   <SelectMenu<TaskCategory | "all">
                     size="sm"
                     ariaLabel="Kind"
-                    className="w-44"
+                    className="w-36"
                     value={category}
                     onChange={setCategory}
                     options={[

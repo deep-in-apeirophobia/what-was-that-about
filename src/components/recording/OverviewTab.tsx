@@ -129,6 +129,12 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
       <ul className="space-y-1">
         {items.map((it) => {
           const isAdded = added.has(itemKey(it.text));
+          // once added, show the task as it is now (rescheduled, reprioritized), not as suggested
+          const t = isAdded ? taskFor(it.text) : undefined;
+          const due = t ? t.due : it.due;
+          const dueText = t ? t.dueText : it.dueText;
+          const category = t?.category ?? it.category;
+          const priority = t?.priority ?? it.priority;
           return (
             // no row hover: only its buttons do anything (as on the Tasks page)
             <li key={it.text} className="flex gap-2 rounded-lg px-1.5 py-1.5">
@@ -149,12 +155,13 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                       {formatTime(it.start)}
                     </button>
                   )}
-                  <DueChip due={it.due} dueText={it.dueText} />
+                  <DueChip due={due} dueText={dueText} done={t?.done} />
                   <span>
-                    {categoryLabel(it.category)}
+                    {categoryLabel(category)}
                     {/* plain text, but High still stands out (as on the Tasks page) */}
-                    {it.priority === "high" && <span className="font-medium text-fg"> · High</span>}
-                    {it.priority === "low" && " · Low"}
+                    {!t?.done && priority === "high" && <span className="font-medium text-fg"> · High</span>}
+                    {!t?.done && priority === "low" && " · Low"}
+                    {t?.done && " · Done"}
                   </span>
                   {it.owner && (
                     // the same owner mark as on the Tasks page
@@ -171,6 +178,7 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                   type="button"
                   onClick={() => goToTasks(taskFor(it.text)?.id)}
                   title="It's on your task list: show it there"
+                  aria-label={`View task: ${it.text}`}
                   // muted: the accent stays on what's left to add
                   className="flex h-7 shrink-0 items-center gap-0.5 rounded-md ps-1.5 pe-1 text-[12px] font-medium text-muted hover:bg-hover hover:text-fg"
                 >
@@ -187,6 +195,7 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                   aria-busy={busy(it.text)}
                   onClick={() => void add([it.text], it.text)}
                   title="Add to your task list"
+                  aria-label={`Add to tasks: ${it.text}`}
                   className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-accent hover:bg-accent-soft disabled:opacity-50"
                 >
                   {busy(it.text) ? <Spinner className="size-3.5" /> : <Plus className="size-3.5" />}

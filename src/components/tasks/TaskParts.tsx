@@ -112,6 +112,18 @@ export function TaskDialog({
   const [f, setF] = useState(initial);
   const dueRef = useRef<HTMLInputElement>(null);
   const today = useToday((s) => s.day);
+  // opened from a date chip ("Pick a date…"): open the calendar too, where the webview can
+  useEffect(() => {
+    if (!open || focus !== "due") return;
+    const t = window.setTimeout(() => {
+      try {
+        dueRef.current?.showPicker?.();
+      } catch {
+        // not allowed or not supported here: the field has focus, which is enough
+      }
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [open, focus]);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (open) setF(initial);
@@ -190,7 +202,17 @@ export function TaskDialog({
           <Field label="Due date" htmlFor="task-due">
             <input ref={dueRef} id="task-due" type="date" value={f.due ?? ""} onChange={(e) => set({ due: e.target.value || null })} className={inputClass} />
             {/* the native field's numbers ("12/04/2026") in the app's words, as on the chips */}
-            {f.due && <p className="mt-1 text-[11.5px] text-muted">{[formatDue(f.due, today), dueHint(f.due, today)].filter(Boolean).join(" · ")}</p>}
+            {f.due && (
+              // in the date's own tone, as on its chip: red overdue, amber today
+              <p
+                className={clsx(
+                  "mt-1 text-[11.5px]",
+                  dueState(f.due, today) === "overdue" ? "text-danger" : dueState(f.due, today) === "today" ? "text-warn" : "text-muted",
+                )}
+              >
+                {[formatDue(f.due, today), dueHint(f.due, today)].filter(Boolean).join(" · ")}
+              </p>
+            )}
           </Field>
           <Field label="Who" htmlFor="task-owner">
             <input
