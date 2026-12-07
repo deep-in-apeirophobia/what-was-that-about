@@ -2,6 +2,7 @@
 // Dates are local calendar days written as YYYY-MM-DD.
 
 import type { ActionItem, Task, TaskCategory, TaskPriority } from "./types";
+import { normalizeForMatch } from "./text";
 
 export const CATEGORIES: { id: TaskCategory; label: string; plural: string }[] = [
   { id: "assignment", label: "Assignment", plural: "Assignments" },
@@ -9,7 +10,8 @@ export const CATEGORIES: { id: TaskCategory; label: string; plural: string }[] =
   { id: "project", label: "Project", plural: "Projects" },
   { id: "exam", label: "Exam prep", plural: "Exam prep" },
   { id: "follow-up", label: "Follow-up", plural: "Follow-ups" },
-  { id: "task", label: "Task", plural: "Other tasks" },
+  // "Other" on the badge too: a "Task" badge on a task says nothing
+  { id: "task", label: "Other", plural: "Other" },
 ];
 
 export const PRIORITIES: { id: TaskPriority; label: string }[] = [
@@ -137,7 +139,9 @@ const GROUP_TITLES: Record<TaskGroupId, string> = {
   today: "Today",
   week: "Next 7 days",
   later: "Later",
-  none: "No deadline",
+  // "due date" everywhere (Due, Add due date, No due date): one word for one idea; and a task
+  // can have a deadline in words without a date
+  none: "No due date",
   done: "Done",
 };
 
@@ -165,15 +169,24 @@ export interface TaskFilter {
   query: string;
 }
 
+/** The filter's text matches the way the Library's does: Arabic and Persian letter and digit
+ *  forms count as the same (ي/ی, ك/ک, ۳/3…), and case doesn't matter. */
 export function filterTasks(tasks: readonly Task[], f: TaskFilter): Task[] {
-  const q = f.query.trim().toLowerCase();
+  const q = normalizeForMatch(f.query.trim()).toLowerCase();
   return tasks.filter(
     (t) =>
       (f.show === "all" || (f.show === "done") === t.done) &&
       (f.category === "all" || t.category === f.category) &&
       (!q ||
-        [t.title, t.details, t.owner ?? "", t.recordingTitle ?? "", t.dueText ?? ""].some((s) => s.toLowerCase().includes(q))),
+        [t.title, t.details, t.owner ?? "", t.recordingTitle ?? "", t.dueText ?? ""].some((s) =>
+          normalizeForMatch(s).toLowerCase().includes(q),
+        )),
   );
+}
+
+/** Open tasks past their day: the sidebar badge turns red for these (amber for today only). */
+export function overdueCount(tasks: readonly Task[], today: string = isoDay()): number {
+  return tasks.filter((t) => !t.done && t.due != null && t.due < today).length;
 }
 
 /** Open tasks due today or earlier: what the sidebar badge counts. */

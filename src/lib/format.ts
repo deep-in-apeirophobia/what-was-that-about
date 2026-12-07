@@ -81,6 +81,21 @@ export function formatDate(iso: string, now: Date = new Date()): string {
   return d.toLocaleDateString(undefined, opts);
 }
 
+/** Day only: "Today", "Yesterday", "Nov 30" (or "Nov 30, 2025"). For compact lists. */
+export function formatDay(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  if (sameDay(d, now)) return "Today";
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(d, yesterday)) return "Yesterday";
+  const opts: Intl.DateTimeFormatOptions =
+    d.getFullYear() === now.getFullYear()
+      ? { month: "short", day: "numeric" }
+      : { month: "short", day: "numeric", year: "numeric" };
+  return d.toLocaleDateString(undefined, opts);
+}
+
 /** USD per 1M tokens → `"$0.15"`, `"free"`, or `"—"` when unknown. */
 export function formatPrice(perMillion: number | null | undefined): string {
   if (perMillion == null || !Number.isFinite(perMillion)) return "—";

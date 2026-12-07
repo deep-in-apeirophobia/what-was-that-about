@@ -6,18 +6,26 @@ import { useApp } from "../store/app";
 import { usePlayer } from "../store/player";
 import { useRecording } from "../store/recording";
 import { Button } from "../components/ui/Button";
-import { isOverlayOpen } from "../components/ui/Dialog";
+import { isPageCovered } from "../components/ui/Dialog";
 import { Spinner } from "../components/ui/misc";
 import { PlayerBar } from "../components/recording/PlayerBar";
 import { RecordingHeader } from "../components/recording/RecordingHeader";
 import { SidePanel } from "../components/recording/SidePanel";
 import { Transcript } from "../components/recording/Transcript";
 
+function hasTextSelection(): boolean {
+  const sel = window.getSelection();
+  return !!sel && !sel.isCollapsed && sel.toString().trim().length > 0;
+}
+
+const CONTROLS =
+  "button, a[href], select, input, [role=button], [role=menuitem], [role=menuitemcheckbox], [role=switch], [role=radio], [role=option], [role=checkbox], [role=tab]";
+
 /** Space, arrows and Ctrl/Cmd+F while a recording is open. */
 function usePlayerShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isOverlayOpen()) return;
+      if (e.defaultPrevented || isPageCovered()) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
         const rec = useRecording.getState();
@@ -31,16 +39,19 @@ function usePlayerShortcuts() {
       if (mod || e.altKey || isTypingTarget(e.target)) return;
       const player = usePlayer.getState();
       const segments = useRecording.getState().detail?.segments ?? [];
+      // Waveform labels live in a shadow root; look at the element that really has focus.
+      const t = (e.composedPath()[0] ?? e.target) as HTMLElement | null;
       if (e.key === " " || e.code === "Space") {
-        // Space means play/pause, even on a focused button (preventDefault stops the click).
-        // Widgets where Space has its own meaning keep it.
-        const t = e.target as HTMLElement | null;
-        if (t?.closest("[role=menuitem], [role=menuitemcheckbox], [role=switch], [role=radio], [role=option], [role=checkbox]")) return;
+        // A focused control owns Space, except the Play button and transcript sentences,
+        // where Space still means play/pause.
+        if (t instanceof HTMLElement && t.closest(CONTROLS) && (!t.closest("[data-player-keys]") || t.closest("[role=menu]"))) return;
         e.preventDefault();
         player.toggle();
       } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        const t = e.target as HTMLElement | null;
-        if (t?.closest("[role=tablist], [role=radiogroup], [role=menu]")) return;
+        if (t instanceof HTMLElement && t.closest("[role=tablist], [role=radiogroup], [role=menu], [role=slider], input[type=range]")) return;
+        // Shift+Left/Right extend a text selection that's already started (caret browsing);
+        // Shift+Up/Down on a focused sentence starts one (see Transcript).
+        if (e.shiftKey && hasTextSelection()) return;
         e.preventDefault();
         const forward = e.key === "ArrowRight";
         if (e.shiftKey) {
@@ -88,6 +99,7 @@ export function RecordingView({ id }: { id: string }) {
   const waveform = useRecording((s) => s.waveform);
   const waveformError = useRecording((s) => s.waveformError);
   const navigate = useApp((s) => s.navigate);
+  const panelHidden = useApp((s) => s.panelHidden);
 
   useEffect(() => {
     void open(id);
@@ -128,7 +140,7 @@ export function RecordingView({ id }: { id: string }) {
         <section className="flex min-w-0 flex-1 flex-col" aria-label="Transcript">
           <Transcript />
         </section>
-        <SidePanel />
+        {!panelHidden && <SidePanel />}
       </div>
       <PlayerBar
         recording={detail.recording}

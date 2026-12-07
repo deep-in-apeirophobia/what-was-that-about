@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import {
   AlertCircle,
-  Crosshair,
+  
   Pause,
   Play,
   RotateCcw,
@@ -218,8 +218,7 @@ export function PlayerBar({
   const playing = usePlayer((s) => s.playing);
   const duration = usePlayer((s) => s.duration);
   const rate = usePlayer((s) => s.rate);
-  const follow = usePlayer((s) => s.follow);
-  const { toggle, skip, seek, setRate, setFollow } = usePlayer.getState();
+  const { toggle, skip, seek, setRate } = usePlayer.getState();
   const total = duration || recording.durationSec || waveform?.durationSec || 0;
 
   const prevSentence = () => seek(previousSegmentTime(segments, usePlayer.getState().time));
@@ -267,7 +266,7 @@ export function PlayerBar({
           <IconButton label="Back 5 seconds (←)" onClick={() => skip(-5)}>
             <RotateCcw className="size-4" />
           </IconButton>
-          <IconButton label={playing ? "Pause (Space)" : "Play (Space)"} onClick={toggle} variant="primary" size="lg" disabled={!source.url}>
+          <IconButton label={playing ? "Pause (Space)" : "Play (Space)"} onClick={toggle} variant="primary" size="lg" disabled={!source.url} data-player-keys>
             {playing ? <Pause className="size-4.5" fill="currentColor" /> : <Play className="size-4.5 translate-x-px" fill="currentColor" />}
           </IconButton>
           <IconButton label="Forward 5 seconds (→)" onClick={() => skip(5)}>
@@ -296,13 +295,6 @@ export function PlayerBar({
             )}
           />
           <VolumeControl />
-          <IconButton
-            label={follow ? "Follow along: on" : "Follow along: off"}
-            active={follow}
-            onClick={() => setFollow(!follow)}
-          >
-            <Crosshair className="size-4" />
-          </IconButton>
         </div>
       </div>
     </div>

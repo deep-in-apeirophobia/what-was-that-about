@@ -4,6 +4,17 @@ import type { Recording, TranscriptionStage } from "../lib/types";
 import type { ProgressInfo } from "../store/library";
 import { Badge } from "./ui/misc";
 
+/** A recording's status in words, everywhere it's named. A file that needs decoding reads as
+ *  "Not transcribed": opening it decodes it on its own, so the user has nothing extra to do. */
+export const STATUS_WORDS: Record<Recording["status"], string> = {
+  new: "Not transcribed",
+  needsDecode: "Not transcribed",
+  queued: "Queued",
+  transcribing: "Transcribing",
+  ready: "Transcribed",
+  error: "Transcription failed",
+};
+
 export const STAGE_LABELS: Record<TranscriptionStage, string> = {
   queued: "Queued",
   decoding: "Decoding audio",
@@ -47,20 +58,16 @@ export function StatusDot({ recording, className }: { recording: Recording; clas
       ? "bg-ok"
       : status === "error"
         ? "bg-danger"
-        : status === "needsDecode"
-          ? "bg-warn"
-          : "bg-line-strong";
-  const label =
-    status === "ready" ? "Transcribed" : status === "error" ? "Error" : status === "needsDecode" ? "Needs decoding" : "Not transcribed";
+        : "bg-line-strong";
+  const label = STATUS_WORDS[status];
   return <span className={clsx("inline-block size-2 shrink-0 rounded-full", color, className)} role="img" aria-label={label} title={label} />;
 }
 
 export function StatusBadge({ recording, progress }: { recording: Recording; progress?: ProgressInfo }) {
   switch (recording.status) {
     case "new":
-      return <Badge>Not transcribed</Badge>;
     case "needsDecode":
-      return <Badge tone="warn">Needs decoding</Badge>;
+      return <Badge>{STATUS_WORDS[recording.status]}</Badge>;
     case "queued":
       return (
         <Badge tone="accent">

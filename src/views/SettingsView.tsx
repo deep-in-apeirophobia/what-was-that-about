@@ -18,29 +18,64 @@ import { attempt, toast } from "../store/toasts";
 import { formatBytes, useUpdates } from "../store/updates";
 import { Button, IconButton } from "../components/ui/Button";
 import { ConfirmDialog } from "../components/ui/Dialog";
+import { DisclosureChevron } from "../components/ui/Disclosure";
+import { SelectMenu } from "../components/ui/SelectMenu";
 import { Badge, Segmented, Spinner, Switch, inputClass } from "../components/ui/misc";
 
 const QUICK_PICKS = ["deepseek/deepseek-v4-flash", "openai/gpt-6-luna", "anthropic/claude-haiku-5.5"];
 
-function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+function Section({
+  title,
+  description,
+  children,
+  collapsible,
+  id,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+  /** Starts closed; the header toggles it. */
+  collapsible?: boolean;
+  /** Anchor for links into Settings (`goToSettings`). */
+  id?: string;
+}) {
+  const [open, setOpen] = useState(!collapsible);
+  const heading = (
+    <>
+      <h2 className="text-[14px] font-semibold">{title}</h2>
+      {description && <p className="mt-0.5 text-[12.5px] text-muted">{description}</p>}
+    </>
+  );
   return (
-    <section className="rounded-xl border border-line bg-surface shadow-card">
-      <div className="border-b border-line px-5 py-3.5">
-        <h2 className="text-[14px] font-semibold">{title}</h2>
-        {description && <p className="mt-0.5 text-[12.5px] text-muted">{description}</p>}
-      </div>
-      <div className="divide-y divide-line">{children}</div>
+    <section id={id} className="scroll-mt-4 rounded-xl border border-line bg-surface shadow-card">
+      {collapsible ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className={clsx("flex w-full items-center gap-3 px-5 py-3.5 text-left hover:bg-hover/50", open && "border-b border-line")}
+        >
+          <span className="min-w-0 flex-1">{heading}</span>
+          <DisclosureChevron open={open} className="size-4 text-muted" />
+        </button>
+      ) : (
+        <div className="border-b border-line px-5 py-3.5">{heading}</div>
+      )}
+      {open && <div className="divide-y divide-line">{children}</div>}
     </section>
   );
 }
 
 function Row({
+  id,
   label,
   description,
   htmlFor,
   children,
   stacked,
 }: {
+  /** For links straight to this setting (`goToSettings`). */
+  id?: string;
   label: string;
   description?: ReactNode;
   htmlFor?: string;
@@ -48,7 +83,7 @@ function Row({
   stacked?: boolean;
 }) {
   return (
-    <div className={clsx("px-5 py-3.5", stacked ? "space-y-2.5" : "flex items-center gap-6")}>
+    <div id={id} className={clsx("px-5 py-3.5", stacked ? "space-y-2.5" : "flex items-center gap-6")}>
       <div className="min-w-0 flex-1">
         <label htmlFor={htmlFor} className="block text-[13px] font-medium">
           {label}
@@ -121,17 +156,21 @@ function ApiKeyField({ value, onSave }: { value: string; onSave: (v: string) => 
           {result.text}
         </div>
       )}
+      {dirty && <p className="text-[12px] text-warn">Not saved yet. Press Save or Enter to keep this key.</p>}
     </div>
   );
 }
 
-/** How Ask treats images and voice messages with this model. */
+/** How Ask treats images and voice messages with this model, in one plain sentence. */
 function attachmentHint(m: LlmModelInfo): string {
   const image = m.inputModalities?.includes("image");
   const audio = m.inputModalities?.includes("audio");
-  const img = image ? "sees attached images itself" : "gets descriptions of attached images (by the newest OpenAI Luna)";
-  const voice = audio ? "hears voice messages itself" : "gets voice messages transcribed by your speech model";
-  return `In Ask, ${m.name} ${img} and ${voice}.`;
+  if (image && audio) return "It can look at images and listen to voice messages you attach in Ask.";
+  const parts = [
+    image ? "It looks at images you attach in Ask" : "Images you attach in Ask are described to it by another model",
+    audio ? "and listens to voice messages." : "and voice messages are transcribed on this computer first.",
+  ];
+  return parts.join(" ");
 }
 
 function LlmPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
@@ -140,6 +179,8 @@ function LlmPicker({ value, onChange }: { value: string; onChange: (id: string) 
   const load = useLlmModels((s) => s.load);
   const [filter, setFilter] = useState("");
   const [custom, setCustom] = useState("");
+  // The full catalogue is for people who want something other than the quick picks.
+  const [browsing, setBrowsing] = useState(() => !QUICK_PICKS.includes(value));
   useEffect(() => load(), [load]);
 
   const visible = useMemo(() => filterLlmModels(models ?? [], filter), [models, filter]);
@@ -164,7 +205,6 @@ function LlmPicker({ value, onChange }: { value: string; onChange: (id: string) 
             >
               {value === id && <Check className="size-3.5" />}
               <span className="font-medium">{m?.name ?? id}</span>
-              {m && <span className="text-[11.5px] text-faint">{formatPrice(m.promptPrice)} in</span>}
             </button>
           );
         })}
@@ -172,94 +212,102 @@ function LlmPicker({ value, onChange }: { value: string; onChange: (id: string) 
 
       {byId(value) && <p className="text-[11.5px] text-faint">{attachmentHint(byId(value)!)}</p>}
 
-      <div className="overflow-hidden rounded-lg border border-line">
-        <div className="relative border-b border-line">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-          <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Search OpenRouter models…"
-            aria-label="Search language models"
-            className="h-8 w-full bg-transparent pr-2.5 pl-8 text-[13px] outline-none placeholder:text-faint"
-          />
-        </div>
-        <div className="max-h-56 overflow-y-auto" role="listbox" aria-label="Language models">
-          {models == null ? (
-            <div className="flex justify-center py-5">
-              <Spinner />
+      {!browsing ? (
+        <button type="button" className="text-[12.5px] font-medium text-accent hover:underline" onClick={() => setBrowsing(true)}>
+          Choose another model…
+        </button>
+      ) : (
+        <>
+          <div className="overflow-hidden rounded-lg border border-line">
+            <div className="relative border-b border-line">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Search OpenRouter models…"
+                aria-label="Search language models"
+                className="h-8 w-full bg-transparent pr-2.5 pl-8 text-[13px] outline-none placeholder:text-faint"
+              />
             </div>
-          ) : error ? (
-            <div className="flex items-center justify-between gap-3 px-3 py-3 text-[12.5px] text-danger">
-              <span>Couldn't load the model list: {error}</span>
-              <Button size="sm" icon={<RefreshCw className="size-3" />} onClick={() => load(true)}>
-                Retry
-              </Button>
+            <div className="max-h-56 overflow-y-auto" role="listbox" aria-label="Language models">
+              {models == null ? (
+                <div className="flex justify-center py-5">
+                  <Spinner />
+                </div>
+              ) : error ? (
+                <div className="flex items-center justify-between gap-3 px-3 py-3 text-[12.5px] text-danger">
+                  <span>Couldn't load the model list: {error}</span>
+                  <Button size="sm" icon={<RefreshCw className="size-3" />} onClick={() => load(true)}>
+                    Retry
+                  </Button>
+                </div>
+              ) : visible.length === 0 ? (
+                <div className="px-3 py-4 text-center text-[12.5px] text-muted">No models match.</div>
+              ) : (
+                visible.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="option"
+                    aria-selected={m.id === value}
+                    onClick={() => onChange(m.id)}
+                    className={clsx(
+                      "flex w-full items-center gap-3 px-3 py-1.5 text-left text-[12.5px]",
+                      m.id === value ? "bg-accent-soft" : "hover:bg-hover",
+                    )}
+                  >
+                    <Check className={clsx("size-3.5 shrink-0 text-accent", m.id !== value && "invisible")} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate font-medium">{m.name}</span>
+                        {m.inputModalities?.includes("image") && (
+                          <ImageIcon className="size-3 shrink-0 text-faint" aria-label="Accepts images" />
+                        )}
+                        {m.inputModalities?.includes("audio") && (
+                          <AudioLines className="size-3 shrink-0 text-faint" aria-label="Accepts audio" />
+                        )}
+                      </span>
+                      <span className="block truncate font-mono text-[11px] text-faint">{m.id}</span>
+                    </span>
+                    <span className="shrink-0 text-right text-[11.5px] text-muted tabular-nums">
+                      {formatPrice(m.promptPrice)} / {formatPrice(m.completionPrice)}
+                      <span className="block text-[10.5px] text-faint">in / out per 1M</span>
+                    </span>
+                  </button>
+                ))
+              )}
             </div>
-          ) : visible.length === 0 ? (
-            <div className="px-3 py-4 text-center text-[12.5px] text-muted">No models match.</div>
-          ) : (
-            visible.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                role="option"
-                aria-selected={m.id === value}
-                onClick={() => onChange(m.id)}
-                className={clsx(
-                  "flex w-full items-center gap-3 px-3 py-1.5 text-left text-[12.5px]",
-                  m.id === value ? "bg-accent-soft" : "hover:bg-hover",
-                )}
-              >
-                <Check className={clsx("size-3.5 shrink-0 text-accent", m.id !== value && "invisible")} />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5">
-                    <span className="truncate font-medium">{m.name}</span>
-                    {m.inputModalities?.includes("image") && (
-                      <ImageIcon className="size-3 shrink-0 text-faint" aria-label="Accepts images" />
-                    )}
-                    {m.inputModalities?.includes("audio") && (
-                      <AudioLines className="size-3 shrink-0 text-faint" aria-label="Accepts audio" />
-                    )}
-                  </span>
-                  <span className="block truncate font-mono text-[11px] text-faint">{m.id}</span>
-                </span>
-                <span className="shrink-0 text-right text-[11.5px] text-muted tabular-nums">
-                  {formatPrice(m.promptPrice)} / {formatPrice(m.completionPrice)}
-                  <span className="block text-[10.5px] text-faint">in / out per 1M</span>
-                </span>
-              </button>
-            ))
-          )}
-        </div>
-      </div>
-      <div className="flex items-center gap-2">
-        <input
-          value={custom}
-          onChange={(e) => setCustom(e.target.value)}
-          placeholder="…or type any model id, e.g. vendor/model-name"
-          aria-label="Custom model id"
-          spellCheck={false}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && custom.trim()) {
-              onChange(custom.trim());
-              setCustom("");
-            }
-          }}
-          className={clsx(inputClass, "font-mono")}
-        />
-        <Button
-          disabled={!custom.trim()}
-          onClick={() => {
-            onChange(custom.trim());
-            setCustom("");
-          }}
-        >
-          Use
-        </Button>
-      </div>
-      <div className="text-[12px] text-muted">
-        Current: <span className="font-mono">{value}</span>
-      </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              value={custom}
+              onChange={(e) => setCustom(e.target.value)}
+              placeholder="…or type any model id, e.g. vendor/model-name"
+              aria-label="Custom model id"
+              spellCheck={false}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && custom.trim()) {
+                  onChange(custom.trim());
+                  setCustom("");
+                }
+              }}
+              className={clsx(inputClass, "font-mono")}
+            />
+            <Button
+              disabled={!custom.trim()}
+              onClick={() => {
+                onChange(custom.trim());
+                setCustom("");
+              }}
+            >
+              Use
+            </Button>
+          </div>
+          <div className="text-[12px] text-muted">
+            Current: <span className="font-mono">{value}</span>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -465,6 +513,11 @@ function UpdatesSection({ settings, update }: { settings: Settings; update: (p: 
   );
 }
 
+function speechModelsSummary(models: { name: string; status: string }[]): string {
+  const ready = models.filter((m) => m.status === "ready").map((m) => m.name);
+  return ready.length ? `Installed: ${ready.join(", ")}.` : "None installed yet. Install one to transcribe recordings.";
+}
+
 export function SettingsView() {
   const settings = useSettings((s) => s.settings);
   const system = useSettings((s) => s.system);
@@ -505,7 +558,7 @@ export function SettingsView() {
       <header className="flex items-center border-b border-line px-6 py-3.5">
         <div className="mr-auto">
           <h1 className="text-[17px] font-semibold">Settings</h1>
-          <p className="text-[12.5px] text-muted">Changes are saved automatically.</p>
+          <p className="text-[12.5px] text-muted">Changes save as you make them. The API key saves when you press Save.</p>
         </div>
         <span className="flex items-center gap-1.5 text-[12px] text-faint" aria-live="polite">
           {saving ? (
@@ -522,7 +575,64 @@ export function SettingsView() {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-5 p-6">
-          <Section title="AI features" description="Summaries, chapters, topics, Q&A and docs use OpenRouter. Only transcript text is sent.">
+          <Section id="transcription" title="Transcription" description="Speech models run on this computer, so recordings never leave it to be transcribed.">
+            <Row label="Language" htmlFor="settings-language" description="The language your recordings are in. Models are ranked for it.">
+              <LanguageSelect id="settings-language" align="end" />
+            </Row>
+            <Row label="Speech models" description={speechModelsSummary(models)}>
+              <Button onClick={() => navigate({ name: "models" })}>Open speech models</Button>
+            </Row>
+            <Row
+              label="Default speech model"
+              htmlFor="default-model"
+              description="Used for new transcriptions and voice messages in this language. “Automatic” picks the most accurate installed model that runs faster than real time here."
+            >
+              <SelectMenu
+                id="default-model"
+                align="end"
+                ariaLabel="Default speech model"
+                value={installedForLanguage.some((m) => m.id === settings.defaultModelId) ? settings.defaultModelId : ""}
+                onChange={(defaultModelId) => void update({ defaultModelId })}
+                options={[
+                  {
+                    value: "",
+                    label: `Automatic${autoModel ? ` (${autoModel.name})` : ` (no ${languageName(settings.transcriptionLanguage)} model installed)`}`,
+                  },
+                  ...installedForLanguage.map((m) => ({
+                    value: m.id,
+                    label: m.name,
+                    group: `Installed · ${languageName(settings.transcriptionLanguage)}`,
+                  })),
+                ]}
+              />
+            </Row>
+            <Row
+              label="Use GPU"
+              description={
+                gpuUsable ? (
+                  "Much faster for Whisper models (Taraneh, large-v3, turbo, kotoba)."
+                ) : (
+                  <span className="flex items-center gap-1.5">
+                    <Badge tone="warn">No usable GPU</Badge> Transcription runs on the CPU.
+                  </span>
+                )
+              }
+            >
+              <Switch label="Use GPU" checked={settings.useGpu && gpuUsable} disabled={!gpuUsable} onChange={(useGpu) => void update({ useGpu })} />
+            </Row>
+            <Row label="Persian digits" description="Write spoken numbers as digits in Persian transcripts.">
+              <Switch label="Persian digits" checked={settings.persianDigits} onChange={(persianDigits) => void update({ persianDigits })} />
+            </Row>
+            <Row label="Precise word timings" description="More accurate karaoke highlighting with Whisper; transcription is slower.">
+              <Switch
+                label="Precise word timings"
+                checked={settings.preciseWordTimings}
+                onChange={(preciseWordTimings) => void update({ preciseWordTimings })}
+              />
+            </Row>
+          </Section>
+
+          <Section title="AI features" description="Summaries, chapters, topics, Ask and Docs use OpenRouter. It receives transcript text, plus any images or voice messages you attach in Ask.">
             <Row
               label="OpenRouter API key"
               htmlFor="api-key"
@@ -544,12 +654,16 @@ export function SettingsView() {
                 value={settings.openrouterApiKey}
                 onSave={async (v) => {
                   const ok = await update({ openrouterApiKey: v });
-                  if (ok) toast.success(v ? "API key saved" : "API key removed");
+                  if (!ok) return ok;
+                  toast.success(v ? "API key saved" : "API key removed");
+                  // came here from an "Add API key" prompt: go back to what they were doing
+                  const back = useApp.getState().returnFromSettings;
+                  if (v && back) useApp.getState().navigate(back);
                   return ok;
                 }}
               />
             </Row>
-            <Row label="Language model" stacked description="Cheaper models work well for summaries and Q&A. Prices are USD per million tokens.">
+            <Row label="Language model" stacked description="The recommended models are cheap and work well for summaries and questions.">
               <LlmPicker value={settings.llmModel} onChange={(llmModel) => void update({ llmModel })} />
             </Row>
             <Row
@@ -561,15 +675,6 @@ export function SettingsView() {
                 value={settings.llmEffort}
                 onChange={(llmEffort) => void update({ llmEffort })}
                 options={EFFORTS}
-              />
-            </Row>
-            <Row label="Embedding model" htmlFor="embedding-model" description="Used for semantic search. Changing it requires re-indexing.">
-              <TextSetting
-                id="embedding-model"
-                value={settings.embeddingModel}
-                placeholder="baai/bge-m3"
-                onSave={(v) => void update({ embeddingModel: v || "baai/bge-m3" })}
-                className="w-64 font-mono"
               />
             </Row>
             <Row label="AI output language" description="“Auto” answers in the language of the recording.">
@@ -592,8 +697,9 @@ export function SettingsView() {
               />
             </Row>
             <Row
+              id="auto-add-tasks"
               label="Add action items to Tasks"
-              description="Put the assignments, readings and other to-dos an analysis finds straight on your task list. Otherwise you pick them from a recording's Overview."
+              description="Put the assignments, readings and other to-dos an analysis finds straight on your task list. Otherwise you pick them from a recording's Summary."
             >
               <Switch
                 label="Add action items to Tasks"
@@ -603,106 +709,9 @@ export function SettingsView() {
             </Row>
           </Section>
 
-          <Section title="Transcription">
-            <Row label="Language" htmlFor="settings-language" description="The language your recordings are in. Models are ranked for it.">
-              <LanguageSelect id="settings-language" />
-            </Row>
-            <Row
-              label="Default speech model"
-              htmlFor="default-model"
-              description={
-                <>
-                  Used for new transcriptions and voice messages in this language. “Automatic” picks the most accurate installed model
-                  that runs faster than real time here.{" "}
-                  <button type="button" className="text-accent hover:underline" onClick={() => navigate({ name: "models" })}>
-                    Compare models
-                  </button>
-                </>
-              }
-            >
-              <select
-                id="default-model"
-                value={installedForLanguage.some((m) => m.id === settings.defaultModelId) ? settings.defaultModelId : ""}
-                onChange={(e) => void update({ defaultModelId: e.target.value })}
-                className={clsx(inputClass, "w-60")}
-              >
-                <option value="">Automatic{autoModel ? ` (${autoModel.name})` : ` (no ${languageName(settings.transcriptionLanguage)} model installed)`}</option>
-                {installedForLanguage.length > 0 && (
-                  <optgroup label={`Installed · ${languageName(settings.transcriptionLanguage)}`}>
-                    {installedForLanguage.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
-            </Row>
-            <Row
-              label="Use GPU"
-              description={
-                gpuUsable ? (
-                  "Much faster for Whisper models (Taraneh, large-v3, turbo, kotoba)."
-                ) : (
-                  <span className="flex items-center gap-1.5">
-                    <Badge tone="warn">No usable GPU</Badge> Transcription runs on the CPU.
-                  </span>
-                )
-              }
-            >
-              <Switch label="Use GPU" checked={settings.useGpu && gpuUsable} disabled={!gpuUsable} onChange={(useGpu) => void update({ useGpu })} />
-            </Row>
-            <Row label="CPU threads" htmlFor="threads" description={`0 = automatic${system ? ` (this computer has ${system.cpuCores} cores)` : ""}.`}>
-              <TextSetting
-                id="threads"
-                type="number"
-                min={0}
-                max={256}
-                value={String(settings.threads)}
-                onSave={(v) => {
-                  const n = Math.round(Number(v));
-                  if (!Number.isFinite(n) || n < 0) {
-                    toast.error("Threads must be 0 or a positive number");
-                    return;
-                  }
-                  void update({ threads: n });
-                }}
-                className="w-24 text-right tabular-nums"
-              />
-            </Row>
-            <Row label="Whisper model format" description="Applies when converting Taraneh-WLarge. q8_0 is smaller and faster; f16 is marginally more accurate.">
-              <Segmented<WhisperQuant>
-                label="Whisper model format"
-                value={settings.whisperQuant}
-                onChange={(whisperQuant) => void update({ whisperQuant })}
-                options={[
-                  { value: "q8_0", label: "q8_0 · smaller" },
-                  { value: "f16", label: "f16" },
-                ]}
-              />
-            </Row>
-            <Row label="Keep source weights" description="Keep the original safetensors after conversion (uses ~3 GB more disk).">
-              <Switch
-                label="Keep source weights"
-                checked={settings.keepSourceWeights}
-                onChange={(keepSourceWeights) => void update({ keepSourceWeights })}
-              />
-            </Row>
-            <Row label="Persian digits" description="Write spoken numbers as digits in Persian transcripts.">
-              <Switch label="Persian digits" checked={settings.persianDigits} onChange={(persianDigits) => void update({ persianDigits })} />
-            </Row>
-            <Row label="Precise word timings" description="More accurate karaoke highlighting with Whisper; transcription is slower.">
-              <Switch
-                label="Precise word timings"
-                checked={settings.preciseWordTimings}
-                onChange={(preciseWordTimings) => void update({ preciseWordTimings })}
-              />
-            </Row>
-          </Section>
-
           <Section
             title="Speakers"
-            description="Who speaks when, found on this computer from the voices in a recording. Needs a speaker model (Models page)."
+            description="Who speaks when, found on this computer from the voices in a recording. Needs a speaker model (Settings → Speech models)."
           >
             <Row label="Detect speakers after transcribing" description="Adds a few seconds per hour of audio. You can also detect them later from the transcript.">
               <Switch
@@ -713,19 +722,14 @@ export function SettingsView() {
             </Row>
             {speakerModels.length > 1 && (
               <Row label="Speaker model" htmlFor="speaker-model">
-                <select
+                <SelectMenu
                   id="speaker-model"
+                  align="end"
+                  ariaLabel="Speaker model"
                   value={settings.speakerModelId}
-                  onChange={(e) => void update({ speakerModelId: e.target.value })}
-                  className={clsx(inputClass, "w-60")}
-                >
-                  {speakerModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                      {m.status === "ready" ? "" : " (not installed)"}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(speakerModelId) => void update({ speakerModelId })}
+                  options={speakerModels.map((m) => ({ value: m.id, label: `${m.name}${m.status === "ready" ? "" : " (not installed)"}` }))}
+                />
               </Row>
             )}
             <Row label="Saved voices" description="People you named. They are recognized in other recordings and can be asked about in Ask your library.">
@@ -744,6 +748,7 @@ export function SettingsView() {
           </Section>
 
           <Section
+            id="privacy"
             title="Privacy"
             description="Anonymous and on by default. Never includes recordings, transcripts, notes, titles, file names, search text or keys."
           >
@@ -786,6 +791,54 @@ export function SettingsView() {
                   { value: "light", label: "Light" },
                   { value: "dark", label: "Dark" },
                 ]}
+              />
+            </Row>
+          </Section>
+
+          <Section title="Advanced" description="Rarely needed. The defaults work for most people." collapsible>
+            <Row label="CPU threads" htmlFor="threads" description={`0 = automatic${system ? ` (this computer has ${system.cpuCores} cores)` : ""}.`}>
+              <TextSetting
+                id="threads"
+                type="number"
+                min={0}
+                max={256}
+                value={String(settings.threads)}
+                onSave={(v) => {
+                  const n = Math.round(Number(v));
+                  if (!Number.isFinite(n) || n < 0) {
+                    toast.error("Threads must be 0 or a positive number");
+                    return;
+                  }
+                  void update({ threads: n });
+                }}
+                className="w-24 text-right tabular-nums"
+              />
+            </Row>
+            <Row label="Whisper model format" description="Applies when converting Taraneh-WLarge. q8_0 is smaller and faster; f16 is marginally more accurate.">
+              <Segmented<WhisperQuant>
+                label="Whisper model format"
+                value={settings.whisperQuant}
+                onChange={(whisperQuant) => void update({ whisperQuant })}
+                options={[
+                  { value: "q8_0", label: "q8_0 · smaller" },
+                  { value: "f16", label: "f16" },
+                ]}
+              />
+            </Row>
+            <Row label="Keep source weights" description="Keep the original safetensors after conversion (uses ~3 GB more disk).">
+              <Switch
+                label="Keep source weights"
+                checked={settings.keepSourceWeights}
+                onChange={(keepSourceWeights) => void update({ keepSourceWeights })}
+              />
+            </Row>
+            <Row label="Embedding model" htmlFor="embedding-model" description="Used for semantic search. Changing it requires re-indexing.">
+              <TextSetting
+                id="embedding-model"
+                value={settings.embeddingModel}
+                placeholder="baai/bge-m3"
+                onSave={(v) => void update({ embeddingModel: v || "baai/bge-m3" })}
+                className="w-64 font-mono"
               />
             </Row>
           </Section>

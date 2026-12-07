@@ -1405,6 +1405,37 @@ impl Db {
         Ok(())
     }
 
+    /// Put a deleted task back as it was (Undo): the same id, the deadline as it was said
+    /// and the action item it came from, so the recording still knows it's added. Its
+    /// recording link is kept only while that recording exists.
+    pub fn restore_task(&self, t: &Task) -> Result<Task> {
+        let f = Self::clean_task(&TaskFields {
+            title: t.title.clone(),
+            details: t.details.clone(),
+            category: t.category.clone(),
+            priority: t.priority.clone(),
+            due: t.due.clone(),
+            owner: t.owner.clone(),
+        })?;
+        let recording_id = t
+            .recording_id
+            .as_deref()
+            .filter(|id| self.recording(id).is_ok())
+            .map(String::from);
+        let restored = Task {
+            recording_id,
+            title: f.title,
+            details: f.details,
+            category: f.category,
+            priority: f.priority,
+            due: f.due,
+            owner: f.owner,
+            ..t.clone()
+        };
+        Self::insert_task(&self.conn, &restored)?;
+        self.task(&restored.id)
+    }
+
     // ---- embeddings
 
     pub fn replace_embeddings(
@@ -2279,6 +2310,19 @@ pub(crate) mod tests {
         );
         db.delete_task(hw_id).unwrap();
         assert_eq!(db.tasks().unwrap().len(), 2);
+
+        // Undo puts the very same task back: id, spoken deadline, source wording
+        db.insert_recording(&sample_recording("r2")).unwrap();
+        let mut said = ActionItem::from("Hand in the essay");
+        said.due_text = Some("next session".into());
+        let gone = db.add_action_items("r2", &[said]).unwrap().remove(0);
+        db.delete_task(&gone.id).unwrap();
+        let back = db.restore_task(&gone).unwrap();
+        assert_eq!(back, gone);
+        // and its recording link only while the recording exists
+        db.delete_task(&gone.id).unwrap();
+        db.delete_recording("r2").unwrap();
+        assert_eq!(db.restore_task(&gone).unwrap().recording_id, None);
     }
 
     fn msg(thread: &ChatThread, role: &str, content: &str) -> ChatMessage {

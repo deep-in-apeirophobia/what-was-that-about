@@ -111,7 +111,7 @@ export async function analyzeRecording(id: string, { fixFirst = false } = {}): P
     const tasks = items
       ? useSettings.getState().settings?.autoAddTasks
         ? ` ${pluralize(items, "action item")} went to your tasks.`
-        : ` Found ${pluralize(items, "action item")}; add them to your tasks from the Overview.`
+        : ` Found ${pluralize(items, "action item")}; add them to your tasks from the Summary.`
       : "";
     toast.success(
       "Analysis ready",

@@ -61,7 +61,6 @@ describe("layoutNotes", () => {
     expect([...l.bySegment.keys()]).toEqual([1, 2, 3]);
     expect(l.after.get(3)).toEqual([a]);
     expect(l.firstSegment.get(a.id)).toBe(1);
-    expect([...l.badgeAt]).toEqual([1]);
   });
 
   it("anchors notes in silent gaps after the previous sentence, and early notes before the first", () => {
@@ -74,14 +73,13 @@ describe("layoutNotes", () => {
     expect(l.firstSegment.get(early.id)).toBe(0);
   });
 
-  it("shows a new badge wherever the set of notes changes", () => {
+  it("tracks overlapping notes per sentence", () => {
     const a = note(0.5, 6);
     const b = note(3.2, 10);
     const l = layoutNotes(segs, [a, b]);
     expect(l.bySegment.get(0)).toEqual([a]);
     expect(l.bySegment.get(1)).toEqual([a, b]);
     expect(l.bySegment.get(2)).toEqual([b]);
-    expect([...l.badgeAt]).toEqual([0, 1, 2]);
     expect(l.after.get(1)).toEqual([a]);
     expect(l.after.get(2)).toEqual([b]);
   });

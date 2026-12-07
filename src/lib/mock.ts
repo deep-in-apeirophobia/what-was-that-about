@@ -1382,7 +1382,7 @@ export const handlers: Record<string, Handler> = {
     const s = getRec(str(args, "id"));
     const modelId = optStr(args, "modelId") ?? resolveDefaultModel(models, settings)?.id ?? "";
     if (!models.some((m) => m.status === "ready")) {
-      throw new Error("No speech model is installed yet. Install one from the Models page.");
+      throw new Error("No speech model is installed yet. Install one from Settings → Speech models.");
     }
     const model = getModel(modelId);
     if (model.status !== "ready") throw new Error(`${model.name} isn't installed. Pick another model or install it first.`);
@@ -1536,6 +1536,12 @@ export const handlers: Record<string, Handler> = {
     getTask(str(args, "id"));
     await sleep(80);
     tasks = tasks.filter((t) => t.id !== args.id);
+  },
+  restore_task: async (args) => {
+    const t = args.task as Task;
+    await sleep(80);
+    tasks = [...tasks.filter((x) => x.id !== t.id), t];
+    return t;
   },
 
   list_all_notes: async () => {
@@ -1879,7 +1885,7 @@ export const handlers: Record<string, Handler> = {
   // ---- speakers
   detect_speakers: async (args) => {
     const s = getRec(str(args, "id"));
-    if (!speakerModelReady()) throw new Error("Install a speaker model from the Models page to detect speakers.");
+    if (!speakerModelReady()) throw new Error("Install a speaker model from Settings → Speech models to detect speakers.");
     if (!s.segments.length) throw new Error("Transcribe the recording before detecting speakers.");
     if (speakerJobs.has(s.rec.id)) throw new Error("Speakers are already being detected.");
     emit(EV.speakers, { recordingId: s.rec.id, stage: "queued", progress: 0, message: null });

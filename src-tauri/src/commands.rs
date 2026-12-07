@@ -911,7 +911,7 @@ pub fn transcribe(
             }
             if models::read_manifest(&state.paths.models, spec.id).is_none() {
                 return Err(format!(
-                    "{} is not installed yet. Install it from the Models page.",
+                    "{} is not installed yet. Install it from Settings → Speech models.",
                     spec.name
                 ));
             }
@@ -923,8 +923,8 @@ pub fn transcribe(
         } =>
         {
             return Err(
-                "None of the installed speech models handles this language. Install one from the \
-                 Models page, or pick a model from the menu next to Transcribe."
+                "None of the installed speech models handles this language. Install one from \
+                 Settings → Speech models, or pick a model from the menu next to Transcribe."
                     .into(),
             )
         }
@@ -1352,6 +1352,17 @@ pub fn delete_task(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     Ok(())
 }
 
+/// Undo a delete: the task back exactly as it was.
+#[tauri::command]
+pub fn restore_task(state: State<'_, AppState>, task: Task) -> CmdResult<Task> {
+    state
+        .db
+        .lock()
+        .unwrap()
+        .restore_task(&task)
+        .map_err(anyhow_err)
+}
+
 // ------------------------------------------------------------------ search
 
 #[tauri::command]
@@ -1722,7 +1733,9 @@ pub fn detect_speakers(app: AppHandle, id: String) -> CmdResult<()> {
         return Err("this recording is being transcribed or analyzed already".into());
     }
     let Some((spec, _)) = worker::speaker_model(&app) else {
-        return Err("Install a speaker model from the Models page to detect speakers.".into());
+        return Err(
+            "Install a speaker model from Settings → Speech models to detect speakers.".into(),
+        );
     };
     let rec = state
         .db

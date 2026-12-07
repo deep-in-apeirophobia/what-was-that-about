@@ -200,6 +200,7 @@ pub fn run() {
             commands::update_task,
             commands::set_task_done,
             commands::delete_task,
+            commands::restore_task,
             commands::search,
             commands::related_segments,
             commands::list_tags,
