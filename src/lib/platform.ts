@@ -154,14 +154,18 @@ export function isVideoFile(path: string | null | undefined): boolean {
   return !!ext && ext !== "zip" && VIDEO_EXTENSIONS.includes(ext);
 }
 
-/** Could this recording have video (and so slides)? Adobe Connect archives (ZIP or an
- *  extracted folder, which has no extension) count: their screen shares are video. */
+/** Formats that only ever hold sound. */
+const SOUND_ONLY_EXTENSIONS = ["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "oga", "wma", "amr", "f4a", "aif", "aiff", "caf", "mka"];
+
+/** Could this recording have video (and so slides)? Anything but a sound-only file: video
+ *  files, and Adobe Connect archives (a ZIP, or an extracted folder, whose name may well have
+ *  a dot in it, "Lecture 2026.12.07"), whose screen shares are video. A file that turns out to
+ *  have no picture gets a clear message when slides are looked for. */
 export function mayHaveVideo(sourcePath: string | null | undefined): boolean {
   if (!sourcePath) return false;
   const name = fileName(sourcePath);
   const dot = name.lastIndexOf(".");
-  if (dot < 0) return true;
-  return VIDEO_EXTENSIONS.includes(name.slice(dot + 1).toLowerCase());
+  return dot < 0 || !SOUND_ONLY_EXTENSIONS.includes(name.slice(dot + 1).toLowerCase());
 }
 
 const SLIDE_FORMATS: Record<SlideExportFormat, { ext: string; name: string }> = {

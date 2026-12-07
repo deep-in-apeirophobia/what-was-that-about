@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { isVideoFile } from "../../lib/platform";
+import { isVideoFile, mayHaveVideo } from "../../lib/platform";
 import { VideoWindow, clampPlacement, useVideoWindow } from "./VideoWindow";
 
 afterEach(() => {
@@ -17,6 +17,19 @@ describe("isVideoFile", () => {
     expect(isVideoFile("/c/meeting.zip")).toBe(false);
     expect(isVideoFile("/c/connect-folder")).toBe(false);
     expect(isVideoFile(null)).toBe(false);
+  });
+});
+
+describe("mayHaveVideo", () => {
+  it("is false only for sound-only files", () => {
+    expect(mayHaveVideo("/v/talk.mp4")).toBe(true);
+    expect(mayHaveVideo("/c/meeting.zip")).toBe(true);
+    expect(mayHaveVideo("/c/connect-folder")).toBe(true);
+    // an extracted Adobe Connect folder named with a date
+    expect(mayHaveVideo("/c/Lecture 2026.12.07")).toBe(true);
+    expect(mayHaveVideo("C:\\a\\memo.M4A")).toBe(false);
+    expect(mayHaveVideo("/a/song.flac")).toBe(false);
+    expect(mayHaveVideo(undefined)).toBe(false);
   });
 });
 
