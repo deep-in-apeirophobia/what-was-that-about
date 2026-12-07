@@ -3,7 +3,7 @@ import clsx from "clsx";
 import { Pencil, Trash2 } from "lucide-react";
 import type { Citation } from "../../lib/citations";
 import { formatDate, formatTimeRange } from "../../lib/format";
-import { isPendingNote, noteColor, noteTint } from "../../lib/notes";
+import { isPendingNote, noteColor, notePreview, noteTint } from "../../lib/notes";
 import { mainDirection } from "../../lib/text";
 import type { Note } from "../../lib/types";
 import { useLibrary } from "../../store/library";
@@ -141,19 +141,22 @@ function ClampedBody({ note, oneLine }: { note: Note; oneLine?: boolean }) {
   const [overflows, setOverflows] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el && !expanded) setOverflows(el.scrollHeight > el.clientHeight + 1);
-  }, [note.body, expanded]);
+    if (!el || expanded) return;
+    // one line: more than one line of source, or a line cut short
+    setOverflows(oneLine ? note.body.trim().includes("\n") || el.scrollWidth > el.clientWidth + 1 : el.scrollHeight > el.clientHeight + 1);
+  }, [note.body, expanded, oneLine]);
   const fade = overflows && !expanded;
   return (
     <>
       <div
         ref={ref}
-        // one line: a line clamp, which ends on a whole line (a height cut showed slivers of
-        // the next one under a heading or a list)
-        className={clsx("mt-1", !expanded && (oneLine ? "line-clamp-1" : "max-h-[7.5em] overflow-hidden"))}
+        className={clsx("mt-1", !expanded && (oneLine ? "truncate text-[13px]" : "max-h-[7.5em] overflow-hidden"))}
         style={fade && !oneLine ? { maskImage: CLAMP_FADE, WebkitMaskImage: CLAMP_FADE } : undefined}
+        dir={oneLine && !expanded ? "auto" : undefined}
       >
-        <NoteBody note={note} />
+        {/* one line: the note as plain text, cut with an ellipsis on its own side (a clamp of the
+            rendered note showed slivers of the next block, or put the ellipsis on the wrong side) */}
+        {oneLine && !expanded ? notePreview(note.body, 400) : <NoteBody note={note} />}
       </div>
       {overflows && (
         <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-0.5 text-[12px] font-medium text-accent hover:underline">

@@ -13,6 +13,7 @@ import { toast } from "../store/toasts";
 import { Button, IconButton } from "../components/ui/Button";
 import { Menu, type MenuEntry } from "../components/ui/Menu";
 import { EmptyState, Segmented, Spinner, inputClass, inputSmallClass } from "../components/ui/misc";
+import { SelectMenu } from "../components/ui/SelectMenu";
 import { CATEGORY_ICONS, DueChip, EMPTY_FIELDS, TaskDialog, dueChipParts } from "../components/tasks/TaskParts";
 
 const fieldsOf = (t: Task): TaskFields => ({
@@ -130,7 +131,8 @@ function TaskRow({
             {task.details}
           </p>
         )}
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-faint">
+        {/* on the reveal tint, faint falls under 4.5:1 in dark: muted while it's tinted */}
+        <div className={clsx("mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]", flash ? "text-muted" : "text-faint")}>
           {/* one due-date control: the chip (or "Add due date") opens the quick choices and
               "Pick a date…"; a done task's chip just shows when it was due */}
           {task.done ? (
@@ -138,11 +140,11 @@ function TaskRow({
           ) : (
             <Menu
               items={[
-                { heading: "Due date" },
+                // the current date in the heading (a hint on "Pick a date…" cut its label)
+                { heading: task.due ? `Due ${formatDue(task.due, today)}` : "Due date" },
                 ...dueChoices(!!task.due),
                 "separator",
-                // the current date when it isn't one of the quick choices
-                { key: "pick", label: "Pick a date…", icon: <CalendarPlus />, hint: task.due ? formatDue(task.due, today) : undefined, onSelect: () => onEdit("due") },
+                { key: "pick", label: "Pick a date…", icon: <CalendarPlus />, onSelect: () => onEdit("due") },
               ]}
               trigger={(p) => {
                 if (!task.due && !task.dueText)
@@ -179,9 +181,10 @@ function TaskRow({
               one control, on the row */}
           <span className="inline-flex items-center gap-1 [&>svg]:size-3">
             {CATEGORY_ICONS[task.category]}
-            {[categoryLabel(task.category), !task.done && task.priority !== "medium" && (task.priority === "high" ? "High" : "Low")]
-              .filter(Boolean)
-              .join(" · ")}
+            {categoryLabel(task.category)}
+            {/* plain text, but High still stands out */}
+            {!task.done && task.priority === "high" && <span className="font-medium text-fg">· High</span>}
+            {!task.done && task.priority === "low" && <span>· Low</span>}
           </span>
           {task.owner && (
             <span className="inline-flex items-center gap-1" title="Who should do it">
@@ -201,7 +204,8 @@ function TaskRow({
               <span className="max-w-[240px] truncate" dir="auto">
                 {task.recordingTitle}
               </span>
-              {task.start != null && inLibrary && <span className="tabular-nums">{formatTime(task.start)}</span>}
+              {/* the moment in accent: this plays (as the Summary's time pill says) */}
+              {task.start != null && inLibrary && <span className="font-medium text-accent tabular-nums">{formatTime(task.start)}</span>}
             </button>
           )}
         </div>
@@ -230,7 +234,8 @@ function QuickAdd({ onAdded }: { onAdded: (t: Task) => void }) {
     const created = await useTasks.getState().create({ ...EMPTY_FIELDS, title: t });
     setBusy(false);
     if (created) {
-      setTitle("");
+      // clear what was saved, not the next task already being typed
+      setTitle((now) => (now.trim() === t ? "" : now));
       onAdded(created);
     }
   };
@@ -288,6 +293,8 @@ export function TasksView({ focus }: { focus?: string }) {
   // Show one task (a new one, or one picked in Search): clear any filter that hides it,
   // scroll to it and tint it for a moment.
   const [revealing, setRevealing] = useState<string | null>(null);
+  // bumped per reveal, so a second move of the same task (within the tint) still refocuses
+  const [revealN, setRevealN] = useState(0);
   // `focusOn`: which of the row's controls gets focus (it moved under the keyboard, or was
   // opened from Search or the Summary); none keeps focus where it is (quick add's input)
   const [focusRevealed, setFocusRevealed] = useState<"due" | "row" | null>(null);
@@ -297,6 +304,7 @@ export function TasksView({ focus }: { focus?: string }) {
     if (category !== "all" && category !== t.category) setCategory("all");
     if (query.trim() && !filterTasks([t], { show: "all", category: "all", query }).length) setQuery("");
     setRevealing(t.id);
+    setRevealN((n) => n + 1);
     setFocusRevealed(focusOn);
   };
   // a chosen kind that's gone (its last task deleted) or no longer shown mustn't keep filtering
@@ -325,7 +333,8 @@ export function TasksView({ focus }: { focus?: string }) {
     });
     const t = setTimeout(() => setRevealing(null), 1600);
     return () => clearTimeout(t);
-  }, [revealing]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealing, revealN]);
   const filtered = category !== "all" || !!query.trim();
   const clearFilters = () => {
     setCategory("all");
@@ -343,7 +352,10 @@ export function TasksView({ focus }: { focus?: string }) {
 
       <div className="min-h-0 flex-1 overflow-y-auto p-6">
         <div className="mx-auto max-w-3xl">
-          <QuickAdd onAdded={reveal} />
+          {/* stays at the top while the list scrolls, so revealing a new task never hides it */}
+          <div className="sticky -top-6 z-10 -mx-6 -mt-6 bg-canvas px-6 pt-6 pb-1">
+            <QuickAdd onAdded={reveal} />
+          </div>
           {error ? (
             <div className="mt-4 flex items-center gap-3 rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">
               <span className="min-w-0 flex-1">Couldn't load tasks: {error}</span>
@@ -379,6 +391,23 @@ export function TasksView({ focus }: { focus?: string }) {
                     { value: "all", label: "All" },
                   ]}
                 />
+                {/* the kinds as one picker beside the other filters: one row of controls, the
+                    same shape in every view; kinds with nothing in view aren't offered */}
+                {kinds.length > 1 && (
+                  <SelectMenu<TaskCategory | "all">
+                    size="sm"
+                    ariaLabel="Kind"
+                    className="w-44"
+                    value={category}
+                    onChange={setCategory}
+                    options={[
+                      { value: "all", label: "All kinds", hint: String(inShow.length) },
+                      ...kinds
+                        .filter((c) => counts.get(c.id) || c.id === category)
+                        .map((c) => ({ value: c.id, label: c.plural, icon: CATEGORY_ICONS[c.id], hint: String(counts.get(c.id) ?? 0) })),
+                    ]}
+                  />
+                )}
                 <div className="relative ml-auto w-48">
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
                   <input
@@ -392,32 +421,6 @@ export function TasksView({ focus }: { focus?: string }) {
                   />
                 </div>
               </div>
-              {kinds.length > 1 && (
-                <div className="mt-2 flex">
-                {/* the same control as Open / Done / All: one selection style on the page */}
-                <Segmented<TaskCategory | "all">
-                  label="Kind"
-                  size="sm"
-                  value={category}
-                  onChange={setCategory}
-                  options={[
-                    { value: "all", label: "All kinds" },
-                    ...kinds.map((c) => ({
-                      value: c.id,
-                      label: (
-                        <span className="inline-flex items-center gap-1 [&>svg]:size-3">
-                          {CATEGORY_ICONS[c.id]}
-                          {c.plural}
-                          {/* counts in the label's own colour, like "Open 4" (faint fell under 4.5:1 on the
-                              chosen segment in dark); a "0" says a kind is empty here, no dimming needed */}
-                          <span className="font-normal tabular-nums">{counts.get(c.id) ?? 0}</span>
-                        </span>
-                      ),
-                    })),
-                  ]}
-                />
-                </div>
-              )}
 
               {groups.length === 0 ? (
                 <div className="py-10 text-center text-[13px] text-muted">

@@ -174,7 +174,7 @@ export function TaskDialog({
               fill
               value={f.category}
               onChange={(category) => set({ category })}
-              options={CATEGORIES.map((c) => ({ value: c.id, label: c.label }))}
+              options={CATEGORIES.map((c) => ({ value: c.id, label: c.label, icon: CATEGORY_ICONS[c.id] }))}
             />
           </Field>
           <Field label="Priority">
@@ -190,7 +190,7 @@ export function TaskDialog({
           <Field label="Due date" htmlFor="task-due">
             <input ref={dueRef} id="task-due" type="date" value={f.due ?? ""} onChange={(e) => set({ due: e.target.value || null })} className={inputClass} />
             {/* the native field's numbers ("12/04/2026") in the app's words, as on the chips */}
-            {f.due && <p className="mt-1 text-[11.5px] text-muted">{formatDue(f.due, today)}</p>}
+            {f.due && <p className="mt-1 text-[11.5px] text-muted">{[formatDue(f.due, today), dueHint(f.due, today)].filter(Boolean).join(" · ")}</p>}
           </Field>
           <Field label="Who" htmlFor="task-owner">
             <input

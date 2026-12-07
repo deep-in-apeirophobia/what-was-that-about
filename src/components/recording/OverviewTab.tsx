@@ -94,13 +94,19 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
   // "Added" opens that very task on the Tasks page, not just the list
   const taskFor = (text: string) =>
     tasks.find((t) => t.recordingId === recordingId && itemKey(t.sourceText ?? t.title) === itemKey(text));
-  const [busy, setBusy] = useState<string | null>(null);
+  // each pending add on its own ("all" too), so one finishing doesn't clear another's spinner
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  const busy = (key: string) => pending.has(key);
   const missing = items.filter((i) => !added.has(itemKey(i.text)));
 
   const add = async (texts: string[] | null, key: string) => {
-    setBusy(key);
+    setPending((p) => new Set(p).add(key));
     const n = await useTasks.getState().addFromRecording(recordingId, texts);
-    setBusy(null);
+    setPending((p) => {
+      const next = new Set(p);
+      next.delete(key);
+      return next;
+    });
     if (n) toast.success(n === 1 ? "Added to your tasks" : `${pluralize(n, "task")} added`, undefined, { label: "Open tasks", onClick: goToTasks });
   };
 
@@ -110,7 +116,7 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
       action={
         missing.length > 1 ? (
           // "all" only when none is added yet: otherwise say how many it adds
-          <Button size="sm" variant="ghost" icon={<ListPlus className="size-3.5" />} loading={busy === "all"} onClick={() => void add(null, "all")}>
+          <Button size="sm" variant="ghost" icon={<ListPlus className="size-3.5" />} loading={busy("all")} disabled={pending.size > 0 && !busy("all")} onClick={() => void add(null, "all")}>
             {missing.length === items.length ? "Add all to tasks" : `Add the other ${missing.length}`}
           </Button>
         ) : missing.length === 0 ? (
@@ -124,7 +130,8 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
         {items.map((it) => {
           const isAdded = added.has(itemKey(it.text));
           return (
-            <li key={it.text} className="group flex gap-2 rounded-lg px-1.5 py-1.5 hover:bg-hover">
+            // no row hover: only its buttons do anything (as on the Tasks page)
+            <li key={it.text} className="flex gap-2 rounded-lg px-1.5 py-1.5">
               <div className="min-w-0 flex-1" dir={detectDirection(it.text)}>
                 <div className="font-fa text-[13px] leading-relaxed" dir="auto">
                   {it.text}
@@ -143,7 +150,12 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                     </button>
                   )}
                   <DueChip due={it.due} dueText={it.dueText} />
-                  <span>{[categoryLabel(it.category), it.priority !== "medium" && (it.priority === "high" ? "High" : "Low")].filter(Boolean).join(" · ")}</span>
+                  <span>
+                    {categoryLabel(it.category)}
+                    {/* plain text, but High still stands out (as on the Tasks page) */}
+                    {it.priority === "high" && <span className="font-medium text-fg"> · High</span>}
+                    {it.priority === "low" && " · Low"}
+                  </span>
                   {it.owner && (
                     // the same owner mark as on the Tasks page
                     <span className="inline-flex items-center gap-1" title="Who should do it">
@@ -171,13 +183,13 @@ function ActionItems({ recordingId, items }: { recordingId: string; items: Actio
                 <button
                   type="button"
                   // only this one waits (with a spinner); the others stay as they are
-                  disabled={busy === it.text || busy === "all"}
-                  aria-busy={busy === it.text}
+                  disabled={busy(it.text) || busy("all")}
+                  aria-busy={busy(it.text)}
                   onClick={() => void add([it.text], it.text)}
                   title="Add to your task list"
                   className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-accent hover:bg-accent-soft disabled:opacity-50"
                 >
-                  {busy === it.text ? <Spinner className="size-3.5" /> : <Plus className="size-3.5" />}
+                  {busy(it.text) ? <Spinner className="size-3.5" /> : <Plus className="size-3.5" />}
                   Add
                 </button>
               )}

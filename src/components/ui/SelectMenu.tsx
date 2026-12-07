@@ -2,13 +2,17 @@ import type { ReactNode } from "react";
 import clsx from "clsx";
 import { ChevronDown } from "lucide-react";
 import { Menu, type MenuEntry } from "./Menu";
-import { inputBaseClass } from "./misc";
+import { inputBaseClass, inputSmallClass } from "./misc";
 
 export interface SelectOption<T extends string> {
   value: T;
   label: string;
   /** Options with the same group sit under one heading, in the order given. */
   group?: string;
+  /** Shown before the label, in the list and on the field (e.g. a task kind's icon). */
+  icon?: ReactNode;
+  /** Small text at the row's end (e.g. a count). */
+  hint?: string;
 }
 
 /**
@@ -25,6 +29,7 @@ export function SelectMenu<T extends string>({
   align = "start",
   inDialog = false,
   fill = false,
+  size = "md",
   className,
 }: {
   id?: string;
@@ -39,6 +44,8 @@ export function SelectMenu<T extends string>({
   inDialog?: boolean;
   /** As wide as its container (a form column), instead of the usual fixed width. */
   fill?: boolean;
+  /** "sm": the small field, beside small segmented controls (a filter row). */
+  size?: "sm" | "md";
   className?: string;
 }) {
   const current = options.find((o) => o.value === value);
@@ -47,7 +54,20 @@ export function SelectMenu<T extends string>({
   for (const o of options) {
     if (o.group && o.group !== group) items.push({ heading: o.group });
     group = o.group;
-    items.push({ key: o.value, label: o.label, checked: o.value === value, onSelect: () => o.value !== value && onChange(o.value) });
+    items.push({
+      key: o.value,
+      label: o.icon ? (
+        <span className="inline-flex items-center gap-2 [&>svg]:size-3.5 [&>svg]:text-muted">
+          {o.icon}
+          {o.label}
+        </span>
+      ) : (
+        o.label
+      ),
+      hint: o.hint,
+      checked: o.value === value,
+      onSelect: () => o.value !== value && onChange(o.value),
+    });
   }
   return (
     <Menu
@@ -61,9 +81,9 @@ export function SelectMenu<T extends string>({
           id={id}
           type="button"
           aria-label={`${ariaLabel}: ${current?.label ?? ""}`}
-          className={clsx(inputBaseClass, "flex items-center gap-2 text-left", fill ? "w-full" : "w-60", className)}
+          className={clsx(size === "sm" ? inputSmallClass : inputBaseClass, "flex items-center gap-2 text-left", fill ? "w-full" : !/(^|\s)w-/.test(className ?? "") && "w-60", className)}
         >
-          {icon && <span className="shrink-0 text-faint [&>svg]:size-3.5">{icon}</span>}
+          {(current?.icon ?? icon) && <span className="shrink-0 text-faint [&>svg]:size-3.5">{current?.icon ?? icon}</span>}
           <span className="min-w-0 flex-1 truncate">{current?.label}</span>
           <ChevronDown className="size-3.5 shrink-0 text-faint" aria-hidden />
         </button>
