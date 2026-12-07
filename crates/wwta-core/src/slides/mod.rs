@@ -278,6 +278,11 @@ pub fn extract(
         });
         progress(0.9 + 0.1 * (i + 1) as f32 / found.len() as f32);
     }
+    // cancelled during the last capture: the slides already saved stay as they were
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        cleanup(&slides);
+        bail!("cancelled");
+    }
     Ok((slides, frames))
 }
 

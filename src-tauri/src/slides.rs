@@ -330,6 +330,13 @@ fn run_scan(
     );
     drop(scratch);
     let (found, frames) = result?;
+    // a cancel that came after the last capture still keeps the slides there were
+    if cancel.load(Ordering::Relaxed) {
+        for s in &found {
+            let _ = std::fs::remove_file(&s.image_path);
+        }
+        anyhow::bail!("cancelled");
+    }
     let scan = SlideScan {
         recording_id: rec.id.clone(),
         crop: crop.copied(),

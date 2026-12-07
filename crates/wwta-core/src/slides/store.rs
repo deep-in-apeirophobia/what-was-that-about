@@ -127,7 +127,16 @@ impl Db {
         for s in slides {
             insert_slide(&tx, s)?;
         }
-        // slides the user added and the newly detected ones take turns again
+        // slides the user added run until the next slide again, wherever the new scan put it
+        // (each was cut at the next slide of the old scan); then they take turns
+        tx.execute(
+            "UPDATE slide_appearances SET \"end\" = MAX(\"end\", COALESCE( \
+                 (SELECT duration_sec FROM recordings WHERE id = ?1), \
+                 (SELECT MAX(\"end\") FROM slide_appearances WHERE recording_id = ?1))) \
+             WHERE recording_id = ?1 \
+               AND slide_id IN (SELECT id FROM slides WHERE recording_id = ?1 AND origin = 'manual')",
+            [rid],
+        )?;
         end_at_next_start(&tx, rid)?;
         tx.commit()?;
         self.renumber_slides(rid)?;
@@ -324,6 +333,17 @@ mod tests {
         .unwrap();
         let m = db.slide("m").unwrap().appearances;
         assert_eq!((m[0].start, m[0].end), (20.0, 25.0));
+        // a rescan that finds the next slide later lets the manual one run up to it
+        db.replace_detected_slides(
+            &scan,
+            &[
+                slide("c", "detected", &[(15.0, 25.0)]),
+                slide("d", "detected", &[(30.0, 40.0)]),
+            ],
+        )
+        .unwrap();
+        let m = db.slide("m").unwrap().appearances;
+        assert_eq!((m[0].start, m[0].end), (20.0, 30.0));
         db.delete_slide("d").unwrap();
         // a capture just before the next slide gives way to it
         db.add_slide(&slide("m3", "manual", &[(14.8, 30.0)]))
