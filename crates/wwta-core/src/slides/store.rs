@@ -207,17 +207,29 @@ impl Db {
 
     /// Delete a slide; returns its image path.
     pub fn delete_slide(&self, id: &str) -> Result<Option<String>> {
-        let found: Option<(String, String)> = self
+        let found: Option<(String, String, String)> = self
             .conn
             .query_row(
-                "SELECT image_path, recording_id FROM slides WHERE id = ?1",
+                "SELECT image_path, recording_id, origin FROM slides WHERE id = ?1",
                 [id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
+        // a slide the user added gives its time back to the slide it cut short
+        if let Some((_, rid, origin)) = &found {
+            if origin == "manual" {
+                for a in self.slide_appearances(id)? {
+                    self.conn.execute(
+                        "UPDATE slide_appearances SET \"end\" = ?3 \
+                         WHERE recording_id = ?1 AND slide_id != ?4 AND \"end\" = ?2",
+                        params![rid, a.start, a.end, id],
+                    )?;
+                }
+            }
+        }
         self.conn
             .execute("DELETE FROM slides WHERE id = ?1", [id])?;
-        if let Some((_, rid)) = &found {
+        if let Some((_, rid, _)) = &found {
             self.renumber_slides(rid)?;
         }
         Ok(found.map(|f| f.0))
@@ -345,6 +357,12 @@ mod tests {
         let m = db.slide("m").unwrap().appearances;
         assert_eq!((m[0].start, m[0].end), (20.0, 30.0));
         db.delete_slide("d").unwrap();
+        // deleting a capture gives its time back to the slide it cut short
+        db.add_slide(&slide("m4", "manual", &[(18.0, 100.0)]))
+            .unwrap();
+        assert_eq!(db.slide("c").unwrap().appearances[0].end, 18.0);
+        db.delete_slide("m4").unwrap();
+        assert_eq!(db.slide("c").unwrap().appearances[0].end, 20.0);
         // a capture just before the next slide gives way to it
         db.add_slide(&slide("m3", "manual", &[(14.8, 30.0)]))
             .unwrap();
