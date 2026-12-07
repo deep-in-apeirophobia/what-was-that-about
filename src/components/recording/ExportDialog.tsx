@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { Braces, Captions, Check, Download, FileSpreadsheet, FileText, FileType, Hash, Images, NotebookPen, Presentation } from "lucide-react";
 import { api } from "../../lib/api";
@@ -213,19 +213,32 @@ export function ExportDialog({
   const video = mayHaveVideo(recording.sourcePath);
   const slidesInfo = useSlides((s) => (video ? s.info[recording.id] : undefined));
   const slides = useMemo(() => slidesInfo?.slides ?? [], [slidesInfo]);
+  // the Slides tab usually loaded them already, but not when the side panel is hidden
+  useEffect(() => {
+    if (open && video) void useSlides.getState().load(recording.id);
+  }, [open, video, recording.id]);
   // a slide format, or null for the transcript ones
   const [slideFormat, setSlideFormat] = useState<SlideExportFormat | null>(null);
   const [layout, setLayout] = useState<SlideExportLayout>("unique");
   const [withSaid, setWithSaid] = useState(true);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  // each opening starts on the slides when asked (or when there is no transcript), with the
-  // slides that aren't hidden chosen
+  // each opening starts on the slides when asked (or when there is no transcript)
   useEffect(() => {
     if (!open) return;
     if (slidesFirst || !hasTranscript) setSlideFormat((f) => f ?? "pdf");
-    setPicked(new Set(slides.filter((x) => !x.hidden).map((x) => x.id)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, slidesFirst]);
+  // ...with the slides that aren't hidden chosen, once they're loaded
+  const pickedOnOpen = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      pickedOnOpen.current = false;
+      return;
+    }
+    if (pickedOnOpen.current || !slidesInfo) return;
+    pickedOnOpen.current = true;
+    setPicked(new Set(slidesInfo.slides.filter((x) => !x.hidden).map((x) => x.id)));
+  }, [open, slidesInfo]);
   const chosenSlides = slides.filter((x) => picked.has(x.id));
   const context: ExportContext = useMemo(
     () => ({

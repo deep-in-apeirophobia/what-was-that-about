@@ -4,12 +4,15 @@ import type { RecordingDetail, Slide } from "../../lib/types";
 
 const exportSlides = vi.fn((..._args: unknown[]) => Promise.resolve());
 const previewExport = vi.fn((..._args: unknown[]) => new Promise(() => {}));
+let loadable: unknown = null;
 vi.mock("../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/api")>()),
   api: {
     previewExport: (...args: unknown[]) => previewExport(...args),
     pdfUnsupported: vi.fn(() => Promise.resolve(null)),
     exportSlides: (...args: unknown[]) => exportSlides(...args),
+    // what the app has, as the test set it up (or what `loadable` says the backend has)
+    getSlides: (id: string) => Promise.resolve(loadable ?? useSlides.getState().info[id]),
   },
 }));
 
@@ -43,6 +46,7 @@ const detail = (sourcePath: string, segments = 1) =>
   }) as unknown as RecordingDetail;
 
 afterEach(() => {
+  loadable = null;
   cleanup();
   localStorage.clear();
   useSlides.setState({ info: {} });
@@ -75,6 +79,13 @@ describe("slide export", () => {
     expect(id).toBe("r1");
     expect(ids).toEqual(["a"]);
     expect(options).toEqual({ format: "pdf", layout: "timeline", includeTranscript: false });
+  });
+
+  it("loads the slides itself (the side panel that usually does may be hidden)", async () => {
+    loadable = { scan: null, slides: SLIDES, running: false, sourceMissing: false };
+    render(<ExportDialog detail={detail("/x/talk.mp4")} open slidesFirst onClose={() => {}} />);
+    await vi.waitFor(() => expect(screen.getByRole("checkbox", { name: /^Slide 1$/ }).getAttribute("aria-checked")).toBe("true"));
+    expect(screen.getByRole("button", { name: /^Export Slides PDF/ })).toHaveProperty("disabled", false);
   });
 
   it("stores each image once in a ZIP, so it offers no once-or-each-time choice there", () => {

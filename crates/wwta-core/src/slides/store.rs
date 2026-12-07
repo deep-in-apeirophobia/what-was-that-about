@@ -160,7 +160,16 @@ impl Db {
     }
 
     /// Add a slide captured by hand.
+    /// Add a slide (one the user captured). A slide that was on screen when it starts is cut
+    /// short there, so no two slides are up at once and nothing said is counted twice.
     pub fn add_slide(&self, s: &Slide) -> Result<Slide> {
+        if let Some(start) = s.appearances.iter().map(|a| a.start).reduce(f64::min) {
+            self.conn.execute(
+                "UPDATE slide_appearances SET \"end\" = ?2 \
+                 WHERE recording_id = ?1 AND start < ?2 AND \"end\" > ?2",
+                params![s.recording_id, start],
+            )?;
+        }
         insert_slide(&self.conn, s)?;
         self.renumber_slides(&s.recording_id)?;
         self.slide(&s.id)
@@ -274,6 +283,15 @@ mod tests {
         assert_eq!(ids, vec![("b".into(), 0), ("m".into(), 1), ("a".into(), 2)]);
         assert_eq!(db.slide("b").unwrap().appearances.len(), 2);
         assert_eq!(db.slide_scan("r").unwrap().unwrap().crop, scan.crop);
+        // a slide added while another is up cuts that one short
+        db.add_slide(&slide("m2", "manual", &[(75.0, 80.0)]))
+            .unwrap();
+        let b = db.slide("b").unwrap().appearances;
+        assert_eq!(
+            (b[0].start, b[0].end, b[1].start, b[1].end),
+            (0.0, 10.0, 70.0, 75.0)
+        );
+        db.delete_slide("m2").unwrap();
 
         let removed = db
             .replace_detected_slides(&scan, &[slide("c", "detected", &[(40.0, 45.0)])])
