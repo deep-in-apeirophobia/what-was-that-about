@@ -96,18 +96,19 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          key: core
+          key: core-${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --locked -p wwta-core --all-targets -- -D warnings
       - run: cargo test --locked -p wwta-core
       - run: cargo clippy --locked -p wwta-update --all-features --all-targets -- -D warnings
       - run: cargo test --locked -p wwta-update --all-features
 
-  # Only gated on the core job: the native CLI build and smoke test give per-platform signal
-  # even while the frontend is failing (the frontend is only needed by `tauri build`).
-  build:
-    name: Build ${{ matrix.name }}
-    needs: [core, meta]
+  # The native jobs start right away (the core, frontend and CLI jobs gate only the release):
+  # the CLI build and smoke test give per-platform signal even while the app fails, and the
+  # app build doesn't wait for the CLI's (they share no compiled dependencies anyway).
+  cli:
+    name: CLI ${{ matrix.name }} (build, smoke test)
     strategy:
       fail-fast: false
       matrix:
@@ -122,23 +123,17 @@ jobs:
             os: macos-15-intel
     runs-on: ${{ matrix.os }}
     env:
-      # Build whisper.cpp for a portable baseline (AVX2 on x86-64) instead of the CI machine's CPU.
+      # Keep in sync with the app job (portable whisper.cpp, deployment target, line tables).
       GGML_NATIVE: "OFF"
-      # Match bundle.macOS.minimumSystemVersion so the CLI and `tauri build` share one native build.
       MACOSX_DEPLOYMENT_TARGET: "11.0"
-      # Line tables for Sentry symbolication (split into .pdb / .dSYM on Windows / macOS).
       CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
       CARGO_PROFILE_RELEASE_STRIP: none
-      # Compiled in; only stable and nightly builds update themselves (src-tauri/src/updater.rs).
-      WWTA_CHANNEL: ${{ needs.meta.outputs.channel }}
-      WWTA_BUILD: ${{ needs.meta.outputs.build }}
-      WWTA_NATIVE_ID: ${{ needs.meta.outputs.native_id }}
-      WWTA_UPDATE_REPO: ${{ github.repository }}
-      WWTA_UPDATE_PUBKEY: ${{ vars.WWTA_UPDATE_PUBKEY }}
     steps:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-native
+        with:
+          frontend: "false"
 
       - name: Build CLI
         run: cargo build --release --locked -p wwta-cli
@@ -155,6 +150,8 @@ jobs:
         with:
           path: ci-models
           key: shenava-koochik-v1.0-8ec9237
+          # One entry for every OS instead of a second 400 MB copy for Windows.
+          enableCrossOsArchive: true
 
       - name: Smoke test — install model with the app's downloader, transcribe a Persian clip
         shell: bash
@@ -168,11 +165,68 @@ jobs:
           # expect Persian text ("اخبار" = news) in the transcript
           grep -q "اخبار" transcript.txt
 
+      - name: Collect the CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          if [ -f target/release/wwta.exe ]; then cp target/release/wwta.exe out/wwta-cli-${{ matrix.name }}.exe;
+          else cp target/release/wwta out/wwta-cli-${{ matrix.name }}; fi
+
+      # Named like the app's artifacts so the publish job attaches it to the release too.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: what-was-that-about-cli-${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+
+  app:
+    name: App ${{ matrix.name }}
+    needs: [meta]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-2022
+          - name: linux-x64
+            os: ubuntu-22.04
+          - name: macos-arm64
+            os: macos-15
+          - name: macos-x64
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    env:
+      # Build whisper.cpp for a portable baseline (AVX2 on x86-64) instead of the CI machine's CPU.
+      GGML_NATIVE: "OFF"
+      # Match bundle.macOS.minimumSystemVersion.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # Line tables for Sentry symbolication (split into .pdb / .dSYM on Windows / macOS).
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CARGO_PROFILE_RELEASE_STRIP: none
+      # Compiled in; only stable and nightly builds update themselves (src-tauri/src/updater.rs).
+      WWTA_CHANNEL: ${{ needs.meta.outputs.channel }}
+      WWTA_BUILD: ${{ needs.meta.outputs.build }}
+      WWTA_NATIVE_ID: ${{ needs.meta.outputs.native_id }}
+      WWTA_UPDATE_REPO: ${{ github.repository }}
+      WWTA_UPDATE_PUBKEY: ${{ vars.WWTA_UPDATE_PUBKEY }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-native
+
       - name: Build desktop app
         run: pnpm tauri build
         env:
           # Lets the Vite build upload source maps to Sentry (skipped when empty).
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+
+      - name: Show nested CMake logs (whisper.cpp)
+        if: failure() && runner.os == 'Windows'
+        shell: bash
+        run: |
+          find target/release/build -path '*whisper-rs-sys*' \( -name CMakeConfigureLog.yaml -o -name CMakeError.log \) -print \
+            | while read -r f; do echo "::group::$f"; tail -n 200 "$f"; echo "::endgroup::"; done
 
       - name: Upload debug symbols to Sentry
         continue-on-error: true
@@ -190,8 +244,6 @@ jobs:
           for f in "$b"/nsis/*.exe "$b"/msi/*.msi "$b"/appimage/*.AppImage "$b"/deb/*.deb "$b"/rpm/*.rpm "$b"/dmg/*.dmg; do
             [ -f "$f" ] && cp "$f" "out/$(basename "$f" | tr ' ' '-')"
           done
-          if [ -f target/release/wwta.exe ]; then cp target/release/wwta.exe out/wwta-cli-${{ matrix.name }}.exe;
-          else cp target/release/wwta out/wwta-cli-${{ matrix.name }}; fi
           ls -la out
 
       - uses: actions/upload-artifact@v7
@@ -227,7 +279,7 @@ jobs:
 
   publish:
     name: Publish ${{ needs.meta.outputs.channel }} build ${{ needs.meta.outputs.build }}
-    needs: [meta, frontend, build]
+    needs: [meta, frontend, core, cli, app]
     if: needs.meta.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:

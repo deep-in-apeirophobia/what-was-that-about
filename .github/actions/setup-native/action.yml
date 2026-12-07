@@ -4,6 +4,9 @@ inputs:
   vulkan-version:
     description: LunarG Vulkan SDK version
     default: "1.4.363.1"
+  frontend:
+    description: Also set up Node, pnpm and the frontend dependencies (needed by `tauri build`)
+    default: "true"
 runs:
   using: composite
   steps:
@@ -19,13 +22,21 @@ runs:
         # linuxdeploy (AppImage bundling) is itself an AppImage; don't depend on FUSE in CI.
         echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
 
+    # Spotlight indexes the DMG while tauri's bundle_dmg.sh has it mounted, and the detach then
+    # fails with "hdiutil: couldn't eject disk - Resource busy" (create-dmg/create-dmg#72).
+    - name: Turn off Spotlight indexing (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: sudo mdutil -a -i off
+
     - name: Cache Vulkan SDK
       if: runner.os != 'macOS'
       id: vulkan-cache
       uses: actions/cache@v6
       with:
         path: ${{ runner.os == 'Windows' && 'C:\VulkanSDK' || '~/vulkan-sdk' }}
-        key: vulkan-sdk-${{ inputs.vulkan-version }}-${{ runner.os }}-${{ runner.arch }}
+        # "min": only the parts the build uses are kept (the repo's caches share a 10 GB limit).
+        key: vulkan-sdk-min-${{ inputs.vulkan-version }}-${{ runner.os }}-${{ runner.arch }}
 
     - name: Install Vulkan SDK (Windows)
       if: runner.os == 'Windows' && steps.vulkan-cache.outputs.cache-hit != 'true'
@@ -33,9 +44,21 @@ runs:
       run: |
         $v = "${{ inputs.vulkan-version }}"
         curl.exe -fsSL -o "$env:RUNNER_TEMP\vulkan-sdk.exe" "https://sdk.lunarg.com/sdk/download/$v/windows/vulkansdk-windows-X64-$v.exe"
-        & "$env:RUNNER_TEMP\vulkan-sdk.exe" --root "C:\VulkanSDK\$v" --accept-licenses --default-answer --confirm-command install | Out-Host
-        if (!(Test-Path "C:\VulkanSDK\$v\Bin\glslc.exe")) { throw "Vulkan SDK install failed: glslc.exe missing" }
-        if (!(Test-Path "C:\VulkanSDK\$v\Lib\vulkan-1.lib")) { throw "Vulkan SDK install failed: vulkan-1.lib missing" }
+        $sdk = "C:\VulkanSDK\$v"
+        & "$env:RUNNER_TEMP\vulkan-sdk.exe" --root $sdk --accept-licenses --default-answer --confirm-command install | Out-Host
+        if (!(Test-Path "$sdk\Bin\glslc.exe")) { throw "Vulkan SDK install failed: glslc.exe missing" }
+        if (!(Test-Path "$sdk\Lib\vulkan-1.lib")) { throw "Vulkan SDK install failed: vulkan-1.lib missing" }
+        # Keep what ggml's Vulkan backend builds with: headers, the loader's import library, glslc.
+        $keep = "$env:RUNNER_TEMP\vulkan-sdk-min"
+        New-Item -ItemType Directory -Force "$keep\Bin", "$keep\Lib" | Out-Null
+        Move-Item "$sdk\Include" "$keep\Include"
+        Move-Item "$sdk\Lib\vulkan-1.lib" "$keep\Lib\"
+        Move-Item "$sdk\Bin\glslc.exe" "$keep\Bin\"
+        Remove-Item -Recurse -Force "C:\VulkanSDK"
+        New-Item -ItemType Directory -Force "C:\VulkanSDK" | Out-Null
+        Move-Item $keep $sdk
+        & "$sdk\Bin\glslc.exe" --version
+        if ($LASTEXITCODE -ne 0) { throw "glslc doesn't run on its own" }
 
     - name: Use Vulkan SDK (Windows)
       if: runner.os == 'Windows'
@@ -52,7 +75,14 @@ runs:
         v="${{ inputs.vulkan-version }}"
         mkdir -p ~/vulkan-sdk
         curl -fsSL "https://sdk.lunarg.com/sdk/download/$v/linux/vulkansdk-linux-x86_64-$v.tar.xz" | tar -xJ -C ~/vulkan-sdk
-        test -x ~/vulkan-sdk/$v/x86_64/bin/glslc
+        # Keep what ggml's Vulkan backend builds with: headers, the loader, glslc.
+        sdk=~/vulkan-sdk/$v/x86_64
+        find "$sdk" -mindepth 1 -maxdepth 1 ! -name include ! -name lib ! -name bin -exec rm -rf {} +
+        find "$sdk/bin" -mindepth 1 ! -name glslc -exec rm -rf {} +
+        find "$sdk/lib" -mindepth 1 -maxdepth 1 ! -name 'libvulkan.so*' -exec rm -rf {} +
+        find ~/vulkan-sdk/$v -mindepth 1 -maxdepth 1 ! -name x86_64 -exec rm -rf {} +
+        "$sdk/bin/glslc" --version
+        du -sh ~/vulkan-sdk
 
     # Headers and glslc come from the SDK (Ubuntu 22.04's are too old for ggml's Vulkan
     # backend); the binary links against the distro's libvulkan (libvulkan-dev above).
@@ -126,21 +156,30 @@ runs:
       with:
         toolchain: "1.100.0"
 
+    # One cache per job and platform (the key includes the job id): the CLI and the app resolve
+    # dependency features differently, so they compile different sets of dependencies.
+    # Only complete builds outside pull requests save: a failed or cancelled build would save
+    # a partial cache, and an exact key hit is never saved again, so every later build would
+    # recompile what's missing. Pull requests restore main's cache. For the same reason the key
+    # hashes the root manifest and .cargo/config.toml: rust-cache's own key doesn't cover
+    # [profile] or rustflags, so changing them would keep restoring stale builds.
     - uses: Swatinem/rust-cache@v2
       with:
-        # Windows: fresh key after moving the build to C:\t (stale CMake build dirs otherwise).
-        key: ${{ runner.os == 'Windows' && 'native-shortpath' || 'native' }}
-        cache-on-failure: true
+        key: native-${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
+        save-if: ${{ github.event_name != 'pull_request' }}
 
     # Node first: pnpm v11 has no standalone binary for Intel macOS and runs on this Node.
     - uses: actions/setup-node@v7
+      if: inputs.frontend == 'true'
       with:
         node-version: 22
 
     - uses: pnpm/action-setup@v6
+      if: inputs.frontend == 'true'
       with:
         cache: true
 
     - name: Install frontend dependencies
+      if: inputs.frontend == 'true'
       shell: bash
       run: pnpm install --frozen-lockfile
