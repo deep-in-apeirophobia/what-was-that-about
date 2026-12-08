@@ -20,7 +20,9 @@ sherpa-onnx = { version = "2.0", default-features = false, features = ["static"]
 
 [profile.release]
 codegen-units = 4
-lto = "thin"
+# Per-crate LTO only. Whole-program thin LTO made the app's final link take 1.5-4 minutes per
+# platform in CI; the speech engines are C++ (whisper.cpp, onnxruntime) and don't take part in it.
+lto = false
 opt-level = 3
 strip = "debuginfo"
 
