@@ -19,7 +19,7 @@ import type {
 import { useApp } from "./app";
 import { attempt, toast } from "./toasts";
 
-export type PanelTab = "ask" | "notes" | "overview" | "docs" | "related";
+export type PanelTab = "ask" | "notes" | "overview" | "docs" | "slides" | "related";
 
 const LS_FONT = "wwta.transcriptFontSize";
 const LS_HIGHLIGHT_FIXES = "wwta.highlightFixes";

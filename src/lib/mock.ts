@@ -28,6 +28,9 @@ import type {
   SearchHit,
   Segment,
   Settings,
+  Slide,
+  SlideScan,
+  SlideToolStatus,
   SpeakerProgress,
   SpeakerScope,
   SpeakerUpdate,
@@ -73,6 +76,7 @@ const EV = {
   speakers: "speakers://progress",
   updated: "library://recording-updated",
   deleted: "library://recording-deleted",
+  slides: "slides://progress",
 };
 
 // ---- event bus ----------------------------------------------------------------------
@@ -232,6 +236,7 @@ let settings: Settings = {
   crashReportsEnabled: true,
   autoUpdate: true,
   updateChannel: "",
+  ffmpegPath: "",
 };
 
 const models: ModelInfo[] = initialModels(MOCK_SYSTEM.dataDir);
@@ -363,7 +368,7 @@ function seed(): void {
     rec: makeRecording({
       id: "rec-meeting",
       title: "جلسهٔ برنامه‌ریزی محصول — پاییز",
-      sourcePath: "/home/you/Recordings/meeting-2026-11-18.m4a",
+      sourcePath: "/home/you/Recordings/meeting-2026-11-18.mp4",
       durationSec: durationOf(meetingFull),
       createdAt: ago(60 * 50),
       updatedAt: ago(60 * 49),
@@ -566,6 +571,110 @@ function seed(): void {
 }
 
 seed();
+
+// ---- slides -------------------------------------------------------------------------
+// The product meeting is a screen-shared video call; scanning it "finds" this deck.
+
+const DECK: { title: string; lines: string[] }[] = [
+  { title: "Autumn product planning", lines: ["What Was That About? · November 2026"] },
+  { title: "Where we are", lines: ["2,400 weekly users, 61% on Windows", "Median recording: 48 minutes", "Top request: search across recordings"] },
+  { title: "What people asked for", lines: ["Keep recordings on my computer", "Find the part where we decided X", "Share notes with people who weren't there"] },
+  { title: "On-device first", lines: ["Whisper runs locally, no upload", "AI features use your own key", "Nothing leaves the machine by default"] },
+  { title: "Roadmap", lines: ["Dec  Slides from video recordings", "Jan  Speaker names", "Feb  Shared notebooks"] },
+  { title: "Open questions", lines: ["Price for teams?", "Which languages next?"] },
+];
+// [slide, start, end] as fractions of the recording; the title slide comes back at the end
+const DECK_TIMES: [number, number, number][] = [
+  [0, 0, 0.06],
+  [1, 0.06, 0.22],
+  [2, 0.22, 0.41],
+  [3, 0.41, 0.58],
+  [4, 0.58, 0.79],
+  [5, 0.79, 0.93],
+  [0, 0.93, 1],
+];
+
+function svgUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function escapeXml(t: string): string {
+  return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+const SVG_OPEN =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">';
+
+function slideBody(i: number): string {
+  const d = DECK[i];
+  const accent = "#4f6bed";
+  const body =
+    i === 0
+      ? `<rect x="96" y="250" width="120" height="10" rx="5" fill="${accent}"/>
+         <text x="96" y="330" font-size="64" font-weight="700" fill="#111827">${escapeXml(d.title)}</text>
+         <text x="96" y="400" font-size="30" fill="#6b7280">${escapeXml(d.lines[0])}</text>`
+      : `<text x="96" y="150" font-size="50" font-weight="700" fill="#111827">${escapeXml(d.title)}</text>
+         <rect x="96" y="178" width="80" height="8" rx="4" fill="${accent}"/>
+         ${d.lines
+           .map(
+             (l, j) =>
+               `<circle cx="112" cy="${284 + j * 92}" r="8" fill="${accent}"/><text x="140" y="${296 + j * 92}" font-size="34" fill="#374151">${escapeXml(l)}</text>`,
+           )
+           .join("")}`;
+  return `<rect width="1280" height="720" fill="#ffffff"/>${body}
+    <text x="1184" y="680" font-size="20" fill="#9ca3af" text-anchor="end">${i + 1}</text>`;
+}
+
+function slideSvg(i: number): string {
+  return `${SVG_OPEN}${slideBody(i)}</svg>`;
+}
+
+/** A frame of the call: the shared screen on the left, webcams on the right. */
+function callFrameSvg(slide: number): string {
+  const cams = ["#f59e0b", "#10b981", "#ef4444"]
+    .map(
+      (c, j) => `<g transform="translate(1000 ${40 + j * 220})"><rect width="260" height="200" rx="10" fill="#1f2937"/>
+        <circle cx="130" cy="82" r="36" fill="${c}" opacity="0.85"/><rect x="74" y="128" width="112" height="56" rx="28" fill="${c}" opacity="0.6"/></g>`,
+    )
+    .join("");
+  return `${SVG_OPEN}<rect width="1280" height="720" fill="#111827"/>
+    <g transform="translate(20 120) scale(0.75)">${slideBody(slide)}</g>${cams}</svg>`;
+}
+
+const slideState = new Map<string, { scan: SlideScan | null; slides: Slide[]; job: { cancelled: boolean } | null }>();
+let ffmpegCustom = "";
+
+function slidesOf(id: string) {
+  let st = slideState.get(id);
+  if (!st) slideState.set(id, (st = { scan: null, slides: [], job: null }));
+  return st;
+}
+
+function findSlide(slideId: string): { st: ReturnType<typeof slidesOf>; slide: Slide } {
+  for (const st of slideState.values()) {
+    const slide = st.slides.find((x) => x.id === slideId);
+    if (slide) return { st, slide };
+  }
+  throw new Error("That slide no longer exists.");
+}
+
+function renumber(slides: Slide[]): void {
+  slides.sort((a, b) => (a.appearances[0]?.start ?? 0) - (b.appearances[0]?.start ?? 0));
+  slides.forEach((x, i) => (x.idx = i));
+}
+
+function toolStatus(): SlideToolStatus {
+  return { ffmpeg: { path: ffmpegCustom || "/usr/bin/ffmpeg", version: "7.1.1" }, customPath: ffmpegCustom };
+}
+
+function isVideo(s: RecState): boolean {
+  return /\.(mp4|mkv|mov|webm|avi|m4v|zip)$/i.test(s.rec.sourcePath) || !/\.[^./\\]+$/.test(s.rec.sourcePath);
+}
+
+function deckAt(s: RecState, time: number): number {
+  const t = time / (s.rec.durationSec ?? 600);
+  return (DECK_TIMES.find(([, a, b]) => t >= a && t < b) ?? DECK_TIMES[0])[0];
+}
 
 // ---- tasks ---------------------------------------------------------------------------
 
@@ -778,11 +887,32 @@ function mockExportPreview(s: RecState, format: ExportFormat, o: ExportOptions, 
       });
   }
   if (blocks.length) blocks.push({ kind: "heading", level: 2, text: "Transcript" });
+  // each time a slide was shown, before what was said while it was up
+  const showings = o.slides
+    ? (slideState.get(s.rec.id)?.slides ?? [])
+        .filter((x) => !x.hidden)
+        .flatMap((x) => x.appearances.map((ap) => ({ start: ap.start, slide: x })))
+        .sort((p, q) => p.start - q.start)
+    : [];
+  let nextSlide = 0;
   let last: number | null = null;
   for (const g of segs) {
     const c = a?.chapters.find((x) => x.startSegment === g.id);
     if (c) {
       blocks.push({ kind: "heading", level: 3, text: o.timestamps ? `${c.title} (${t(c.start)})` : c.title });
+      last = null;
+    }
+    while (nextSlide < showings.length && showings[nextSlide].start < g.start + 0.5) {
+      const { start, slide } = showings[nextSlide++];
+      const n = slide.idx + 1;
+      blocks.push({
+        kind: "slide",
+        number: n,
+        image: slide.imagePath,
+        width: slide.width,
+        height: slide.height,
+        caption: o.timestamps ? `Slide ${n} · ${t(start)}` : `Slide ${n}`,
+      });
       last = null;
     }
     const name = who(g);
@@ -807,6 +937,8 @@ function mockExportPreview(s: RecState, format: ExportFormat, o: ExportOptions, 
     if (b.kind === "heading") out.push(`${"#".repeat(b.level)} ${b.text}`);
     else if (b.kind === "speaker") out.push(`**${b.name}:**`);
     else if (b.kind === "para") out.push(runs(b.runs));
+    else if (b.kind === "slide")
+      out.push(`![${b.caption}](${`${s.rec.title} slides`.replace(/[\s"#%<>?[\\\]^`{|}()']/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`)}/slide-${String(b.number).padStart(2, "0")}.jpg)\n\n*${b.caption}*`);
     else out.push(`- ${b.task ? "[ ] " : ""}${runs(b.runs)}`);
   }
   return text(out.join("\n\n") + "\n");
@@ -1953,5 +2085,129 @@ export const handlers: Record<string, Handler> = {
   },
   cancel_llm: async (args) => {
     cancelledRequests.add(str(args, "requestId"));
+  },
+
+  // ---- slides
+  slides_tool_status: async () => {
+    await sleep(60);
+    return toolStatus();
+  },
+  set_ffmpeg_path: async (args) => {
+    ffmpegCustom = optStr(args, "path") ?? "";
+    settings = { ...settings, ffmpegPath: ffmpegCustom };
+    await sleep(120);
+    return toolStatus();
+  },
+  get_slides: async (args) => {
+    const id = str(args, "id");
+    getRec(id);
+    const st = slidesOf(id);
+    await sleep(60);
+    return {
+      scan: st.scan,
+      slides: st.slides.map((x) => ({ ...x, appearances: [...x.appearances] })),
+      running: !!st.job,
+      sourceMissing: false,
+    };
+  },
+  slide_preview_frame: async (args) => {
+    const s = getRec(str(args, "id"));
+    if (!isVideo(s)) throw new Error("This recording has no video.");
+    await sleep(150);
+    return { path: svgUrl(callFrameSvg(deckAt(s, num(args, "time", 0)))), width: 1280, height: 720, duration: s.rec.durationSec };
+  },
+  scan_slides: async (args) => {
+    const id = str(args, "id");
+    const s = getRec(id);
+    if (!isVideo(s)) throw new Error("This recording has no video.");
+    const st = slidesOf(id);
+    if (st.job) throw new Error("Already looking for slides in this recording.");
+    const job = { cancelled: false };
+    st.job = job;
+    const crop = (args.crop as SlideScan["crop"]) ?? null;
+    const duration = s.rec.durationSec ?? 600;
+    void (async () => {
+      const steps = 24;
+      for (let i = 1; i <= steps; i++) {
+        await sleep(160);
+        if (job.cancelled) {
+          st.job = null;
+          emit(EV.slides, { recordingId: id, stage: "cancelled", fraction: i / steps, message: null, slideCount: null });
+          return;
+        }
+        const found = new Set(DECK_TIMES.filter(([, a]) => a < i / steps).map(([k]) => k)).size;
+        emit(EV.slides, { recordingId: id, stage: "running", fraction: i / steps, message: null, slideCount: found });
+      }
+      const manual = st.slides.filter((x) => x.origin === "manual");
+      const detected: Slide[] = DECK.map((_, i) => ({
+        id: uid("slide"),
+        recordingId: id,
+        idx: i,
+        imagePath: svgUrl(slideSvg(i)),
+        width: 1280,
+        height: 720,
+        hash: `mock${i}`,
+        origin: "detected",
+        hidden: false,
+        appearances: DECK_TIMES.filter(([k]) => k === i).map(([, a, b]) => ({ start: a * duration, end: b * duration })),
+        createdAt: nowIso(),
+      }));
+      st.slides = [...detected, ...manual];
+      renumber(st.slides);
+      st.scan = { recordingId: id, crop, source: "video", frames: Math.round(duration), createdAt: nowIso() };
+      st.job = null;
+      emit(EV.slides, { recordingId: id, stage: "done", fraction: 1, message: null, slideCount: detected.length });
+    })();
+  },
+  cancel_slide_scan: async (args) => {
+    const job = slideState.get(str(args, "id"))?.job;
+    if (job) job.cancelled = true;
+  },
+  add_slide_at: async (args) => {
+    const id = str(args, "id");
+    const s = getRec(id);
+    const time = num(args, "time");
+    const duration = s.rec.durationSec ?? 600;
+    const st = slidesOf(id);
+    const slide: Slide = {
+      id: uid("slide"),
+      recordingId: id,
+      idx: 0,
+      imagePath: svgUrl(callFrameSvg(deckAt(s, time))),
+      width: 1280,
+      height: 720,
+      hash: `manual${time}`,
+      origin: "manual",
+      hidden: false,
+      appearances: [{ start: time, end: Math.min(duration, time + 1) }],
+      createdAt: nowIso(),
+    };
+    st.slides.push(slide);
+    renumber(st.slides);
+    await sleep(200);
+    return { ...slide };
+  },
+  set_slide_hidden: async (args) => {
+    const { slide } = findSlide(str(args, "slideId"));
+    slide.hidden = !!args.hidden;
+    return { ...slide, appearances: [...slide.appearances] };
+  },
+  delete_slide: async (args) => {
+    const { st, slide } = findSlide(str(args, "slideId"));
+    st.slides = st.slides.filter((x) => x !== slide);
+    renumber(st.slides);
+  },
+  export_slides: async (args) => {
+    const st = slidesOf(str(args, "id"));
+    const ids = strArray(args, "slideIds");
+    str(args, "path");
+    if (!ids.length) throw new Error("Choose at least one slide.");
+    if (ids.some((x) => !st.slides.some((y) => y.id === x))) throw new Error("A chosen slide no longer exists.");
+    await sleep(400);
+  },
+  relink_source: async (args) => {
+    const s = getRec(str(args, "id"));
+    s.rec = { ...s.rec, sourcePath: str(args, "path") };
+    return withAudio(s);
   },
 };

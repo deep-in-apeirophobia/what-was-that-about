@@ -124,8 +124,14 @@ fn decode_entry(name: &str, reader: impl Read) -> Result<Option<Vec<f32>>> {
 
 /// Mix decoded tracks onto one timeline. Tracks without a known start are appended after the
 /// previous track (sorted by their stream numbers).
+/// Does a decoded stream have sound? Silent ones (a muted microphone) are left out of the mix,
+/// and so don't decide where its timeline starts.
+fn audible(pcm: &[f32]) -> bool {
+    pcm.iter().any(|s| s.abs() > 1e-4)
+}
+
 fn mix(mut tracks: Vec<Track>) -> Result<Vec<f32>> {
-    tracks.retain(|t| t.pcm.iter().any(|s| s.abs() > 1e-4));
+    tracks.retain(|t| audible(&t.pcm));
     if tracks.is_empty() {
         bail!("this Adobe Connect recording has no voice audio");
     }
@@ -277,6 +283,127 @@ pub fn decode_dir(
         progress((k + 1) as f32 / n as f32);
     }
     mix(tracks)
+}
+
+/// A screen-share stream of a Connect recording, ready for ffmpeg.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenShare {
+    pub file: PathBuf,
+    /// Seconds from the start of the mixed audio (the recording's timeline); negative when the
+    /// share began before the audio.
+    pub offset: f64,
+}
+
+fn is_screenshare(name: &str) -> bool {
+    let b = base_name(name).to_ascii_lowercase();
+    b.starts_with("screenshare") && b.ends_with(".flv")
+}
+
+fn stem(name: &str) -> String {
+    let b = base_name(name);
+    b.rsplit_once('.').map(|p| p.0.to_string()).unwrap_or(b)
+}
+
+/// Where the mixed audio starts (ms on the meeting clock), as [`mix`] decides it: the earliest
+/// start of a voice stream that decodes and has sound. `decode` decodes one stream by name;
+/// streams are tried in start order, so usually only the first is decoded. When none can be
+/// decoded, the earliest voice stream's start.
+fn audio_origin(
+    starts: &HashMap<String, u64>,
+    voice: &[String],
+    mut decode: impl FnMut(&str) -> Result<Option<Vec<f32>>>,
+) -> u64 {
+    let mut timed: Vec<(u64, &String)> = voice
+        .iter()
+        .filter_map(|n| Some((starts.get(&stem(n)).copied()?, n)))
+        .collect();
+    timed.sort();
+    timed
+        .iter()
+        .find(|(_, n)| matches!(decode(n), Ok(Some(pcm)) if audible(&pcm)))
+        .or(timed.first())
+        .map(|(ms, _)| *ms)
+        .unwrap_or(0)
+}
+
+/// Place screen shares on the audio timeline, which starts at `zero` (ms, see
+/// [`audio_origin`]): a share's offset is its start minus that, negative when sharing began
+/// before anyone's audio. Shares without a start time are placed at 0.
+fn place_shares(
+    starts: &HashMap<String, u64>,
+    zero: u64,
+    shares: Vec<(String, PathBuf)>,
+) -> Vec<ScreenShare> {
+    let mut out: Vec<ScreenShare> = shares
+        .into_iter()
+        .map(|(name, file)| ScreenShare {
+            offset: starts
+                .get(&stem(&name))
+                .map(|&ms| (ms as i64 - zero as i64) as f64 / 1000.0)
+                .unwrap_or(0.0),
+            file,
+        })
+        .collect();
+    out.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+    out
+}
+
+/// Screen-share streams of a Connect source ZIP or folder. Streams inside a ZIP are
+/// extracted to `scratch` (ffmpeg needs a file).
+pub fn screen_shares(path: &Path, scratch: &Path) -> Result<Vec<ScreenShare>> {
+    if path.is_dir() {
+        let starts = std::fs::read_to_string(path.join("mainstream.xml"))
+            .map(|x| stream_starts(&x))
+            .unwrap_or_default();
+        let mut voice = Vec::new();
+        let mut shares = Vec::new();
+        for e in std::fs::read_dir(path)?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if is_screenshare(&name) {
+                shares.push((name, e.path()));
+            } else if is_voice_candidate(&name) {
+                voice.push(name);
+            }
+        }
+        let zero = audio_origin(&starts, &voice, |name| {
+            decode_entry(name, std::fs::File::open(path.join(name))?)
+        });
+        return Ok(place_shares(&starts, zero, shares));
+    }
+    let f = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut z =
+        zip::ZipArchive::new(std::io::BufReader::new(f)).context("reading the ZIP archive")?;
+    let mut starts = HashMap::new();
+    let mut voice = Vec::new();
+    let mut share_idx = Vec::new();
+    for i in 0..z.len() {
+        let mut entry = z.by_index(i)?;
+        let name = entry.name()?.to_string();
+        if base_name(&name).eq_ignore_ascii_case("mainstream.xml") {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).ok();
+            starts = stream_starts(&xml);
+        } else if is_screenshare(&name) {
+            share_idx.push((i, name));
+        } else if is_voice_candidate(&name) {
+            voice.push(name);
+        }
+    }
+    let mut shares = Vec::new();
+    if !share_idx.is_empty() {
+        std::fs::create_dir_all(scratch)?;
+    }
+    for (i, name) in share_idx {
+        let dest = scratch.join(base_name(&name));
+        let mut entry = z.by_index(i)?;
+        let mut out = std::fs::File::create(&dest)?;
+        std::io::copy(&mut entry, &mut out)?;
+        shares.push((name, dest));
+    }
+    let zero = audio_origin(&starts, &voice, |name| {
+        decode_entry(&base_name(name), z.by_name(name)?)
+    });
+    Ok(place_shares(&starts, zero, shares))
 }
 
 pub fn is_connect_dir(path: &Path) -> bool {
@@ -510,5 +637,109 @@ mod tests {
         assert!(public.session.is_none());
         assert!(parse_link("ftp://x/y").is_err());
         assert!(parse_link("https://example.com/").is_err());
+    }
+
+    #[test]
+    fn screen_shares_sit_on_the_audio_timeline() {
+        let starts: HashMap<String, u64> = [
+            ("cameraVoip_1_3".to_string(), 4000u64),
+            ("cameraVoip_2_5".to_string(), 9000),
+            ("screenshare_1_2".to_string(), 64000),
+        ]
+        .into_iter()
+        .collect();
+        let voice = vec![
+            "cameraVoip_1_3.flv".to_string(),
+            "x/cameraVoip_2_5.flv".to_string(),
+        ];
+        let sound = |_: &str| Ok(Some(vec![0.5f32]));
+        let shares = place_shares(
+            &starts,
+            audio_origin(&starts, &voice, sound),
+            vec![
+                ("screenshare_1_2.flv".into(), PathBuf::from("/s/b.flv")),
+                ("screenshare_9_9.flv".into(), PathBuf::from("/s/a.flv")),
+            ],
+        );
+        assert_eq!(
+            shares[0],
+            ScreenShare {
+                file: "/s/a.flv".into(),
+                offset: 0.0
+            }
+        );
+        assert_eq!(
+            shares[1],
+            ScreenShare {
+                file: "/s/b.flv".into(),
+                offset: 60.0
+            }
+        );
+    }
+
+    #[test]
+    fn the_timeline_starts_where_the_mix_does() {
+        let starts: HashMap<String, u64> = [
+            ("cameraVoip_1_1".to_string(), 0u64),
+            ("cameraVoip_2_2".to_string(), 60_000),
+            ("cameraVoip_3_3".to_string(), 90_000),
+            ("screenshare_1_4".to_string(), 30_000),
+        ]
+        .into_iter()
+        .collect();
+        let voice: Vec<String> = [
+            "cameraVoip_3_3.flv",
+            "cameraVoip_1_1.flv",
+            "cameraVoip_2_2.flv",
+        ]
+        .map(String::from)
+        .to_vec();
+        // the stream at 0 is silent, so the mix (and the slides) start at 60 s
+        let mut decoded = vec![];
+        let zero = audio_origin(&starts, &voice, |n| {
+            decoded.push(n.to_string());
+            Ok(Some(if n.contains("_1_1") {
+                vec![0.0; 8]
+            } else {
+                vec![0.3; 8]
+            }))
+        });
+        assert_eq!(zero, 60_000);
+        // tried in start order, stopping at the first with sound
+        assert_eq!(decoded, ["cameraVoip_1_1.flv", "cameraVoip_2_2.flv"]);
+        // a share that began before that sits before the audio's start
+        let shares = place_shares(
+            &starts,
+            zero,
+            vec![("screenshare_1_4.flv".into(), "/s.flv".into())],
+        );
+        assert_eq!(shares[0].offset, -30.0);
+        // nothing decodes: the earliest voice stream, as before
+        assert_eq!(audio_origin(&starts, &voice, |_| anyhow::bail!("bad")), 0);
+    }
+
+    #[test]
+    fn extracts_screen_shares_from_a_zip() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("rec.zip");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("mainstream.xml", opts).unwrap();
+        z.write_all(
+            br#"<root><Message time="1000"><Method>playEvent</Method><Array><Object><streamName>/cameraVoip_1_3</streamName></Object></Array><String>streamAdded</String></Message>
+<Message time="6000"><Method>playEvent</Method><Array><Object><streamName>/screenshare_2_4</streamName></Object></Array><String>streamAdded</String></Message></root>"#,
+        )
+        .unwrap();
+        z.start_file("cameraVoip_1_3.flv", opts).unwrap();
+        z.write_all(b"FLV").unwrap();
+        z.start_file("screenshare_2_4.flv", opts).unwrap();
+        z.write_all(b"FLVSCREEN").unwrap();
+        z.finish().unwrap();
+        let scratch = dir.path().join("scratch");
+        let shares = screen_shares(&zip_path, &scratch).unwrap();
+        assert_eq!(shares.len(), 1);
+        assert_eq!(shares[0].offset, 5.0);
+        assert_eq!(std::fs::read(&shares[0].file).unwrap(), b"FLVSCREEN");
     }
 }

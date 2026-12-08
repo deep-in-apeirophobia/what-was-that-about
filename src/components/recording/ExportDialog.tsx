@@ -1,14 +1,29 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
-import { Braces, Captions, Download, FileSpreadsheet, FileText, FileType, Hash, NotebookPen } from "lucide-react";
+import { Braces, Captions, Check, Download, FileSpreadsheet, FileText, FileType, Hash, Images, NotebookPen, Presentation } from "lucide-react";
 import { api } from "../../lib/api";
 import { pluralize } from "../../lib/format";
 import { errorMessage } from "../../lib/errors";
-import type { ExportBlock, ExportFormat, ExportOptions, ExportPreview, ExportRun, RecordingDetail } from "../../lib/types";
+import { useAssetUrl } from "../../hooks/useAssetUrl";
+import { mayHaveVideo } from "../../lib/platform";
+import type {
+  ExportBlock,
+  ExportFormat,
+  ExportOptions,
+  ExportPreview,
+  ExportRun,
+  RecordingDetail,
+  SlideExportFormat,
+  SlideExportLayout,
+} from "../../lib/types";
+import { useApp } from "../../store/app";
+import { useRecording } from "../../store/recording";
+import { useSlides } from "../../store/slides";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
-import { Spinner, Switch } from "../ui/misc";
+import { Spinner } from "../ui/misc";
 import { exportTranscript } from "./actions";
+import { NoSlidesYet, SlideOptions, SlidePicker, exportSlides, slideExportCount } from "./SlideExport";
 
 type OptionKey = keyof ExportOptions;
 
@@ -21,7 +36,9 @@ interface FormatInfo {
   options: OptionKey[];
 }
 
-const ALL: OptionKey[] = ["timestamps", "speakers", "analysis", "notes"];
+const ALL: OptionKey[] = ["timestamps", "speakers", "analysis", "notes", "slides"];
+/** Everything but slides, which only the documents can show. */
+const NO_SLIDES: OptionKey[] = ["timestamps", "speakers", "analysis", "notes"];
 
 const GROUPS: { title: string; formats: FormatInfo[] }[] = [
   {
@@ -37,7 +54,7 @@ const GROUPS: { title: string; formats: FormatInfo[] }[] = [
     title: "Data",
     formats: [
       { format: "csv", label: "CSV", hint: "A row per sentence, for spreadsheets", icon: <FileSpreadsheet />, options: ["timestamps", "speakers"] },
-      { format: "json", label: "JSON", hint: "Everything, with word timings", icon: <Braces />, options: ALL },
+      { format: "json", label: "JSON", hint: "Everything, with word timings", icon: <Braces />, options: NO_SLIDES },
     ],
   },
   {
@@ -51,11 +68,31 @@ const GROUPS: { title: string; formats: FormatInfo[] }[] = [
 
 const FORMATS = GROUPS.flatMap((g) => g.formats);
 
+/** Slides found in the video, for recordings that may have one. */
+const SLIDE_FORMATS: { format: SlideExportFormat; label: string; ext: string; hint: string; icon: ReactNode }[] = [
+  { format: "pdf", label: "Slides PDF", ext: "pdf", hint: "A page per slide", icon: <Presentation /> },
+  { format: "images", label: "Slide images", ext: "zip", hint: "JPEGs, and when each was shown", icon: <Images /> },
+  { format: "md", label: "Slides in Markdown", ext: "zip", hint: "With what was said, for notes apps", icon: <Hash /> },
+];
+
+/** A row of the format list: a transcript format ("t:pdf") or a slide one ("s:pdf"). */
+type Choice = `t:${ExportFormat}` | `s:${SlideExportFormat}`;
+
 const OPTION_LABELS: Record<OptionKey, string> = {
   timestamps: "Timestamps",
   speakers: "Speaker names",
-  analysis: "AI summary and chapters",
+  analysis: "AI summary",
   notes: "Your notes",
+  slides: "Slides",
+};
+
+/** What each option adds, for its tooltip. */
+const OPTION_HINTS: Record<OptionKey, string> = {
+  timestamps: "The time of each sentence",
+  speakers: "Who said each sentence",
+  analysis: "The AI summary, key points, action items and chapter headings",
+  notes: "Your notes, with their times",
+  slides: "Each slide from the video, before what was said while it was shown",
 };
 
 /** Segments in the preview; the export itself has all of them. */
@@ -68,7 +105,7 @@ interface Saved {
   options: ExportOptions;
 }
 
-const DEFAULTS: Saved = { format: "pdf", options: { timestamps: true, speakers: true, analysis: true, notes: true } };
+const DEFAULTS: Saved = { format: "pdf", options: { timestamps: true, speakers: true, analysis: true, notes: true, slides: true } };
 
 function loadSaved(): Saved {
   try {
@@ -91,8 +128,18 @@ function save(v: Saved): void {
   }
 }
 
+/** What the options depend on: the recording's speakers, analysis and notes, and how many
+ *  slides it has that aren't hidden (undefined: it has no video). */
+export type ExportContext = Pick<RecordingDetail, "speakers" | "analysis" | "notes"> & { slides?: number };
+
 /** Why an option can't be switched for this format and recording, or null when it can. */
-export function optionBlocker(key: OptionKey, format: ExportFormat, detail: Pick<RecordingDetail, "speakers" | "analysis" | "notes">): string | null {
+export function optionBlocker(key: OptionKey, format: ExportFormat, detail: ExportContext): string | null {
+  if (key === "slides") {
+    if (detail.slides === undefined) return "No video";
+    if (!(["pdf", "docx", "md"] as ExportFormat[]).includes(format)) return "Only in PDF, Word and Markdown";
+    if (!detail.slides) return "Find slides first";
+    return null;
+  }
   const info = FORMATS.find((f) => f.format === format);
   if (!info?.options.includes(key)) {
     if (key === "timestamps") return "Subtitles always have timings";
@@ -107,11 +154,7 @@ export function optionBlocker(key: OptionKey, format: ExportFormat, detail: Pick
 }
 
 /** The options actually sent: what the user chose, where it applies. */
-export function effectiveOptions(
-  format: ExportFormat,
-  chosen: ExportOptions,
-  detail: Pick<RecordingDetail, "speakers" | "analysis" | "notes">,
-): ExportOptions {
+export function effectiveOptions(format: ExportFormat, chosen: ExportOptions, detail: ExportContext): ExportOptions {
   const out = { ...chosen };
   for (const k of ALL) {
     // subtitles carry timings whatever the switch says
@@ -154,12 +197,63 @@ function runsDir(runs: ExportRun[], fallback: "rtl" | "ltr"): "rtl" | "ltr" {
   return textDir(text) ?? fallback;
 }
 
-export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetail; open: boolean; onClose: () => void }) {
+export function ExportDialog({
+  detail,
+  open,
+  onClose,
+  slidesFirst = false,
+}: {
+  detail: RecordingDetail;
+  open: boolean;
+  onClose: () => void;
+  /** Open on the slide formats (from the Slides tab). */
+  slidesFirst?: boolean;
+}) {
   const { recording } = detail;
+  const hasTranscript = recording.status === "ready" && detail.segments.length > 0;
+  const video = mayHaveVideo(recording.sourcePath);
+  const slidesInfo = useSlides((s) => (video ? s.info[recording.id] : undefined));
+  const slides = useMemo(() => slidesInfo?.slides ?? [], [slidesInfo]);
+  // the Slides tab usually loaded them already, but not when the side panel is hidden
+  useEffect(() => {
+    if (open && video) void useSlides.getState().load(recording.id);
+  }, [open, video, recording.id]);
+  // a slide format, or null for the transcript ones
+  const [slideFormat, setSlideFormat] = useState<SlideExportFormat | null>(null);
+  const [layout, setLayout] = useState<SlideExportLayout>("unique");
+  const [withSaid, setWithSaid] = useState(true);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  // each opening starts on the slides when asked (or when there is no transcript)
+  useEffect(() => {
+    if (!open) return;
+    if (slidesFirst || !hasTranscript) setSlideFormat((f) => f ?? "pdf");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, slidesFirst]);
+  // ...with the slides that aren't hidden chosen, once they're loaded
+  const pickedOnOpen = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      pickedOnOpen.current = false;
+      return;
+    }
+    if (pickedOnOpen.current || !slidesInfo) return;
+    pickedOnOpen.current = true;
+    setPicked(new Set(slidesInfo.slides.filter((x) => !x.hidden).map((x) => x.id)));
+  }, [open, slidesInfo]);
+  const chosenSlides = slides.filter((x) => picked.has(x.id));
+  const context: ExportContext = useMemo(
+    () => ({
+      speakers: detail.speakers,
+      analysis: detail.analysis,
+      notes: detail.notes,
+      slides: video ? slides.filter((x) => !x.hidden).length : undefined,
+    }),
+    [detail.speakers, detail.analysis, detail.notes, video, slides],
+  );
   const [{ format: savedFormat, options }, setSaved] = useState<Saved>(loadSaved);
   // Whether PDF works for what a PDF with the chosen options would contain: asked from the
   // export itself, so the dialog never offers a PDF the export would refuse.
-  const pdfOptionsKey = JSON.stringify(effectiveOptions("pdf", options, detail));
+  const pdfOptionsKey = JSON.stringify(effectiveOptions("pdf", options, context));
   const [pdfBlocked, setPdfBlocked] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
@@ -178,7 +272,7 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const effective = useMemo(() => effectiveOptions(format, options, detail), [format, options, detail]);
+  const effective = useMemo(() => effectiveOptions(format, options, context), [format, options, context]);
   const info = FORMATS.find((f) => f.format === format) ?? FORMATS[0];
 
   const update = (v: Partial<Saved>) =>
@@ -190,8 +284,9 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
 
   // Re-render the preview when the format, options or transcript change.
   const optionsKey = JSON.stringify(effective);
+  const previewing = open && hasTranscript && !slideFormat;
   useEffect(() => {
-    if (!open) return;
+    if (!previewing) return;
     let live = true;
     setLoading(true);
     const t = setTimeout(() => {
@@ -209,13 +304,71 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
       live = false;
       clearTimeout(t);
     };
-  }, [open, recording.id, format, optionsKey, detail.segments, detail.speakers, detail.notes, detail.analysis]);
+  }, [previewing, recording.id, format, optionsKey, detail.segments, detail.speakers, detail.notes, detail.analysis, slides]);
+
+  const choice: Choice = slideFormat ? `s:${slideFormat}` : `t:${format}`;
+  const choose = (c: Choice) => {
+    if (c.startsWith("s:")) setSlideFormat(c.slice(2) as SlideExportFormat);
+    else {
+      setSlideFormat(null);
+      update({ format: c.slice(2) as ExportFormat });
+    }
+  };
+  const transcriptBlocker = (f: ExportFormat) => (!hasTranscript ? "Transcribe first" : f === "pdf" ? pdfBlocked : null);
+  const usable: Choice[] = [
+    ...FORMATS.filter((f) => !transcriptBlocker(f.format)).map((f) => `t:${f.format}` as Choice),
+    ...(video ? SLIDE_FORMATS.map((f) => `s:${f.format}` as Choice) : []),
+  ];
+  const slideInfo = SLIDE_FORMATS.find((f) => f.format === slideFormat);
 
   const onExport = async () => {
     setExporting(true);
-    const done = await exportTranscript(recording, format, effective);
+    const done = slideFormat
+      ? await exportSlides(recording, chosenSlides, {
+          format: slideFormat,
+          layout,
+          includeTranscript: slideFormat === "md" && hasTranscript && withSaid,
+        })
+      : await exportTranscript(recording, format, effective);
     setExporting(false);
     if (done) onClose();
+  };
+
+  const findSlides = () => {
+    onClose();
+    useApp.getState().showPanel();
+    useRecording.getState().setTab("slides");
+  };
+
+  const formatRow = (key: Choice, label: string, ext: string, hint: string, icon: ReactNode, blocker: string | null) => {
+    const on = choice === key;
+    return (
+      <button
+        key={key}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        data-format={key}
+        // only the selected format is in the tab order
+        tabIndex={on ? 0 : -1}
+        onClick={() => choose(key)}
+        disabled={!!blocker}
+        title={on || blocker ? undefined : hint}
+        className={clsx(
+          "flex items-center gap-2.5 rounded-lg px-2 py-1 text-start transition-colors disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
+          on ? "bg-accent-soft py-1.5 text-fg ring-1 ring-accent/40" : "text-muted hover:bg-hover hover:text-fg",
+        )}
+      >
+        <span className={on ? "text-accent" : "text-faint"}>{icon}</span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-1.5">
+            <span className="text-[13px] font-medium text-fg">{label}</span>
+            <span className="text-[11px] text-faint">.{ext}</span>
+          </span>
+          {(on || blocker) && <span className="block truncate text-[11.5px] text-muted">{blocker ?? hint}</span>}
+        </span>
+      </button>
+    );
   };
 
   return (
@@ -223,13 +376,22 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
       open={open}
       onClose={onClose}
       size="xl"
-      title="Export transcript"
+      title={slideFormat ? "Export slides" : "Export transcript"}
       description={<span dir="auto">{recording.title}</span>}
       footer={
         <>
+          {slideFormat && chosenSlides.length > 0 && (
+            <span className="me-auto self-center text-[12px] text-muted">{slideExportCount(chosenSlides, slideFormat, layout)}</span>
+          )}
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" icon={<Download className="size-3.5" />} loading={exporting} onClick={() => void onExport()}>
-            Export {info.label}…
+          <Button
+            variant="primary"
+            icon={<Download className="size-3.5" />}
+            loading={exporting}
+            disabled={slideFormat ? !chosenSlides.length : !hasTranscript}
+            onClick={() => void onExport()}
+          >
+            {slideFormat ? `Export ${slideInfo?.label ?? "slides"}…` : `Export ${info.label}…`}
           </Button>
         </>
       }
@@ -239,16 +401,15 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
           <div
             role="radiogroup"
             aria-label="Format"
-            className="flex flex-col gap-3"
+            className="flex flex-col gap-2.5"
             onKeyDown={(e) => {
               // arrow keys move through the formats and select, as in any radio group
               const step = ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 } as Record<string, number>)[e.key];
               if (!step) return;
               e.preventDefault();
-              const usable = FORMATS.filter((f) => !(f.format === "pdf" && pdfBlocked));
-              const i = usable.findIndex((f) => f.format === format);
-              const next = usable[(i + step + usable.length) % usable.length].format;
-              update({ format: next });
+              const i = usable.indexOf(choice);
+              const next = usable[(i + step + usable.length) % usable.length];
+              choose(next);
               e.currentTarget.querySelector<HTMLElement>(`[data-format="${next}"]`)?.focus();
             }}
           >
@@ -256,95 +417,150 @@ export function ExportDialog({ detail, open, onClose }: { detail: RecordingDetai
               <div key={g.title}>
                 <div className="mb-1 px-1 eyebrow">{g.title}</div>
                 <div className="flex flex-col gap-0.5">
-                  {g.formats.map((f) => (
-                    <button
-                      key={f.format}
-                      type="button"
-                      role="radio"
-                      aria-checked={format === f.format}
-                      data-format={f.format}
-                      // only the selected format is in the tab order
-                      tabIndex={format === f.format ? 0 : -1}
-                      onClick={() => update({ format: f.format })}
-                      disabled={f.format === "pdf" && !!pdfBlocked}
-                      className={clsx(
-                        "flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
-                        format === f.format ? "bg-accent-soft text-fg ring-1 ring-accent/40" : "text-muted hover:bg-hover hover:text-fg",
-                      )}
-                    >
-                      <span className={format === f.format ? "text-accent" : "text-faint"}>{f.icon}</span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-baseline gap-1.5">
-                          <span className="text-[13px] font-medium text-fg">{f.label}</span>
-                          <span className="text-[11px] text-faint">.{f.format}</span>
-                        </span>
-                        <span className="block truncate text-[11.5px] text-muted">
-                          {f.format === "pdf" && pdfBlocked ? pdfBlocked : f.hint}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
+                  {g.formats.map((f) => formatRow(`t:${f.format}`, f.label, f.format, f.hint, f.icon, transcriptBlocker(f.format)))}
                 </div>
               </div>
             ))}
-          </div>
-
-          <div>
-            <div className="mb-1.5 px-1 eyebrow">Include</div>
-            <div className="flex flex-col gap-2 px-1">
-              {ALL.map((k) => {
-                const blocker = optionBlocker(k, format, detail);
-                const id = `export-opt-${k}`;
-                return (
-                  <div key={k} className="flex items-start gap-2.5">
-                    <Switch
-                      id={id}
-                      label={OPTION_LABELS[k]}
-                      checked={effective[k]}
-                      disabled={!!blocker}
-                      onChange={(v) => update({ options: { ...options, [k]: v } })}
-                    />
-                    <label htmlFor={id} className={clsx("min-w-0 text-[13px] leading-5", blocker ? "text-faint" : "cursor-pointer text-fg")}>
-                      {OPTION_LABELS[k]}
-                      {blocker && <span className="block text-[11.5px] leading-4 text-faint">{blocker}</span>}
-                    </label>
-                  </div>
-                );
-              })}
-            </div>
+            {video && (
+              <div>
+                <div className="mb-1 px-1 eyebrow">Slides</div>
+                <div className="flex flex-col gap-0.5">
+                  {SLIDE_FORMATS.map((f) => formatRow(`s:${f.format}`, f.label, f.ext, f.hint, f.icon, null))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
-        <section aria-label="Preview" className="relative flex min-h-[320px] min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-line bg-sunken">
-          <div className="flex items-center gap-2 border-b border-line px-3 py-1.5 text-[11.5px] text-muted">
-            <span className="font-medium text-fg">Preview</span>
-            {preview && preview.shown < preview.total && (
-              <span>
-                · first {preview.shown} of {pluralize(preview.total, "sentence")}
-              </span>
-            )}
-            {loading && <Spinner className="ms-auto size-3.5" />}
-          </div>
-          <div className={clsx("min-h-0 flex-1 overflow-auto transition-opacity", loading && preview && "opacity-60")}>
-            {previewError ? (
-              <p className="p-4 text-[13px] text-danger">{previewError}</p>
-            ) : !preview ? null : preview.kind === "text" ? (
-              <pre
-                // each line takes its own direction, as in a text editor; a sans font, since
-                // Persian in monospace fonts is hard to read
-                style={{ unicodeBidi: "plaintext" }}
-                className="font-fa whitespace-pre-wrap break-words p-4 text-start text-[12.5px] leading-relaxed text-fg tabular-nums"
-              >
-                {preview.text}
-                {preview.shown < preview.total && "\n…"}
-              </pre>
+        {slideFormat ? (
+          <section aria-label="Slides" className="relative flex min-h-[320px] min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-line bg-sunken">
+            {!slidesInfo ? (
+              <div className="grid flex-1 place-items-center">
+                <Spinner />
+              </div>
+            ) : slides.length ? (
+              <>
+                <SlideOptions
+                  format={slideFormat}
+                  layout={layout}
+                  onLayout={setLayout}
+                  withTranscript={withSaid}
+                  onWithTranscript={setWithSaid}
+                  hasTranscript={hasTranscript}
+                />
+                <SlidePicker slides={slides} selected={picked} onChange={setPicked} />
+              </>
             ) : (
-              <DocPreview doc={preview.doc} format={format} more={preview.shown < preview.total} />
+              <NoSlidesYet onFind={findSlides} />
             )}
-          </div>
-        </section>
+          </section>
+        ) : (
+          <section aria-label="Preview" className="relative flex min-h-[320px] min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-line bg-sunken">
+            <IncludeBar format={format} chosen={options} effective={effective} context={context} onChange={(k, v) => update({ options: { ...options, [k]: v } })} />
+            <div className="flex items-center gap-2 border-b border-line px-3 py-1.5 text-[11.5px] text-muted">
+              <span className="font-medium text-fg">Preview</span>
+              {preview && preview.shown < preview.total && (
+                <span>
+                  · first {preview.shown} of {pluralize(preview.total, "sentence")}
+                </span>
+              )}
+              {loading && <Spinner className="ms-auto size-3.5" />}
+            </div>
+            <div className={clsx("min-h-0 flex-1 overflow-auto transition-opacity", loading && preview && "opacity-60")}>
+              {previewError ? (
+                <p className="p-4 text-[13px] text-danger">{previewError}</p>
+              ) : !preview ? null : preview.kind === "text" ? (
+                <pre
+                  // each line takes its own direction, as in a text editor; a sans font, since
+                  // Persian in monospace fonts is hard to read
+                  style={{ unicodeBidi: "plaintext" }}
+                  className="font-fa whitespace-pre-wrap break-words p-4 text-start text-[12.5px] leading-relaxed text-fg tabular-nums"
+                >
+                  {preview.text}
+                  {preview.shown < preview.total && "\n…"}
+                </pre>
+              ) : (
+                <DocPreview doc={preview.doc} format={format} more={preview.shown < preview.total} />
+              )}
+            </div>
+          </section>
+        )}
       </div>
     </Dialog>
+  );
+}
+
+/** The options that apply to the chosen format, as toggles above the preview. One the
+ *  recording can't have yet (no speakers, no notes…) is shown off, with the reason as its
+ *  tooltip; one the format can't carry is left out. */
+function IncludeBar({
+  format,
+  chosen,
+  effective,
+  context,
+  onChange,
+}: {
+  format: ExportFormat;
+  chosen: ExportOptions;
+  effective: ExportOptions;
+  context: ExportContext;
+  onChange: (key: OptionKey, value: boolean) => void;
+}) {
+  const info = FORMATS.find((f) => f.format === format);
+  // subtitles always have timings: nothing to choose
+  const keys = ALL.filter((k) => info?.options.includes(k) && !(k === "timestamps" && (format === "srt" || format === "vtt")))
+    // slides only for a recording with video
+    .filter((k) => k !== "slides" || context.slides !== undefined);
+  return (
+    <div role="group" aria-label="Include" className="flex flex-wrap items-center gap-1.5 border-b border-line bg-surface px-3 py-2">
+      <span className="me-1 text-[12.5px] text-muted">Include</span>
+      {keys.map((k) => {
+        const blocker = optionBlocker(k, format, context);
+        const on = effective[k];
+        return (
+          <button
+            key={k}
+            type="button"
+            role="checkbox"
+            aria-checked={on}
+            aria-label={blocker ? `${OPTION_LABELS[k]} (${blocker})` : OPTION_LABELS[k]}
+            title={blocker ?? OPTION_HINTS[k]}
+            disabled={!!blocker}
+            onClick={() => onChange(k, !chosen[k])}
+            className={clsx(
+              "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-medium transition-colors disabled:cursor-default disabled:opacity-50",
+              on ? "border-accent/40 bg-accent-soft text-fg" : "border-line text-muted enabled:hover:bg-hover enabled:hover:text-fg",
+            )}
+          >
+            <span
+              className={clsx(
+                "grid size-3.5 place-items-center rounded-[4px] border",
+                on ? "border-accent-solid bg-accent-solid text-accent-fg" : "border-line-strong bg-surface",
+              )}
+            >
+              {on && <Check className="size-2.5" strokeWidth={3} />}
+            </span>
+            {OPTION_LABELS[k]}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A slide in the document preview: the picture across the page, its caption under it. */
+function SlideFigure({ block }: { block: Extract<ExportBlock, { kind: "slide" }> }) {
+  const url = useAssetUrl(block.image);
+  const ratio = block.width && block.height ? `${block.width} / ${block.height}` : "16 / 9";
+  return (
+    <figure className="my-4">
+      <div className="overflow-hidden border border-[#e2e2e2] bg-[#f4f4f4]" style={{ aspectRatio: ratio }}>
+        {url && <img src={url} alt={block.caption} className="size-full object-contain" draggable={false} />}
+      </div>
+      <figcaption dir="ltr" className="mt-1 text-center text-[10.5px] text-[#808080] tabular-nums">
+        {block.caption}
+      </figcaption>
+    </figure>
   );
 }
 
@@ -415,6 +631,8 @@ function DocPreview({ doc, format, more }: { doc: { title: string; meta: string;
                   </span>
                 </p>
               );
+            case "slide":
+              return <SlideFigure key={i} block={b} />;
           }
         })}
         {more && (

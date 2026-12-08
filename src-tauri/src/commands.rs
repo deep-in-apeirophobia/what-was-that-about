@@ -1,6 +1,6 @@
 //! Tauri commands. Names and argument shapes mirror `src/lib/api.ts`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -871,6 +871,9 @@ pub fn rename_recording(
 #[tauri::command]
 pub fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.worker.cancel(&id);
+    if let Some(scan) = state.slide_jobs.lock().unwrap().get(&id) {
+        scan.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let attachments = {
         let db = state.db.lock().unwrap();
         let paths = db.recording_attachment_paths(&id).unwrap_or_default();
@@ -1057,6 +1060,7 @@ struct ExportData {
     analysis: Option<Analysis>,
     notes: Vec<Note>,
     speakers: Vec<Speaker>,
+    slides: Vec<wwta_core::slides::Slide>,
 }
 
 impl ExportData {
@@ -1068,6 +1072,7 @@ impl ExportData {
             analysis: db.analysis(id).map_err(anyhow_err)?,
             notes: db.notes(id).map_err(anyhow_err)?,
             speakers: db.speakers(id).map_err(anyhow_err)?,
+            slides: db.slides(id).map_err(anyhow_err)?,
         })
     }
 
@@ -1082,6 +1087,7 @@ impl ExportData {
             analysis: self.analysis.as_ref(),
             notes: &self.notes,
             speakers: &self.speakers,
+            slides: &self.slides,
         }
     }
 }
@@ -1110,13 +1116,13 @@ pub async fn export_transcript(
             "timestamps": options.timestamps,
             "speakers": options.speakers && !data.speakers.is_empty(),
             "analysis": options.analysis && data.analysis.is_some(),
+            "slides": options.slides && data.slides.iter().any(|s| !s.hidden),
         }),
     );
     // a long PDF takes a moment to lay out; keep it off the main thread
     tauri::async_runtime::spawn_blocking(move || -> CmdResult<()> {
-        let body =
-            export::render(format, &data.source(usize::MAX), &options).map_err(anyhow_err)?;
-        std::fs::write(&path, body).map_err(err)
+        export::write(format, &data.source(usize::MAX), &options, Path::new(&path))
+            .map_err(anyhow_err)
     })
     .await
     .map_err(err)?

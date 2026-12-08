@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, Download, Ellipsis, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatDate, formatDuration, pluralize } from "../../lib/format";
-import { fileName } from "../../lib/platform";
+import { fileName, mayHaveVideo } from "../../lib/platform";
 import type { RecordingDetail } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { useLibrary } from "../../store/library";
 import { useModels } from "../../store/models";
 import { useRecording } from "../../store/recording";
+import { useSlides } from "../../store/slides";
 import { hasApiKey, useSettings } from "../../store/settings";
 import { attempt, toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
@@ -96,6 +97,9 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
   const fixedCount = detail.segments.filter((s) => s.originalText != null).length;
   const running = isRunning(recording);
   const ready = recording.status === "ready" && detail.segments.length > 0;
+  // a video's slides can be exported before (or without) a transcript
+  const video = mayHaveVideo(recording.sourcePath);
+  const slidesExport = useSlides((s) => s.exportFor === recording.id);
   const keyOk = hasApiKey(settings);
   const modelName = recording.modelId ? (models.find((m) => m.id === recording.modelId)?.name ?? recording.modelId) : null;
 
@@ -155,7 +159,7 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
           ) : null}
           {/* Once analyzed, "Re-analyze" lives on the Summary tab. */}
           {ready && keyOk && !detail.analysis && <AnalyzeButton detail={detail} />}
-          <Button icon={<Download className="size-3.5" />} disabled={!ready} onClick={() => setExporting(true)}>
+          <Button icon={<Download className="size-3.5" />} disabled={!ready && !video} onClick={() => setExporting(true)}>
             Export
           </Button>
           <Menu
@@ -196,7 +200,17 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
           />
         </div>
       </div>
-      {ready && <ExportDialog detail={detail} open={exporting} onClose={() => setExporting(false)} />}
+      {(ready || video) && (
+        <ExportDialog
+          detail={detail}
+          open={exporting || slidesExport}
+          slidesFirst={slidesExport}
+          onClose={() => {
+            setExporting(false);
+            useSlides.getState().closeExport();
+          }}
+        />
+      )}
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this recording?"

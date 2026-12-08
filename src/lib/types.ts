@@ -543,6 +543,8 @@ export interface Settings {
   autoUpdate: boolean;
   /** "" follows the channel the installed build came from. */
   updateChannel: UpdateChannel | "";
+  /** ffmpeg used to find slides in videos; "" = look for it automatically. */
+  ffmpegPath: string;
 }
 
 export type UpdateChannel = "stable" | "nightly";
@@ -625,6 +627,89 @@ export interface LlmStreamEvent {
   reset?: boolean;
 }
 
+
+// ------------------------------------------------------------------ slides
+
+/** Part of the video frame, as fractions of its width and height. */
+export interface Crop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** One time a slide was on screen (seconds). */
+export interface SlideAppearance {
+  start: number;
+  end: number;
+}
+
+/** A distinct slide: one image, shown one or more times. */
+export interface Slide {
+  id: string;
+  recordingId: string;
+  /** Order of first appearance (0-based). */
+  idx: number;
+  imagePath: string;
+  width: number;
+  height: number;
+  hash: string;
+  origin: "detected" | "manual";
+  hidden: boolean;
+  appearances: SlideAppearance[];
+  createdAt: string;
+}
+
+export interface SlideScan {
+  recordingId: string;
+  crop: Crop | null;
+  source: "video" | "connect-screenshare";
+  frames: number;
+  createdAt: string;
+}
+
+export interface SlidesInfo {
+  scan: SlideScan | null;
+  slides: Slide[];
+  running: boolean;
+  /** The video file was moved or deleted. */
+  sourceMissing: boolean;
+}
+
+export interface SlideProgress {
+  recordingId: string;
+  stage: "running" | "done" | "error" | "cancelled";
+  fraction: number;
+  message: string | null;
+  slideCount: number | null;
+}
+
+export interface FfmpegInfo {
+  path: string;
+  version: string;
+}
+
+export interface SlideToolStatus {
+  ffmpeg: FfmpegInfo | null;
+  customPath: string;
+}
+
+export interface PreviewFrame {
+  path: string;
+  width: number;
+  height: number;
+  duration: number | null;
+}
+
+export type SlideExportFormat = "pdf" | "images" | "md";
+export type SlideExportLayout = "unique" | "timeline";
+
+export interface SlideExportOptions {
+  format: SlideExportFormat;
+  layout: SlideExportLayout;
+  /** Markdown: what was said while each slide was up. */
+  includeTranscript: boolean;
+}
 export type ExportFormat = "txt" | "md" | "docx" | "pdf" | "srt" | "vtt" | "csv" | "json";
 
 /** What goes into an export. Formats ignore options that don't apply to them. */
@@ -635,6 +720,8 @@ export interface ExportOptions {
   /** AI summary, key points, action items and chapter headings. */
   analysis: boolean;
   notes: boolean;
+  /** Slides found in the video, each before what was said while it was shown (Markdown, Word, PDF). */
+  slides: boolean;
 }
 
 /** Word and PDF exports are built from this; the export dialog previews it. */
@@ -655,7 +742,9 @@ export type ExportBlock =
   | { kind: "heading"; level: number; text: string }
   | { kind: "speaker"; name: string }
   | { kind: "para"; runs: ExportRun[] }
-  | { kind: "item"; runs: ExportRun[]; task: boolean };
+  | { kind: "item"; runs: ExportRun[]; task: boolean }
+  /** `image` is the JPEG on disk; `number` is 1-based. */
+  | { kind: "slide"; number: number; image: string; width: number; height: number; caption: string };
 
 /** The first `shown` of `total` segments of an export. */
 export type ExportPreview = { shown: number; total: number } & (

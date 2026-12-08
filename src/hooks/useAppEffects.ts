@@ -10,6 +10,7 @@ import {
   onSpeakerProgress,
   onTasksChanged,
   onTranscriptionProgress,
+  onSlidesProgress,
   onUpdateStatus,
 } from "../lib/api";
 import { listenFileDrop, isTypingTarget } from "../lib/platform";
@@ -21,6 +22,7 @@ import { useModels } from "../store/models";
 import { useRecording } from "../store/recording";
 import { invalidateSegmentTimes } from "../store/segmentTimes";
 import { useSettings } from "../store/settings";
+import { useSlides } from "../store/slides";
 import { useStreams } from "../store/streams";
 import { useTasks } from "../store/tasks";
 import { toast } from "../store/toasts";
@@ -87,6 +89,7 @@ export function useBackendEvents(): void {
     onModelProgress((p) => useModels.getState().applyProgress(p)),
     onLlmStream((e) => useStreams.getState().apply(e)),
     onUpdateStatus((s) => useUpdates.getState().apply(s)),
+    onSlidesProgress((p) => useSlides.getState().applyProgress(p)),
     onTasksChanged(() => void useTasks.getState().load()),
   ]);
 }

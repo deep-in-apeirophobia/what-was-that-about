@@ -12,6 +12,7 @@ pub mod hardware;
 pub mod llm;
 pub mod models;
 pub mod search;
+pub mod slides;
 pub mod speakers;
 pub mod tasks;
 pub mod text;

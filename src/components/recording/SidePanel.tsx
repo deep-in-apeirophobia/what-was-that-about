@@ -1,25 +1,32 @@
+import { useEffect } from "react";
 import clsx from "clsx";
 import { ArrowLeft } from "lucide-react";
+import { mayHaveVideo } from "../../lib/platform";
 import { useRecording, type PanelTab } from "../../store/recording";
+import { useSlides } from "../../store/slides";
 import { AskTab } from "./AskTab";
 import { DocsTab } from "./DocsTab";
 import { NotesTab } from "./NotesTab";
 import { OverviewTab } from "./OverviewTab";
 import { RelatedTab } from "./RelatedTab";
+import { SlidesTab } from "./SlidesTab";
 
-const TABS: { id: PanelTab; label: string }[] = [
+const ALL_TABS: { id: PanelTab; label: string }[] = [
   { id: "ask", label: "Ask AI" },
   { id: "notes", label: "Notes" },
   { id: "overview", label: "Summary" },
   { id: "docs", label: "Docs" },
+  { id: "slides", label: "Slides" },
 ];
+/** Slides only make sense for recordings that may have a picture. */
+const tabsFor = (video: boolean) => (video ? ALL_TABS : ALL_TABS.filter((t) => t.id !== "slides"));
 
 const ASIDE = "flex w-[340px] shrink-0 flex-col border-l border-line bg-surface/60 xl:w-[400px] 2xl:w-[440px]";
 
 /** "Find related" takes over the panel until the user goes back; it is not a tab. */
 function RelatedView() {
   const closeRelated = useRecording((s) => s.closeRelated);
-  const back = useRecording((s) => TABS.find((t) => t.id === s.relatedReturnTab)?.label ?? "Ask AI");
+  const back = useRecording((s) => ALL_TABS.find((t) => t.id === s.relatedReturnTab)?.label ?? "Ask AI");
   return (
     <aside className={ASIDE} aria-label="Related moments">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-2">
@@ -45,9 +52,18 @@ export function SidePanel() {
   const setTab = useRecording((s) => s.setTab);
   const noteCount = useRecording((s) => s.detail?.notes.length ?? 0);
   const hasRelated = useRecording((s) => !!s.related);
+  const recordingId = useRecording((s) => s.id);
+  const video = useRecording((s) => (s.detail ? mayHaveVideo(s.detail.recording.sourcePath) : false));
+  const TABS = tabsFor(video);
+
+  // Loaded up front so the Export dialog knows whether there are slides to offer.
+  useEffect(() => {
+    if (recordingId && video) void useSlides.getState().load(recordingId);
+  }, [recordingId, video]);
 
   if (tab === "related" && hasRelated) return <RelatedView />;
-  const current = tab === "related" ? "ask" : tab;
+  // "related" without results, or Slides chosen on another recording that had video
+  const current = tab === "related" || (tab === "slides" && !video) ? "ask" : tab;
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -103,6 +119,7 @@ export function SidePanel() {
         {current === "notes" && <NotesTab />}
         {current === "ask" && <AskTab />}
         {current === "docs" && <DocsTab />}
+        {current === "slides" && <SlidesTab />}
       </div>
     </aside>
   );
