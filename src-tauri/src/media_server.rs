@@ -8,8 +8,8 @@
 //! Bound to 127.0.0.1 on a random port. Each file gets its own random token, handed out only
 //! for files the asset scope allows (checked again on every request), so other programs and web
 //! pages can't read files through it, and one file's URL doesn't open another. A token stands for
-//! the file it was issued for, not its path: if another file takes that path, the old URL stops
-//! working and the next request for the path gets a new token.
+//! the file it was issued for (device, inode and creation time), not its path: if another file
+//! takes that path, the old URL stops working and the next request for the path gets a new token.
 //!
 //! Before a request names a valid token it costs little: a capped number of connections, a
 //! bounded request head read within a deadline, and the connection is closed after a refusal.
@@ -35,11 +35,20 @@ const IDLE: Duration = Duration::from_secs(120);
 /// Connections served at once; more are closed right away.
 const MAX_CONNECTIONS: usize = 32;
 
-/// Which file a path names: its device and inode.
-type FileId = (u64, u64);
+/// Which file a path names: its device, inode, and when it was created. (A deleted file's inode
+/// can go to the next file made, so the inode alone doesn't tell a replacement apart.)
+type FileId = (u64, u64, i64, i64);
 
 fn file_id(meta: &std::fs::Metadata) -> FileId {
-    (meta.dev(), meta.ino())
+    // birth time where the filesystem records it, else the inode change time (which also
+    // changes when a new file takes the inode)
+    let born = meta
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| (d.as_secs() as i64, i64::from(d.subsec_nanos())));
+    let (secs, nanos) = born.unwrap_or((meta.ctime(), meta.ctime_nsec()));
+    (meta.dev(), meta.ino(), secs, nanos)
 }
 
 #[derive(Default)]
@@ -374,7 +383,7 @@ fn content_type(path: &Path) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_range, read_request, MAX_HEAD};
+    use super::{file_id, parse_range, read_request, MAX_HEAD};
     use std::io::{BufReader, Read};
 
     /// The Linux config differs from the shared one only by letting media load from this server.
@@ -395,6 +404,26 @@ mod tests {
                 1
             )
         );
+    }
+
+    /// A file deleted and made again at the same path is another file, even when it gets the
+    /// same inode back.
+    #[test]
+    fn a_replacement_is_another_file() {
+        let dir =
+            std::env::temp_dir().join(format!("wwta-media-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.mp3");
+        std::fs::write(&path, b"first").unwrap();
+        let first = file_id(&std::fs::metadata(&path).unwrap());
+        assert_eq!(first, file_id(&std::fs::metadata(&path).unwrap()));
+        std::fs::remove_file(&path).unwrap();
+        // past the filesystem clock's tick
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&path, b"second").unwrap();
+        let second = file_id(&std::fs::metadata(&path).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_ne!(first, second);
     }
 
     #[test]
