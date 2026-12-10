@@ -171,4 +171,25 @@ describe("undoing a delete", () => {
     await vi.waitFor(() => expect(mocked.addNote).toHaveBeenCalledWith("r1", 10, 12, "first", null));
     await vi.waitFor(() => expect(mocked.getRecording).toHaveBeenCalledWith("r1"));
   });
+
+  it("shows the restored note once the reload ends, even if an older load finishes after it", async () => {
+    mocked.deleteNote.mockResolvedValue(undefined);
+    await useRecording.getState().deleteNote("n1");
+    const undo = useToasts.getState().toasts.at(-1)?.action;
+    const detail = (notes: Note[]) => ({ notes, segments: [], docs: [], threads: [], analysis: null });
+    // reopening: its load started before the note was back
+    const older = deferred<unknown>();
+    const newer = deferred<unknown>();
+    mocked.getRecording.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    useRecording.setState({ detail: null });
+    const opening = useRecording.getState().reload();
+    mocked.addNote.mockResolvedValue({ ...base, id: "n9" });
+    undo!.onClick();
+    await vi.waitFor(() => expect(mocked.getRecording).toHaveBeenCalledTimes(2));
+    newer.resolve(detail([{ ...base, id: "n9" }]));
+    await vi.waitFor(() => expect(useRecording.getState().detail?.notes.map((n) => n.id)).toEqual(["n9"]));
+    older.resolve(detail([]));
+    await opening;
+    expect(useRecording.getState().detail?.notes.map((n) => n.id)).toEqual(["n9"]);
+  });
 });
