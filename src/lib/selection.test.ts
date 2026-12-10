@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { segmentIdsInRange } from "./selection";
+import { segmentIdsInRange, textRange } from "./selection";
 
 function row(id: number, text: string): string {
   return `<div data-seg-id="${id}"><button>0:0${id}</button><div data-seg-text>${text}</div></div>`;
@@ -55,5 +55,24 @@ describe("segmentIdsInRange", () => {
     const r = document.createRange();
     r.setStart(text(2), 2);
     expect(segmentIdsInRange(r, root)).toEqual([]);
+  });
+});
+
+describe("textRange", () => {
+  it("spans the characters across the element's text nodes", () => {
+    const el = document.createElement("div");
+    el.innerHTML = "one <mark>two three</mark> four";
+    expect(textRange(el, 0, 3)?.toString()).toBe("one");
+    expect(textRange(el, 4, 7)?.toString()).toBe("two");
+    expect(textRange(el, 8, 18)?.toString()).toBe("three four");
+    expect(textRange(el, 4, 13)?.toString()).toBe("two three");
+    expect(textRange(el, 4, 4 + "two three four".length)?.toString()).toBe("two three four");
+  });
+
+  it("is null past the end of the text", () => {
+    const el = document.createElement("div");
+    el.textContent = "short";
+    expect(textRange(el, 3, 9)).toBeNull();
+    expect(textRange(el, 9, 12)).toBeNull();
   });
 });

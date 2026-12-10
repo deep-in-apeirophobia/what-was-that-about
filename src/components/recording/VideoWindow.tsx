@@ -75,7 +75,8 @@ export function clampPlacement(p: Pick<Placement, "right" | "bottom" | "width">,
 
 function FullscreenControls({ onExit }: { onExit: () => void }) {
   const playing = usePlayer((s) => s.playing);
-  const time = usePlayer((s) => s.time);
+  // to the quarter second: the slider and clock don't need every playback tick
+  const time = usePlayer((s) => Math.floor(s.time * 4) / 4);
   const duration = usePlayer((s) => s.duration);
   const { toggle, seek } = usePlayer.getState();
   return (

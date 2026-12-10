@@ -41,6 +41,7 @@ import {
   useSpeakerModelReady,
 } from "./SpeakersBar";
 import { ContextMenu, type MenuPoint } from "../ui/Menu";
+import { CHUNK, scrollBehaviorFor, useChunkWindow } from "./chunkWindow";
 
 function FindBar({
   query,
@@ -135,9 +136,9 @@ function TagBar({ name, ids, onClose }: { name: string; ids: number[]; onClose: 
   );
 }
 
-function ChapterHeading({ chapter }: { chapter: Chapter }) {
+function ChapterHeading({ chapter, first }: { chapter: Chapter; first: boolean }) {
   return (
-    <div className="px-3 pt-7 pb-1.5 first:pt-2" dir={detectDirection(chapter.title)}>
+    <div className={first ? "px-3 pt-2 pb-1.5" : "px-3 pt-7 pb-1.5"} dir={detectDirection(chapter.title)}>
       <button
         type="button"
         onClick={() => usePlayer.getState().seek(chapter.start, true)}
@@ -255,7 +256,7 @@ function scrollSpanIntoView(container: HTMLElement, top: Element, bottom: Elemen
   const b = bottom.getBoundingClientRect().bottom;
   const span = b - t;
   const offset = span < cr.height * 0.8 ? (cr.height - span) / 2 : cr.height * 0.12;
-  container.scrollTo({ top: container.scrollTop + (t - cr.top) - offset, behavior: "smooth" });
+  container.scrollTo({ top: container.scrollTop + (t - cr.top) - offset, behavior: scrollBehaviorFor(container, top) });
 }
 
 /** Wraps note cards and composers so they line up with the sentence text column. */
@@ -390,10 +391,9 @@ export function Transcript() {
   const current = matches.flat[Math.min(findIdx, matches.flat.length - 1)];
 
   useEffect(() => {
-    if (!current) return;
-    scrollRef.current
-      ?.querySelector(`[data-seg-id="${current.segId}"]`)
-      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const c = scrollRef.current;
+    const row = current && c?.querySelector(`[data-seg-id="${current.segId}"]`);
+    if (c && row) row.scrollIntoView({ block: "center", behavior: scrollBehaviorFor(c, row) });
   }, [current]);
 
   const stepFind = useCallback(
@@ -413,7 +413,7 @@ export function Transcript() {
     const cr = c.getBoundingClientRect();
     const rr = row.getBoundingClientRect();
     if (rr.top < cr.top + cr.height * 0.12 || rr.bottom > cr.top + cr.height * 0.72) {
-      c.scrollTo({ top: c.scrollTop + (rr.top - cr.top) - cr.height * 0.3, behavior: "smooth" });
+      c.scrollTo({ top: c.scrollTop + (rr.top - cr.top) - cr.height * 0.3, behavior: scrollBehaviorFor(c, row) });
     }
   }, [activeIndex, follow, suspended]);
 
@@ -424,8 +424,9 @@ export function Transcript() {
   // ---- reveal requests (citations, search results, topics)
   useEffect(() => {
     if (!reveal) return;
-    const row = scrollRef.current?.querySelector(`[data-seg-id="${reveal.segmentId}"]`);
-    row?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const c = scrollRef.current;
+    const row = c?.querySelector(`[data-seg-id="${reveal.segmentId}"]`);
+    if (c && row) row.scrollIntoView({ block: "center", behavior: scrollBehaviorFor(c, row) });
     setSuspended(false);
     setFlashId(reveal.segmentId);
     const t = setTimeout(() => setFlashId(null), 1400);
@@ -539,6 +540,87 @@ export function Transcript() {
   const tabStopId =
     rovingId != null && segments.some((x) => x.id === rovingId) ? rovingId : segments[Math.max(0, activeIndex)]?.id;
   const selSpan = selAction && spanOfSegments(segments, selAction.ids);
+
+  // ---- mount only the chunks of sentences near the view (see chunkWindow.ts)
+  const indexById = useMemo(() => new Map(segments.map((s, i) => [s.id, i])), [segments]);
+  /** Note id → the sentence its card follows. */
+  const noteAnchor = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const [segId, list] of noteLayout.after) for (const n of list) m.set(n.id, segId);
+    return m;
+  }, [noteLayout]);
+  const chunkOf = (segId: number | null | undefined) => {
+    const i = segId == null ? undefined : indexById.get(segId);
+    return i == null ? -1 : Math.floor(i / CHUNK);
+  };
+  const chunkCount = Math.ceil(segments.length / CHUNK);
+  const chunkRows = useMemo(() => {
+    const rows = new Array<number>(Math.ceil(segments.length / CHUNK)).fill(0);
+    segments.forEach((seg, i) => {
+      if (!shown || shown.has(seg.id)) rows[Math.floor(i / CHUNK)]++;
+    });
+    return rows;
+  }, [segments, shown]);
+  const chunks = useChunkWindow(
+    scrollRef,
+    chunkCount,
+    [
+      activeIndex >= 0 ? Math.floor(activeIndex / CHUNK) : -1,
+      chunkOf(tabStopId),
+      chunkOf(editingId),
+      chunkOf(rowMenu?.seg.id),
+      chunkOf(flashId),
+      chunkOf(current?.segId),
+      chunkOf(reveal?.segmentId),
+      chunkOf(noteDraft?.anchorSegmentId),
+      noteReveal ? chunkOf(noteLayout.firstSegment.get(noteReveal.noteId)) : -1,
+      noteReveal ? chunkOf(noteAnchor.get(noteReveal.noteId)) : -1,
+      noteEditor?.where === "transcript" ? chunkOf(noteAnchor.get(noteEditor.id)) : -1,
+      chunkOf(selAction?.ids[0]),
+      chunkOf(selAction?.ids[selAction.ids.length - 1]),
+    ],
+    !!selAction,
+    `${fontSize}|${speakerFilter ? JSON.stringify(speakerFilter) : ""}|${highlightFixes}`,
+    fontSize / 16,
+  );
+  const renderRow = (seg: Segment, i: number) => {
+    if (shown && !shown.has(seg.id)) return null;
+    const chapter = chapterById.get(seg.id);
+    const ranges = matches.perSeg.get(seg.id) ?? NO_RANGES;
+    const speaker = seg.speaker != null ? (speakerById.get(seg.speaker) ?? null) : null;
+    // name the speaker when it changes (or a chapter starts)
+    let prev = i - 1;
+    while (shown && prev >= 0 && !shown.has(segments[prev].id)) prev--;
+    const newSpeaker = !!speaker && (!!chapter || prev < 0 || segments[prev].speaker !== seg.speaker);
+    return (
+      <Fragment key={seg.id}>
+        {chapter && <ChapterHeading chapter={chapter} first={prev < 0 && !noteLayout.before.length} />}
+        <SegmentRow
+          seg={seg}
+          index={i}
+          speaker={speaker}
+          showSpeaker={newSpeaker}
+          speakers={speakers}
+          alsoSpeaking={alsoSpeaking.get(seg.id) ?? NO_IDS}
+          active={i === activeIndex}
+          tagged={tagged.has(seg.id)}
+          flash={flashId === seg.id}
+          findRanges={ranges}
+          currentFind={current && current.segId === seg.id ? current.range : -1}
+          editing={editingId === seg.id}
+          setEditing={setEditingId}
+          handlers={handlers}
+          notes={noteLayout.bySegment.get(seg.id)}
+          highlightFixes={highlightFixes}
+          tabbable={seg.id === tabStopId}
+          rtl={dir === "rtl"}
+          menuOpen={rowMenu?.seg.id === seg.id}
+        />
+        {noteLayout.after.get(seg.id)?.map(renderNote)}
+        {noteDraft?.anchorSegmentId === seg.id && draftComposer}
+      </Fragment>
+    );
+  };
   const addNoteFromSelection = () => {
     const span = selAction && spanOfSegments(segments, selAction.ids);
     setSelAction(null);
@@ -801,42 +883,18 @@ export function Transcript() {
             onKeyDown={onContentKeyDown}
           >
             {noteLayout.before.map(renderNote)}
-            {segments.map((seg, i) => {
-              if (shown && !shown.has(seg.id)) return null;
-              const chapter = chapterById.get(seg.id);
-              const ranges = matches.perSeg.get(seg.id) ?? NO_RANGES;
-              const speaker = seg.speaker != null ? (speakerById.get(seg.speaker) ?? null) : null;
-              // name the speaker when it changes (or a chapter starts)
-              let prev = i - 1;
-              while (shown && prev >= 0 && !shown.has(segments[prev].id)) prev--;
-              const newSpeaker = !!speaker && (!!chapter || prev < 0 || segments[prev].speaker !== seg.speaker);
+            {Array.from({ length: chunkCount }, (_, k) => {
+              const rows = chunkRows[k];
+              if (!chunks.live.has(k)) {
+                return (
+                  <div key={k} ref={chunks.ref(k)} data-chunk={k} data-rows={rows} style={{ height: chunks.placeholderHeight(k, rows) }} />
+                );
+              }
+              const from = k * CHUNK;
               return (
-                <Fragment key={seg.id}>
-                  {chapter && <ChapterHeading chapter={chapter} />}
-                  <SegmentRow
-                    seg={seg}
-                    index={i}
-                    speaker={speaker}
-                    showSpeaker={newSpeaker}
-                    speakers={speakers}
-                    alsoSpeaking={alsoSpeaking.get(seg.id) ?? NO_IDS}
-                    active={i === activeIndex}
-                    tagged={tagged.has(seg.id)}
-                    flash={flashId === seg.id}
-                    findRanges={ranges}
-                    currentFind={current && current.segId === seg.id ? current.range : -1}
-                    editing={editingId === seg.id}
-                    setEditing={setEditingId}
-                    handlers={handlers}
-                    notes={noteLayout.bySegment.get(seg.id)}
-                    highlightFixes={highlightFixes}
-                    tabbable={seg.id === tabStopId}
-                    rtl={dir === "rtl"}
-                    menuOpen={rowMenu?.seg.id === seg.id}
-                  />
-                  {noteLayout.after.get(seg.id)?.map(renderNote)}
-                  {noteDraft?.anchorSegmentId === seg.id && draftComposer}
-                </Fragment>
+                <div key={k} ref={chunks.ref(k)} data-chunk={k} data-rows={rows} data-live="1">
+                  {segments.slice(from, from + CHUNK).map((seg, j) => renderRow(seg, from + j))}
+                </div>
               );
             })}
           </div>

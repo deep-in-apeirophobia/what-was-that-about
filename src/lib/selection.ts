@@ -27,3 +27,24 @@ export function segmentIdsInRange(range: Range, root: ParentNode): number[] {
   }
   return out;
 }
+
+/** A range over characters [start, end) of `el`'s text, or null if it doesn't have them. */
+export function textRange(el: HTMLElement, start: number, end: number): Range | null {
+  const walk = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const range = el.ownerDocument.createRange();
+  let at = 0;
+  let started = false;
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const len = n.nodeValue?.length ?? 0;
+    if (!started && start < at + len) {
+      range.setStart(n, start - at);
+      started = true;
+    }
+    if (started && end <= at + len) {
+      range.setEnd(n, end - at);
+      return range;
+    }
+    at += len;
+  }
+  return null;
+}

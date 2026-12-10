@@ -1,7 +1,7 @@
 // Thin wrappers over Tauri plugins with browser fallbacks for the mock mode.
 
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { isTauri } from "./api";
+import { api, isTauri } from "./api";
 import { IMAGE_EXTENSIONS, VOICE_EXTENSIONS } from "./attachments";
 import type { ExportFormat, SlideExportFormat } from "./types";
 
@@ -26,19 +26,19 @@ export function mediaUrl(path: string | null | undefined): string | null {
   return convertFileSrc(path);
 }
 
-/** WebKitGTK (Linux) can't load <audio> or <img> from Tauri's asset:// scheme (fetch works),
- *  so there files are loaded into blob URLs instead. */
+/** WebKitGTK (Linux) can't load <audio> or <img> from Tauri's asset:// scheme (fetch works):
+ *  media streams from the app's loopback server there, images load into blob URLs. */
 export const ASSET_NEEDS_BLOB =
   isTauri() && typeof navigator !== "undefined" && /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent);
 
-/** URL an <audio> element can play for a file on disk. Blob URLs it returns must be revoked. */
+/** URL an <audio> or <video> element can play for a file on disk. Blob URLs it returns must be
+ *  revoked. On Linux it streams from the app's loopback server: reading the file into a blob
+ *  kept all of it (a whole video) in the webview's memory while it was open. */
 export async function playableUrl(path: string): Promise<string> {
   const url = mediaUrl(path);
   if (!url) throw new Error("No playable file was produced.");
   if (!ASSET_NEEDS_BLOB || url.startsWith("blob:") || url.startsWith("data:")) return url;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Couldn't read the audio file (HTTP ${res.status}).`);
-  return URL.createObjectURL(await res.blob());
+  return api.mediaUrl(path);
 }
 
 export function newRequestId(): string {

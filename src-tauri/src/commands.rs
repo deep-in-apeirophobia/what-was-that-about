@@ -24,8 +24,15 @@ fn anyhow_err(e: anyhow::Error) -> String {
 
 // ------------------------------------------------------------------ system & settings
 
+/// Async (off the main thread): the first call waits for the GPU probe.
 #[tauri::command]
-pub fn get_system_info(state: State<'_, AppState>) -> SystemInfo {
+pub async fn get_system_info(app: AppHandle) -> CmdResult<SystemInfo> {
+    tauri::async_runtime::spawn_blocking(move || system_info(&app.state::<AppState>()))
+        .await
+        .map_err(err)
+}
+
+fn system_info(state: &AppState) -> SystemInfo {
     use wwta_core::asr::whisper;
     let gpu_available = whisper::GPU_BACKEND != "none" && whisper::runtime_available();
     SystemInfo {
@@ -274,7 +281,7 @@ fn model_infos(state: &AppState) -> Vec<ModelInfo> {
         .collect()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_models(state: State<'_, AppState>) -> Vec<ModelInfo> {
     model_infos(&state)
 }
@@ -455,7 +462,7 @@ pub fn delete_model(state: State<'_, AppState>, model_id: String) -> CmdResult<(
 
 // ------------------------------------------------------------------ library
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_recordings(state: State<'_, AppState>) -> CmdResult<Vec<Recording>> {
     state
         .db
@@ -465,7 +472,7 @@ pub fn list_recordings(state: State<'_, AppState>) -> CmdResult<Vec<Recording>> 
         .map_err(anyhow_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_recording(state: State<'_, AppState>, id: String) -> CmdResult<RecordingDetail> {
     let settings = state.settings();
     let db = state.db.lock().unwrap();
@@ -1006,7 +1013,22 @@ pub fn revert_transcript_fixes(
     Ok(reverted)
 }
 
-#[tauri::command]
+/// Linux: a loopback URL the player streams a recording's file from (WebKitGTK can't play
+/// asset:// URLs; see media_server.rs). Other platforms play asset URLs directly.
+#[tauri::command(async)]
+pub fn media_url(app: AppHandle, path: String) -> CmdResult<String> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::media_server::url_for(&app, &path).map_err(anyhow_err)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app, path);
+        Err("asset URLs play directly on this platform".into())
+    }
+}
+
+#[tauri::command(async)]
 pub fn get_waveform(state: State<'_, AppState>, id: String) -> CmdResult<Waveform> {
     let peaks = audio::read_peaks(&state.paths.peaks_path(&id))
         .map_err(|_| "waveform not ready yet".to_string())?;
@@ -1139,7 +1161,7 @@ pub struct ExportPreview {
 }
 
 /// What an export would contain, for the export dialog: its first `limit` segments.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn preview_export(
     state: State<'_, AppState>,
     id: String,
@@ -1237,7 +1259,7 @@ pub fn delete_note(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_all_notes(state: State<'_, AppState>) -> CmdResult<Vec<NoteWithRecording>> {
     state.db.lock().unwrap().all_notes().map_err(anyhow_err)
 }
@@ -1258,7 +1280,7 @@ pub fn track_tasks_added(state: &AppState, added: &[Task], source: &str) {
     state.analytics.capture("tasks added", props);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_tasks(state: State<'_, AppState>) -> CmdResult<Vec<Task>> {
     state.db.lock().unwrap().tasks().map_err(anyhow_err)
 }
@@ -1412,7 +1434,7 @@ pub async fn search(
     Ok(hits)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn related_segments(
     state: State<'_, AppState>,
     id: String,
@@ -1437,12 +1459,12 @@ pub fn related_segments(
     search::lexical_related(&db, &id, segment_id, limit).map_err(anyhow_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_tags(state: State<'_, AppState>) -> CmdResult<Vec<TagSummary>> {
     search::list_tags(&state.db.lock().unwrap()).map_err(anyhow_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn segments_for_tag(state: State<'_, AppState>, tag: String) -> CmdResult<Vec<SearchHit>> {
     search::segments_for_tag(&state.db.lock().unwrap(), &tag).map_err(anyhow_err)
 }
@@ -1516,7 +1538,7 @@ pub async fn ask(
     .map_err(anyhow_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_chat_threads(
     state: State<'_, AppState>,
     recording_id: Option<String>,
@@ -1529,7 +1551,7 @@ pub fn list_chat_threads(
         .map_err(anyhow_err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_chat_messages(
     state: State<'_, AppState>,
     thread_id: String,
@@ -1854,7 +1876,7 @@ pub fn clear_speakers(app: AppHandle, id: String) -> CmdResult<SpeakerUpdate> {
     change_speakers(&app, &id, |db| db.clear_speakers(&id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_speaker_profiles(state: State<'_, AppState>) -> CmdResult<Vec<SpeakerProfile>> {
     state.db.lock().unwrap().profiles().map_err(anyhow_err)
 }

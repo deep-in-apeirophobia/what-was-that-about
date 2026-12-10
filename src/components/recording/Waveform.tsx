@@ -247,6 +247,34 @@ export function Waveform({
     regions.current = plugin;
     addFocusStyle(container.current);
     instance.on("interaction", (t) => usePlayer.setState({ time: t }));
+    // wavesurfer moves its cursor on every animation frame while playing (and on each of the
+    // media's ~4 time updates a second), each a fraction of a pixel, which keeps the page
+    // repainting. Here it moves only when it crosses a pixel, from the player's time.
+    // (Its internals: left alone if they change.)
+    const inner = instance as unknown as {
+      frameScheduler?: { start?: unknown };
+      updateProgress?: (time?: number) => number;
+    };
+    let unsubProgress = () => {};
+    if (typeof inner.frameScheduler?.start === "function" && typeof inner.updateProgress === "function") {
+      const update = inner.updateProgress.bind(instance);
+      inner.frameScheduler.start = () => {};
+      let lastPx = -1;
+      inner.updateProgress = (time = instance.getCurrentTime()) => {
+        const width = container.current?.clientWidth ?? 0;
+        const duration = instance.getDuration();
+        const px = width && duration ? Math.round((time / duration) * width) : -1;
+        if (px < 0 || px !== lastPx) {
+          lastPx = px;
+          update(time);
+        }
+        return time;
+      };
+      const move = inner.updateProgress;
+      unsubProgress = usePlayer.subscribe((s, prev) => {
+        if (s.time !== prev.time) move(s.time);
+      });
+    }
     const draw = () => {
       chapterRegions.current = drawChapters(plugin, chaptersRef.current, chapterRegions.current);
       noteRegions.current = drawNotes(plugin, notesRef.current, noteRegions.current);
@@ -260,6 +288,7 @@ export function Waveform({
     instance.on("redrawcomplete", () => fitChapterLabels(container.current));
     instance.on("error", (e) => console.warn("waveform:", e));
     return () => {
+      unsubProgress();
       resize.disconnect();
       instance.destroy();
       ws.current = null;
