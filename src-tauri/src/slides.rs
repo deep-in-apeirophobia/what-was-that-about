@@ -97,7 +97,7 @@ pub struct SlidesInfo {
     pub source_missing: bool,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_slides(state: State<'_, AppState>, id: String) -> CmdResult<SlidesInfo> {
     let db = state.db.lock().unwrap();
     let rec = db.recording(&id).map_err(anyhow_err)?;

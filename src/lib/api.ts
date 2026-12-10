@@ -168,6 +168,8 @@ export const api = {
   updateSegmentText: (id: string, segmentId: number, text: string) =>
     invoke<Segment>("update_segment_text", { id, segmentId, text }),
   getWaveform: (id: string) => invoke<Waveform>("get_waveform", { id }),
+  /** Linux: a loopback URL the player streams a file from (WebKitGTK can't play asset:// URLs). */
+  mediaUrl: (path: string) => invoke<string>("media_url", { path }),
   /** Writes a 16-bit WAV copy for webviews that cannot play the original format. */
   preparePlaybackWav: (id: string) => invoke<string>("prepare_playback_wav", { id }),
   exportTranscript: (id: string, format: ExportFormat, path: string, options: ExportOptions) =>

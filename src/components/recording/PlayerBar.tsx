@@ -28,6 +28,9 @@ import { Spinner } from "../ui/misc";
 import { VideoWindow, useVideoWindow } from "./VideoWindow";
 import { Waveform } from "./Waveform";
 
+/** How often the playback time is refreshed while playing, in ms. */
+const TICK_MS = 50;
+
 type Source = { url: string | null; kind: "original" | "fallback"; error: string | null; preparing: boolean };
 
 /** Owns the single media element (<audio>, or <video> for a video) and keeps the player store
@@ -143,22 +146,27 @@ function useMediaElement(recording: Recording, video: boolean) {
       audio.removeEventListener("error", onError);
       if (usePlayer.getState().el === audio) usePlayer.getState().attach(null);
       usePlayer.getState().reset();
+      // Gone from the page: release its decoder now. A detached element keeps its media
+      // pipeline (and, for a video, GPU decoder memory) until it is garbage-collected.
+      if (!audio.isConnected) {
+        audio.removeAttribute("src");
+        audio.load();
+      }
     };
     // a new element when the recording switches between audio and video (a relinked file)
   }, [tryFallback, video]);
 
-  // Smooth time updates while playing (timeupdate only fires ~4×/s; karaoke needs more).
+  // Finer time updates while playing (timeupdate only fires ~4×/s; the spoken-word highlight
+  // needs more). A timer, not requestAnimationFrame: a frame callback makes the webview render
+  // every frame of the display for as long as it plays, even when nothing on screen moved.
+  // Components select what they show from the time (the sentence, the word, the second), so a
+  // tick only repaints when one of those changes.
   const playing = usePlayer((s) => s.playing);
   useEffect(() => {
     const audio = ref.current;
     if (!playing || !audio) return;
-    let raf = 0;
-    const tick = () => {
-      usePlayer.setState({ time: audio.currentTime });
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const id = window.setInterval(() => usePlayer.setState({ time: audio.currentTime }), TICK_MS);
+    return () => window.clearInterval(id);
   }, [playing, video]);
 
   return { ref, el, source };

@@ -5,6 +5,7 @@ import { diffFix, segmentWordRanges, type FixPiece } from "../../lib/fixes";
 import { formatTime } from "../../lib/format";
 import { noteColor } from "../../lib/notes";
 import { findContainingIndex } from "../../lib/segments";
+import { textRange } from "../../lib/selection";
 import { speakerColor, speakerLabel, speakerName } from "../../lib/speakers";
 import { splitByRanges } from "../../lib/text";
 import type { Note, Segment, Speaker } from "../../lib/types";
@@ -104,6 +105,42 @@ function SpeakerTag({
       )}
     </div>
   );
+}
+
+// The spoken word is marked with the CSS Custom Highlight API where the webview has it: the
+// text isn't touched, so a new word only repaints it. Changing the text (the span below) makes
+// the webview lay out and repaint the transcript a few times a second during playback.
+const wordHighlight: Highlight | null =
+  typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight === "function" ? new Highlight() : null;
+if (wordHighlight) CSS.highlights.set("spoken-word", wordHighlight);
+
+/** Follow the spoken word of `seg` (shown in `textRef`) with the highlight, while `on`. */
+function useSpokenWord(textRef: React.RefObject<HTMLElement | null>, seg: Segment, on: boolean, textKey: unknown) {
+  useEffect(() => {
+    const el = textRef.current;
+    if (!on || !wordHighlight || !el) return;
+    const hl = wordHighlight;
+    const ranges = segmentWordRanges(seg);
+    let shown: Range | null = null;
+    let last = -2;
+    const apply = (time: number) => {
+      const wi = findContainingIndex(seg.words, time);
+      if (wi === last) return;
+      last = wi;
+      if (shown) hl.delete(shown);
+      const r = wi >= 0 ? ranges[wi] : null;
+      shown = r ? textRange(el, r[0], r[1]) : null;
+      if (shown) hl.add(shown);
+    };
+    apply(usePlayer.getState().time);
+    const unsub = usePlayer.subscribe((s, prev) => {
+      if (s.time !== prev.time) apply(s.time);
+    });
+    return () => {
+      unsub();
+      if (shown) hl.delete(shown);
+    };
+  }, [textRef, seg, on, textKey]);
 }
 
 /** Active-row text with the word being spoken highlighted (only this row re-renders per word). */
@@ -305,12 +342,20 @@ function SegmentRowImpl({
   alsoSpeaking = [],
 }: SegmentRowProps) {
   const moreRef = useRef<HTMLButtonElement | null>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  /** The hover actions are only mounted once the row is hovered or focused: a long transcript
+   *  has thousands of rows, and those buttons were most of each row's elements. */
+  const [hot, setHot] = useState(false);
+  const warm = () => {
+    if (!hot) setHot(true);
+  };
   /** The same menu as a right-click, opened under the "⋯" button. */
   const openMenu = (fromKeyboard: boolean) => {
-    const r = moreRef.current?.getBoundingClientRect();
+    // (the row's corner until the actions are mounted)
+    const r = (moreRef.current ?? rowRef.current)?.getBoundingClientRect();
     if (!r) return;
     // flipped up, it ends above the whole row, so the speaker name and text stay visible
-    const row = moreRef.current?.closest("[data-seg-id]")?.getBoundingClientRect();
+    const row = rowRef.current?.getBoundingClientRect();
     // the menu is at least 220px wide; in a right-to-left row it grows leftward from the button
     handlers.contextMenu(seg, { x: rtl ? r.right - 220 : r.left, y: r.bottom + 4, flipY: (row?.top ?? r.top) - 4 }, fromKeyboard);
   };
@@ -319,6 +364,11 @@ function SegmentRowImpl({
     () => (highlightFixes && seg.originalText != null ? diffFix(seg.originalText, seg.text) : null),
     [highlightFixes, seg.originalText, seg.text],
   );
+  const textRef = useRef<HTMLDivElement | null>(null);
+  const karaoke = active && hasWords && !findRanges.length && !editing;
+  useSpokenWord(textRef, seg, karaoke, fixPieces);
+  /** The word highlight is drawn by wrapping the word (no highlight API). */
+  const wrapWord = karaoke && !wordHighlight;
   const clickText = () => {
     // Don't hijack a text selection.
     const sel = window.getSelection();
@@ -328,8 +378,11 @@ function SegmentRowImpl({
 
   return (
     <div
+      ref={rowRef}
       data-seg-index={index}
       data-seg-id={seg.id}
+      onPointerEnter={warm}
+      onFocus={warm}
       onContextMenu={(e) => {
         if (editing) return; // the edit box keeps the system menu (paste)
         e.preventDefault();
@@ -368,7 +421,7 @@ function SegmentRowImpl({
         >
           {formatTime(seg.start)}
         </button>
-        {!editing && (
+        {!editing && (hot || menuOpen) && (
           <div
             dir="ltr"
             className={clsx(
@@ -418,6 +471,7 @@ function SegmentRowImpl({
             aria-keyshortcuts="Enter N Shift+F10"
             dir="auto"
             data-seg-text
+            ref={textRef}
             data-player-keys
             onClick={clickText}
             onFocus={() => handlers.focus(seg)}
@@ -440,8 +494,8 @@ function SegmentRowImpl({
             {findRanges.length ? (
               <FindText text={seg.text} ranges={findRanges} current={currentFind} />
             ) : fixPieces ? (
-              active && hasWords ? <FixKaraokeText seg={seg} pieces={fixPieces} /> : <FixText pieces={fixPieces} />
-            ) : active && hasWords ? (
+              wrapWord ? <FixKaraokeText seg={seg} pieces={fixPieces} /> : <FixText pieces={fixPieces} />
+            ) : wrapWord ? (
               <KaraokeText seg={seg} />
             ) : (
               seg.text

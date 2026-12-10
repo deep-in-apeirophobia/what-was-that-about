@@ -1,12 +1,14 @@
 //! Background transcription queue. One job runs at a time (ASR saturates the CPU/GPU);
-//! the loaded engine is cached between jobs so large models load once. Speaker detection
-//! runs in the same queue, after a transcription or on its own.
+//! the loaded engine is cached between jobs so large models load once, and unloaded once it
+//! has been idle for `UNLOAD_IDLE` (a loaded model holds hundreds of MB to a few GB). Speaker
+//! detection runs in the same queue, after a transcription or on its own.
 
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, TryLockError};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use tauri::{AppHandle, Emitter, Manager};
@@ -40,14 +42,21 @@ pub struct Job {
     pub kind: JobKind,
 }
 
+/// What the worker thread receives.
+pub enum Msg {
+    Job(Job),
+    /// The cached engine was just used outside a job (a voice message): restart its idle clock.
+    EngineUsed,
+}
+
 pub struct Worker {
-    tx: Mutex<Sender<Job>>,
+    tx: Mutex<Sender<Msg>>,
     pub queue: Mutex<VecDeque<String>>,
     pub current: Mutex<Option<(String, Arc<AtomicBool>)>>,
 }
 
 impl Worker {
-    pub fn new() -> (Self, Receiver<Job>) {
+    pub fn new() -> (Self, Receiver<Msg>) {
         let (tx, rx) = channel();
         (
             Self {
@@ -68,8 +77,13 @@ impl Worker {
         self.tx
             .lock()
             .unwrap()
-            .send(job)
+            .send(Msg::Job(job))
             .map_err(|_| anyhow!("transcription worker stopped"))
+    }
+
+    /// Tell the worker the cached engine was used, so it unloads it after `UNLOAD_IDLE`.
+    fn engine_used(&self) {
+        let _ = self.tx.lock().unwrap().send(Msg::EngineUsed);
     }
 
     /// Returns true if the job was queued or running and is now being cancelled.
@@ -308,6 +322,8 @@ pub fn unload(state: &AppState, model_id: &str) -> bool {
         Ok(mut cache) => {
             if cache.as_ref().is_some_and(|c| c.model_id == model_id) {
                 *cache = None;
+                drop(cache);
+                crate::sysinfo::release_free_memory();
             }
             true
         }
@@ -319,6 +335,52 @@ pub fn unload(state: &AppState, model_id: &str) -> bool {
             true
         }
         Err(TryLockError::WouldBlock) => false,
+    }
+}
+
+/// How long a loaded engine stays in memory without being used. Long enough for queued jobs
+/// and a few voice messages in a row to share it; reloading costs a second (CPU models) to a few
+/// seconds (large Whisper models), next to minutes of transcription.
+const UNLOAD_IDLE: Duration = Duration::from_secs(60);
+
+/// When the cached engine was last used (None: nothing to unload).
+static ENGINE_LAST_USED: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn engine_touched() {
+    *ENGINE_LAST_USED.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
+}
+
+/// When the idle engine is due to be unloaded, if one is loaded.
+fn engine_unload_due() -> Option<Instant> {
+    ENGINE_LAST_USED
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .map(|t| t + UNLOAD_IDLE)
+}
+
+/// Unload the cached engine if it has been idle for `UNLOAD_IDLE` and nothing is using it.
+fn unload_idle_engine(state: &AppState) {
+    let mut last = ENGINE_LAST_USED.lock().unwrap_or_else(|p| p.into_inner());
+    if last.is_none_or(|t| t.elapsed() < UNLOAD_IDLE) {
+        return;
+    }
+    let mut cache = match state.engine.try_lock() {
+        Ok(g) => g,
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+        // In use (a voice message): it's anything but idle. Wait a full period again rather
+        // than retrying until it's done (the clip touches the clock when it finishes too).
+        Err(TryLockError::WouldBlock) => {
+            *last = Some(Instant::now());
+            return;
+        }
+    };
+    *last = None;
+    drop(last);
+    if let Some(engine) = cache.take() {
+        drop(engine);
+        drop(cache);
+        crate::sysinfo::release_free_memory();
+        log::info!("unloaded the idle speech model");
     }
 }
 
@@ -490,9 +552,19 @@ pub fn transcribe_clip(
         Err(TryLockError::WouldBlock) => {
             let (spec, file) = pick(true).ok_or_else(no_model)?;
             let opts = transcribe_options(&settings, spec, &language);
-            return run(&mut load(spec, file, &opts, defaults_rev)?, &opts);
+            let result = run(&mut load(spec, file, &opts, defaults_rev)?, &opts);
+            crate::sysinfo::release_free_memory();
+            return result;
         }
     };
+    // however it ends, the cached engine (if any) starts its idle clock again
+    struct Touch<'a>(&'a AppState);
+    impl Drop for Touch<'_> {
+        fn drop(&mut self) {
+            engine_touched();
+            self.0.worker.engine_used();
+        }
+    }
     // A loaded model that handles the language is reused (it may be one picked from the
     // Transcribe menu), unless the default changed since it was loaded.
     let loaded = cache.as_ref().and_then(|c| {
@@ -503,6 +575,7 @@ pub fn transcribe_clip(
         let opts = transcribe_options(&settings, spec, &language);
         (spec.supports(&language) && c.key == engine_key(spec, file, &opts)).then_some(opts)
     });
+    let _touch = Touch(&state);
     if let Some(opts) = loaded {
         return run(cache.as_mut().unwrap(), &opts);
     }
@@ -517,12 +590,26 @@ pub fn transcribe_clip(
     run(cache.as_mut().unwrap(), &opts)
 }
 
-pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
+pub fn spawn(app: AppHandle, rx: Receiver<Msg>) {
     std::thread::Builder::new()
         .name("transcriber".into())
         .spawn(move || {
-            while let Ok(job) = rx.recv() {
+            loop {
                 let state = app.state::<AppState>();
+                // Sleep until a job comes, or until the loaded engine has been idle long enough.
+                let msg = match engine_unload_due() {
+                    None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    Some(due) => rx.recv_timeout(due.saturating_duration_since(Instant::now())),
+                };
+                let job = match msg {
+                    Ok(Msg::Job(job)) => job,
+                    Ok(Msg::EngineUsed) => continue,
+                    Err(RecvTimeoutError::Timeout) => {
+                        unload_idle_engine(&state);
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
                 {
                     let mut q = state.worker.queue.lock().unwrap();
                     match q.iter().position(|x| x == &job.recording_id) {
@@ -545,6 +632,7 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                 if job.kind == JobKind::Speakers {
                     let result = detect_speakers(&app, &job.recording_id, None, &cancel);
                     *state.worker.current.lock().unwrap() = None;
+                    crate::sysinfo::release_free_memory();
                     speakers_finished(&app, &job.recording_id, &cancel, result);
                     continue;
                 }
@@ -566,9 +654,16 @@ pub fn spawn(app: AppHandle, rx: Receiver<Job>) {
                         Ok(g) => g,
                         Err(p) => p.into_inner(),
                     };
-                    run_job(&app, &job, &model_id, defaults_rev, &cancel, &mut cache)
+                    let result =
+                        run_job(&app, &job, &model_id, defaults_rev, &cancel, &mut cache);
+                    if cache.is_some() {
+                        engine_touched();
+                    }
+                    result
                 };
                 *state.worker.current.lock().unwrap() = None;
+                // the job's audio buffers are gone; the engine stays until it idles out
+                crate::sysinfo::release_free_memory();
                 let id = &job.recording_id;
                 match result {
                     Ok(()) => {}

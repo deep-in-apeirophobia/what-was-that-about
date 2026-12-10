@@ -75,7 +75,8 @@ export function clampPlacement(p: Pick<Placement, "right" | "bottom" | "width">,
 
 function FullscreenControls({ onExit }: { onExit: () => void }) {
   const playing = usePlayer((s) => s.playing);
-  const time = usePlayer((s) => s.time);
+  // to the quarter second (the slider's step): the slider and clock don't need every playback tick
+  const time = usePlayer((s) => Math.floor(s.time * 4) / 4);
   const duration = usePlayer((s) => s.duration);
   const { toggle, seek } = usePlayer.getState();
   return (
@@ -95,7 +96,7 @@ function FullscreenControls({ onExit }: { onExit: () => void }) {
         type="range"
         min={0}
         max={duration || 0}
-        step={0.1}
+        step={0.25}
         value={Math.min(time, duration || 0)}
         onChange={(e) => seek(Number(e.target.value))}
         aria-label="Position"

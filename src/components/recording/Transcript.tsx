@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { ChevronDown, ChevronLeft, ChevronUp, Crosshair, Highlighter, PanelRight, Search, StickyNote, Tag as TagIcon, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatTime, formatTimeRange, pluralize } from "../../lib/format";
@@ -41,6 +41,7 @@ import {
   useSpeakerModelReady,
 } from "./SpeakersBar";
 import { ContextMenu, type MenuPoint } from "../ui/Menu";
+import { CHUNK, scrollBehaviorFor, useChunkWindow } from "./chunkWindow";
 
 function FindBar({
   query,
@@ -135,9 +136,9 @@ function TagBar({ name, ids, onClose }: { name: string; ids: number[]; onClose: 
   );
 }
 
-function ChapterHeading({ chapter }: { chapter: Chapter }) {
+function ChapterHeading({ chapter, first }: { chapter: Chapter; first: boolean }) {
   return (
-    <div className="px-3 pt-7 pb-1.5 first:pt-2" dir={detectDirection(chapter.title)}>
+    <div className={first ? "px-3 pt-2 pb-1.5" : "px-3 pt-7 pb-1.5"} dir={detectDirection(chapter.title)}>
       <button
         type="button"
         onClick={() => usePlayer.getState().seek(chapter.start, true)}
@@ -255,7 +256,7 @@ function scrollSpanIntoView(container: HTMLElement, top: Element, bottom: Elemen
   const b = bottom.getBoundingClientRect().bottom;
   const span = b - t;
   const offset = span < cr.height * 0.8 ? (cr.height - span) / 2 : cr.height * 0.12;
-  container.scrollTo({ top: container.scrollTop + (t - cr.top) - offset, behavior: "smooth" });
+  container.scrollTo({ top: container.scrollTop + (t - cr.top) - offset, behavior: scrollBehaviorFor(container, top) });
 }
 
 /** Wraps note cards and composers so they line up with the sentence text column. */
@@ -390,10 +391,9 @@ export function Transcript() {
   const current = matches.flat[Math.min(findIdx, matches.flat.length - 1)];
 
   useEffect(() => {
-    if (!current) return;
-    scrollRef.current
-      ?.querySelector(`[data-seg-id="${current.segId}"]`)
-      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const c = scrollRef.current;
+    const row = current && c?.querySelector(`[data-seg-id="${current.segId}"]`);
+    if (c && row) row.scrollIntoView({ block: "center", behavior: scrollBehaviorFor(c, row) });
   }, [current]);
 
   const stepFind = useCallback(
@@ -413,7 +413,7 @@ export function Transcript() {
     const cr = c.getBoundingClientRect();
     const rr = row.getBoundingClientRect();
     if (rr.top < cr.top + cr.height * 0.12 || rr.bottom > cr.top + cr.height * 0.72) {
-      c.scrollTo({ top: c.scrollTop + (rr.top - cr.top) - cr.height * 0.3, behavior: "smooth" });
+      c.scrollTo({ top: c.scrollTop + (rr.top - cr.top) - cr.height * 0.3, behavior: scrollBehaviorFor(c, row) });
     }
   }, [activeIndex, follow, suspended]);
 
@@ -424,8 +424,9 @@ export function Transcript() {
   // ---- reveal requests (citations, search results, topics)
   useEffect(() => {
     if (!reveal) return;
-    const row = scrollRef.current?.querySelector(`[data-seg-id="${reveal.segmentId}"]`);
-    row?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const c = scrollRef.current;
+    const row = c?.querySelector(`[data-seg-id="${reveal.segmentId}"]`);
+    if (c && row) row.scrollIntoView({ block: "center", behavior: scrollBehaviorFor(c, row) });
     setSuspended(false);
     setFlashId(reveal.segmentId);
     const t = setTimeout(() => setFlashId(null), 1400);
@@ -463,6 +464,22 @@ export function Transcript() {
       setSelAction({ ids });
     });
   }, []);
+  // Keyboard steps go by the transcript's order, not the page's: the sentences in between may
+  // not be mounted (see chunkWindow.ts).
+  const [navId, setNavId] = useState<number | null>(null);
+  const idOfText = (el: HTMLElement) => Number(el.closest<HTMLElement>("[data-seg-id]")?.dataset.segId);
+  const orderOf = (el: HTMLElement) => indexById.get(idOfText(el)) ?? -1;
+  /** The text of the sentence shown `step` after the one of `from` (mounting it), if any. */
+  const sentenceNextTo = (from: HTMLElement, step: 1 | -1): HTMLElement | null => {
+    let i = orderOf(from);
+    if (i < 0) return null;
+    do i += step;
+    while (i >= 0 && i < segments.length && shown && !shown.has(segments[i].id));
+    const seg = segments[i];
+    if (!seg) return null;
+    flushSync(() => setNavId(seg.id));
+    return contentRef.current?.querySelector<HTMLElement>(`[data-seg-id="${seg.id}"] [data-seg-text]`) ?? null;
+  };
   /** On a focused sentence: Up/Down move between sentences, Shift+Up/Down select whole ones. */
   const onContentKeyDown = (e: React.KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
@@ -471,10 +488,10 @@ export function Transcript() {
     const sel = window.getSelection();
     if (!content || !here || !sel) return;
     e.preventDefault();
-    const texts = Array.from(content.querySelectorAll<HTMLElement>("[data-seg-text]"));
+    const down = e.key === "ArrowDown";
     if (!e.shiftKey) {
       // Up/Down move between sentences; the transcript is a single Tab stop.
-      const next = texts[texts.indexOf(here) + (e.key === "ArrowDown" ? 1 : -1)];
+      const next = sentenceNextTo(here, down ? 1 : -1);
       if (next) {
         next.focus({ preventScroll: true });
         next.scrollIntoView({ block: "nearest" });
@@ -482,21 +499,17 @@ export function Transcript() {
       return;
     }
     const textOf = (n: Node | null) => (n instanceof Element ? n : n?.parentElement)?.closest<HTMLElement>("[data-seg-text]") ?? null;
-    const down = e.key === "ArrowDown";
     const end = (el: HTMLElement) => [el, el.childNodes.length] as const;
-    const extending = !sel.isCollapsed && textOf(sel.anchorNode) && textOf(sel.focusNode) && content.contains(sel.anchorNode);
+    const anchor = textOf(sel.anchorNode);
+    const focus = textOf(sel.focusNode);
     let target: HTMLElement;
-    if (!extending) {
+    if (sel.isCollapsed || !anchor || !focus || !content.contains(anchor)) {
       // Start by selecting the focused sentence itself.
       target = here;
       sel.setBaseAndExtent(here, 0, ...end(here));
     } else {
-      const anchorIdx = texts.indexOf(textOf(sel.anchorNode)!);
-      const focusIdx = texts.indexOf(textOf(sel.focusNode)!);
-      const next = Math.max(0, Math.min(texts.length - 1, focusIdx + (down ? 1 : -1)));
-      target = texts[next];
-      const anchor = texts[anchorIdx];
-      if (next >= anchorIdx) sel.setBaseAndExtent(anchor, 0, ...end(target));
+      target = sentenceNextTo(focus, down ? 1 : -1) ?? focus;
+      if (orderOf(target) >= orderOf(anchor)) sel.setBaseAndExtent(anchor, 0, ...end(target));
       else sel.setBaseAndExtent(anchor, anchor.childNodes.length, target, 0);
     }
     target.focus({ preventScroll: true });
@@ -536,9 +549,148 @@ export function Transcript() {
 
   useEffect(() => setSelAction(null), [segments]);
 
+  // While text is selected in the transcript (also mid-drag, before there is a selection
+  // action), chunks stay mounted, and so does every chunk between the selection's ends (a
+  // Shift+click after a scrollbar jump skips them), so the selection keeps all its text.
+  const [selecting, setSelecting] = useState(false);
+  /** First and last chunk the selection covers. */
+  const [selChunks, setSelChunks] = useState<readonly [number, number] | null>(null);
+  /** Every chunk mounted, for select all (until the selection goes). */
+  const [mountAll, setMountAll] = useState(false);
+  const chunkCountRef = useRef(0);
+  useEffect(() => {
+    const chunkAt = (n: Node) => {
+      const c = (n instanceof Element ? n : n.parentElement)?.closest<HTMLElement>("[data-chunk]");
+      return c ? Number(c.dataset.chunk) : null;
+    };
+    const onChange = () => {
+      const sel = window.getSelection();
+      const content = contentRef.current;
+      const range = sel && !sel.isCollapsed && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      const on = !!range && !!content && range.intersectsNode(content);
+      setSelecting(on);
+      if (!on) {
+        setMountAll(false);
+        setSelChunks(null);
+        return;
+      }
+      // An end outside the chunks (in a note around them, or outside the transcript) covers the
+      // chunks on its inner side, if any.
+      const chunks = content.querySelectorAll("[data-chunk]");
+      const first = chunks[0];
+      const last = chunks[chunks.length - 1];
+      const ahead = (n: Node, el: Node | undefined) => !!el && (n === el || !!(n.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+      const behind = (n: Node, el: Node | undefined) =>
+        !!el && (n === el || !!(n.compareDocumentPosition(el) & (Node.DOCUMENT_POSITION_PRECEDING | Node.DOCUMENT_POSITION_CONTAINED_BY)));
+      const lo = chunkAt(range.startContainer) ?? (ahead(range.startContainer, first) ? 0 : null);
+      const hi = chunkAt(range.endContainer) ?? (behind(range.endContainer, last) ? chunkCountRef.current - 1 : null);
+      const next = lo != null && hi != null && lo <= hi ? ([lo, hi] as const) : null;
+      setSelChunks((prev) => (prev && next && prev[0] === next[0] && prev[1] === next[1] ? prev : next));
+    };
+    // Select all would leave out the sentences that aren't mounted: mount them all first.
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== "a" || !contentRef.current) return;
+      if (isTypingTarget(e.target) || isPageCovered()) return;
+      e.preventDefault();
+      flushSync(() => setMountAll(true));
+      window.getSelection()?.selectAllChildren(document.body);
+    };
+    document.addEventListener("selectionchange", onChange);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("selectionchange", onChange);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
   const tabStopId =
     rovingId != null && segments.some((x) => x.id === rovingId) ? rovingId : segments[Math.max(0, activeIndex)]?.id;
   const selSpan = selAction && spanOfSegments(segments, selAction.ids);
+
+  // ---- mount only the chunks of sentences near the view (see chunkWindow.ts)
+  const indexById = useMemo(() => new Map(segments.map((s, i) => [s.id, i])), [segments]);
+  /** Note id → the sentence its card follows. */
+  const noteAnchor = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const [segId, list] of noteLayout.after) for (const n of list) m.set(n.id, segId);
+    return m;
+  }, [noteLayout]);
+  const chunkOf = (segId: number | null | undefined) => {
+    const i = segId == null ? undefined : indexById.get(segId);
+    return i == null ? -1 : Math.floor(i / CHUNK);
+  };
+  const chunkCount = Math.ceil(segments.length / CHUNK);
+  chunkCountRef.current = chunkCount;
+  const chunkRows = useMemo(() => {
+    const rows = new Array<number>(Math.ceil(segments.length / CHUNK)).fill(0);
+    segments.forEach((seg, i) => {
+      if (!shown || shown.has(seg.id)) rows[Math.floor(i / CHUNK)]++;
+    });
+    return rows;
+  }, [segments, shown]);
+  const chunks = useChunkWindow(
+    scrollRef,
+    chunkCount,
+    [
+      activeIndex >= 0 ? Math.floor(activeIndex / CHUNK) : -1,
+      chunkOf(tabStopId),
+      chunkOf(editingId),
+      chunkOf(rowMenu?.seg.id),
+      chunkOf(flashId),
+      chunkOf(current?.segId),
+      chunkOf(reveal?.segmentId),
+      chunkOf(noteDraft?.anchorSegmentId),
+      noteReveal ? chunkOf(noteLayout.firstSegment.get(noteReveal.noteId)) : -1,
+      noteReveal ? chunkOf(noteAnchor.get(noteReveal.noteId)) : -1,
+      noteEditor?.where === "transcript" ? chunkOf(noteAnchor.get(noteEditor.id)) : -1,
+      chunkOf(selAction?.ids[0]),
+      chunkOf(selAction?.ids[selAction.ids.length - 1]),
+      chunkOf(navId),
+      ...(selChunks ? Array.from({ length: selChunks[1] - selChunks[0] + 1 }, (_, j) => selChunks[0] + j) : []),
+    ],
+    !!selAction || selecting,
+    mountAll,
+    `${fontSize}|${speakerFilter ? JSON.stringify(speakerFilter) : ""}|${highlightFixes}`,
+    fontSize / 16,
+  );
+  const renderRow = (seg: Segment, i: number) => {
+    if (shown && !shown.has(seg.id)) return null;
+    const chapter = chapterById.get(seg.id);
+    const ranges = matches.perSeg.get(seg.id) ?? NO_RANGES;
+    const speaker = seg.speaker != null ? (speakerById.get(seg.speaker) ?? null) : null;
+    // name the speaker when it changes (or a chapter starts)
+    let prev = i - 1;
+    while (shown && prev >= 0 && !shown.has(segments[prev].id)) prev--;
+    const newSpeaker = !!speaker && (!!chapter || prev < 0 || segments[prev].speaker !== seg.speaker);
+    return (
+      <Fragment key={seg.id}>
+        {chapter && <ChapterHeading chapter={chapter} first={prev < 0 && !noteLayout.before.length} />}
+        <SegmentRow
+          seg={seg}
+          index={i}
+          speaker={speaker}
+          showSpeaker={newSpeaker}
+          speakers={speakers}
+          alsoSpeaking={alsoSpeaking.get(seg.id) ?? NO_IDS}
+          active={i === activeIndex}
+          tagged={tagged.has(seg.id)}
+          flash={flashId === seg.id}
+          findRanges={ranges}
+          currentFind={current && current.segId === seg.id ? current.range : -1}
+          editing={editingId === seg.id}
+          setEditing={setEditingId}
+          handlers={handlers}
+          notes={noteLayout.bySegment.get(seg.id)}
+          highlightFixes={highlightFixes}
+          tabbable={seg.id === tabStopId}
+          rtl={dir === "rtl"}
+          menuOpen={rowMenu?.seg.id === seg.id}
+        />
+        {noteLayout.after.get(seg.id)?.map(renderNote)}
+        {noteDraft?.anchorSegmentId === seg.id && draftComposer}
+      </Fragment>
+    );
+  };
   const addNoteFromSelection = () => {
     const span = selAction && spanOfSegments(segments, selAction.ids);
     setSelAction(null);
@@ -801,42 +953,18 @@ export function Transcript() {
             onKeyDown={onContentKeyDown}
           >
             {noteLayout.before.map(renderNote)}
-            {segments.map((seg, i) => {
-              if (shown && !shown.has(seg.id)) return null;
-              const chapter = chapterById.get(seg.id);
-              const ranges = matches.perSeg.get(seg.id) ?? NO_RANGES;
-              const speaker = seg.speaker != null ? (speakerById.get(seg.speaker) ?? null) : null;
-              // name the speaker when it changes (or a chapter starts)
-              let prev = i - 1;
-              while (shown && prev >= 0 && !shown.has(segments[prev].id)) prev--;
-              const newSpeaker = !!speaker && (!!chapter || prev < 0 || segments[prev].speaker !== seg.speaker);
+            {Array.from({ length: chunkCount }, (_, k) => {
+              const rows = chunkRows[k];
+              if (!chunks.live.has(k)) {
+                return (
+                  <div key={k} ref={chunks.ref(k)} data-chunk={k} data-rows={rows} style={{ height: chunks.placeholderHeight(k, rows) }} />
+                );
+              }
+              const from = k * CHUNK;
               return (
-                <Fragment key={seg.id}>
-                  {chapter && <ChapterHeading chapter={chapter} />}
-                  <SegmentRow
-                    seg={seg}
-                    index={i}
-                    speaker={speaker}
-                    showSpeaker={newSpeaker}
-                    speakers={speakers}
-                    alsoSpeaking={alsoSpeaking.get(seg.id) ?? NO_IDS}
-                    active={i === activeIndex}
-                    tagged={tagged.has(seg.id)}
-                    flash={flashId === seg.id}
-                    findRanges={ranges}
-                    currentFind={current && current.segId === seg.id ? current.range : -1}
-                    editing={editingId === seg.id}
-                    setEditing={setEditingId}
-                    handlers={handlers}
-                    notes={noteLayout.bySegment.get(seg.id)}
-                    highlightFixes={highlightFixes}
-                    tabbable={seg.id === tabStopId}
-                    rtl={dir === "rtl"}
-                    menuOpen={rowMenu?.seg.id === seg.id}
-                  />
-                  {noteLayout.after.get(seg.id)?.map(renderNote)}
-                  {noteDraft?.anchorSegmentId === seg.id && draftComposer}
-                </Fragment>
+                <div key={k} ref={chunks.ref(k)} data-chunk={k} data-rows={rows} data-live="1">
+                  {segments.slice(from, from + CHUNK).map((seg, j) => renderRow(seg, from + j))}
+                </div>
               );
             })}
           </div>

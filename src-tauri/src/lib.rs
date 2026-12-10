@@ -7,6 +7,8 @@ mod docproto;
 mod events;
 #[cfg(target_os = "linux")]
 mod linux_dpi;
+#[cfg(target_os = "linux")]
+mod media_server;
 mod slides;
 mod state;
 mod sysinfo;
@@ -24,6 +26,18 @@ use crate::state::{load_settings, AppState, Paths, Slots};
 const IDENTIFIER: &str = "com.whatwasthatabout.desktop";
 
 pub fn run() {
+    // The GPU probe child process (see `sysinfo::gpu_devices_cached`) does nothing else.
+    if let Some(code) = sysinfo::gpu_probe_main() {
+        std::process::exit(code);
+    }
+    // WebKitGTK polls the system's memory use every second or two for as long as the app runs
+    // (most of what the app costs while idle), to trim its caches under memory pressure. The
+    // app is one small page with the smallest cache model, so that's little to gain. Set before
+    // any thread starts (and before the webview exists); a value the user set wins.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_MEMORY_PRESSURE_MONITOR").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_MEMORY_PRESSURE_MONITOR", "1");
+    }
     // May hand over to a downloaded executable, so before anything else.
     let early_update = updater::early(IDENTIFIER);
     // Crash reporting starts before anything else (and re-runs in its crash-reporter process).
@@ -124,9 +138,15 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.with_webview(|wv| {
-                    use webkit2gtk::{SettingsExt, WebViewExt};
-                    if let Some(s) = WebViewExt::settings(&wv.inner()) {
+                    use webkit2gtk::{SettingsExt, WebContextExt, WebViewExt};
+                    let view = wv.inner();
+                    if let Some(s) = WebViewExt::settings(&view) {
                         s.set_enable_media_stream(true);
+                    }
+                    // One page that never navigates: no back/forward page cache, and the
+                    // smallest in-memory resource caches.
+                    if let Some(ctx) = view.context() {
+                        ctx.set_cache_model(webkit2gtk::CacheModel::DocumentViewer);
                     }
                 });
             }
@@ -188,6 +208,7 @@ pub fn run() {
             commands::fix_transcript,
             commands::revert_transcript_fixes,
             commands::get_waveform,
+            commands::media_url,
             commands::prepare_playback_wav,
             commands::export_transcript,
             commands::preview_export,

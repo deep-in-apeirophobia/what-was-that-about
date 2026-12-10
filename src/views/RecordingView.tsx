@@ -104,6 +104,9 @@ export function RecordingView({ id }: { id: string }) {
   useEffect(() => {
     void open(id);
   }, [id, open]);
+  // Leaving the page: let the transcript, waveform and notes go (a long lecture is tens of MB in
+  // the webview); opening it again reloads them. Kept while a note save or doc request runs.
+  useEffect(() => () => useRecording.getState().release(), []);
 
   usePlayerShortcuts();
   usePendingSeek(id, !!detail);

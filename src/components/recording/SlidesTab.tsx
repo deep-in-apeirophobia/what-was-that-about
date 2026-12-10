@@ -366,7 +366,9 @@ export function SlidesTab() {
   const [rescan, setRescan] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [adding, setAdding] = useState(false);
-  const now = usePlayer((s) => s.time);
+  // what the tab shows of the time, so a playback tick doesn't re-render it
+  const nowLabel = usePlayer((s) => formatTime(s.time));
+  const active = usePlayer((s) => (info ? slideAt(info.slides, s.time) : null));
 
   useEffect(() => {
     if (!useSlides.getState().tool) void useSlides.getState().loadTool();
@@ -410,7 +412,6 @@ export function SlidesTab() {
   const visible = info.slides.filter((s) => showHidden || !s.hidden);
   const hiddenCount = info.slides.filter((s) => s.hidden).length;
   const appearances = info.slides.reduce((n, s) => n + (s.hidden ? 0 : s.appearances.length), 0);
-  const active = slideAt(info.slides, now);
 
   return (
     <div>
@@ -433,7 +434,7 @@ export function SlidesTab() {
               if (s) toast.success(`Added slide ${s.idx + 1}`);
             }}
           >
-            Add {formatTime(now)}
+            Add {nowLabel}
           </Button>
           <Button size="sm" variant="soft" icon={<Download className="size-3.5" />} disabled={!visible.length} onClick={() => useSlides.getState().openExport(recordingId)}>
             Export…

@@ -4,11 +4,103 @@ use std::sync::OnceLock;
 
 use wwta_core::types::GpuDevice;
 
+/// Command-line flag that turns the executable into the GPU probe (see `probe_gpus`).
+const PROBE_GPUS_ARG: &str = "--wwta-probe-gpus";
+
+/// GPUs as whisper.cpp sees them, probed once per launch in a child process: listing them
+/// initializes ggml's Vulkan backend, which loads the graphics drivers (often hundreds of MB,
+/// and on hybrid laptops it wakes the discrete GPU) and keeps them for the life of the process.
+/// The app only needs that when it actually transcribes with Whisper.
 pub fn gpu_devices_cached() -> Vec<GpuDevice> {
     static DEVICES: OnceLock<Vec<GpuDevice>> = OnceLock::new();
-    DEVICES
-        .get_or_init(wwta_core::asr::whisper::gpu_devices)
-        .clone()
+    DEVICES.get_or_init(probe_gpus).clone()
+}
+
+/// The child side of `gpu_devices_cached`: when the process was started as the probe, print
+/// the GPUs as JSON and return the exit code. Called first thing in `run`.
+pub fn gpu_probe_main() -> Option<i32> {
+    if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(PROBE_GPUS_ARG)) {
+        return None;
+    }
+    let devices = wwta_core::asr::whisper::gpu_devices();
+    let json = serde_json::to_string(&devices).unwrap_or_else(|_| "[]".into());
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let ok = writeln!(out, "{json}").and_then(|_| out.flush()).is_ok();
+    Some(if ok { 0 } else { 1 })
+}
+
+fn probe_gpus() -> Vec<GpuDevice> {
+    use wwta_core::asr::whisper;
+    if whisper::GPU_BACKEND == "none" || !whisper::runtime_available() {
+        return vec![];
+    }
+    match probe_gpus_in_child() {
+        Ok(devices) => devices,
+        Err(e) => {
+            log::warn!("GPU probe failed: {e:#}");
+            vec![]
+        }
+    }
+}
+
+fn probe_gpus_in_child() -> anyhow::Result<Vec<GpuDevice>> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let exe = std::env::current_exe()?;
+    let mut cmd = Command::new(exe);
+    cmd.arg(PROBE_GPUS_ARG)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn()?;
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stdout.read_to_string(&mut s);
+        s
+    });
+    // A broken driver can hang in vkCreateInstance; don't let it hold the app's GPU info.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("timed out");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let out = reader.join().unwrap_or_default();
+    if !status.success() {
+        anyhow::bail!("exited with {status}");
+    }
+    let line = out.lines().last().unwrap_or("[]");
+    Ok(serde_json::from_str(line)?)
+}
+
+/// Give memory freed by a large native workload (a speech model, an audio buffer) back to the
+/// OS: glibc keeps freed heap pages mapped, so the process would stay at its peak size.
+pub fn release_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: plain glibc call; it only returns free pages to the kernel.
+        unsafe {
+            malloc_trim(0);
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

@@ -31,6 +31,15 @@ function sortSlides(slides: Slide[]): Slide[] {
   return [...slides].sort((a, b) => a.idx - b.idx);
 }
 
+// Loads of a recording run concurrently and can finish out of order. Each gets a number when it
+// starts; a result is applied only if it's newer than what the store shows already (a newer load
+// that failed doesn't hide an older one that worked). A change applied from its own result makes
+// the loads already running stale: they may have read the data from before it.
+/** Per recording: the number of the latest load started. */
+const loadsStarted: Record<string, number> = {};
+/** Per recording: the number of the load (or the change) the store shows. */
+const loadsApplied: Record<string, number> = {};
+
 export const useSlides = create<SlidesState>((set, get) => ({
   tool: null,
   toolLoading: false,
@@ -54,8 +63,11 @@ export const useSlides = create<SlidesState>((set, get) => ({
   },
 
   load: async (id) => {
+    const seq = (loadsStarted[id] ?? 0) + 1;
+    loadsStarted[id] = seq;
     const info = await attempt("Couldn't load the slides", () => api.getSlides(id));
-    if (!info) return;
+    if (!info || seq <= (loadsApplied[id] ?? 0)) return;
+    loadsApplied[id] = seq;
     set((s) => ({
       info: { ...s.info, [id]: { ...info, slides: sortSlides(info.slides) } },
       // a scan that ended while the event was missed
@@ -87,6 +99,11 @@ export const useSlides = create<SlidesState>((set, get) => ({
   setHidden: async (slide, hidden) => {
     const updated = await attempt("Couldn't update the slide", () => api.setSlideHidden(slide.id, hidden));
     if (!updated) return;
+    const id = slide.recordingId;
+    // Loads already running may have read the slide before the change: drop them, and load
+    // again if there were any (they may also carry other changes, a delete or an added frame).
+    const running = (loadsStarted[id] ?? 0) > (loadsApplied[id] ?? 0);
+    loadsApplied[id] = loadsStarted[id] ?? 0;
     set((s) => {
       const info = s.info[slide.recordingId];
       if (!info) return s;
@@ -97,6 +114,7 @@ export const useSlides = create<SlidesState>((set, get) => ({
         },
       };
     });
+    if (running) void get().load(id);
   },
 
   remove: async (slide) => {
