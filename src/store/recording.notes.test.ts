@@ -7,6 +7,7 @@ vi.mock("../lib/api", () => ({
     updateNote: vi.fn(),
     deleteNote: vi.fn(),
     getRecording: vi.fn(),
+    getWaveform: vi.fn(),
   },
 }));
 
@@ -14,7 +15,7 @@ const { api } = await import("../lib/api");
 const { useRecording } = await import("./recording");
 const { useToasts } = await import("./toasts");
 
-const mocked = api as unknown as Record<"addNote" | "updateNote" | "deleteNote" | "getRecording", ReturnType<typeof vi.fn>>;
+const mocked = api as unknown as Record<"addNote" | "updateNote" | "deleteNote" | "getRecording" | "getWaveform", ReturnType<typeof vi.fn>>;
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -190,6 +191,30 @@ describe("undoing a delete", () => {
     await vi.waitFor(() => expect(useRecording.getState().detail?.notes.map((n) => n.id)).toEqual(["n9"]));
     older.resolve(detail([]));
     await opening;
+    expect(useRecording.getState().detail?.notes.map((n) => n.id)).toEqual(["n9"]);
+  });
+
+  it("loads the waveform when its reload supersedes the one opening the recording", async () => {
+    mocked.deleteNote.mockResolvedValue(undefined);
+    await useRecording.getState().deleteNote("n1");
+    const undo = useToasts.getState().toasts.at(-1)?.action;
+    const detail = (notes: Note[]) => ({ recording: { status: "ready" }, notes, segments: [], docs: [], threads: [], analysis: null });
+    // left and came back: opening it again starts a load
+    useRecording.setState({ id: null, detail: null, waveform: null });
+    const opening = deferred<unknown>();
+    const refresh = deferred<unknown>();
+    mocked.getRecording.mockReturnValueOnce(opening.promise).mockReturnValueOnce(refresh.promise);
+    mocked.getWaveform.mockResolvedValue({ peaks: [], durationSec: 1 });
+    const open = useRecording.getState().open("r1");
+    mocked.addNote.mockResolvedValue({ ...base, id: "n9" });
+    undo!.onClick();
+    await vi.waitFor(() => expect(mocked.getRecording).toHaveBeenCalledTimes(2));
+    // the opening read finishes first and is superseded by the Undo's
+    opening.resolve(detail([]));
+    await open;
+    expect(mocked.getWaveform).not.toHaveBeenCalled();
+    refresh.resolve(detail([{ ...base, id: "n9" }]));
+    await vi.waitFor(() => expect(useRecording.getState().waveform).not.toBeNull());
     expect(useRecording.getState().detail?.notes.map((n) => n.id)).toEqual(["n9"]);
   });
 });

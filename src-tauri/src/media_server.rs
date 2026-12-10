@@ -7,7 +7,9 @@
 //!
 //! Bound to 127.0.0.1 on a random port. Each file gets its own random token, handed out only
 //! for files the asset scope allows (checked again on every request), so other programs and web
-//! pages can't read files through it, and one file's URL doesn't open another.
+//! pages can't read files through it, and one file's URL doesn't open another. A token stands for
+//! the file it was issued for, not its path: if another file takes that path, the old URL stops
+//! working and the next request for the path gets a new token.
 //!
 //! Before a request names a valid token it costs little: a capped number of connections, a
 //! bounded request head read within a deadline, and the connection is closed after a refusal.
@@ -15,6 +17,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,9 +35,16 @@ const IDLE: Duration = Duration::from_secs(120);
 /// Connections served at once; more are closed right away.
 const MAX_CONNECTIONS: usize = 32;
 
+/// Which file a path names: its device and inode.
+type FileId = (u64, u64);
+
+fn file_id(meta: &std::fs::Metadata) -> FileId {
+    (meta.dev(), meta.ino())
+}
+
 #[derive(Default)]
 struct Files {
-    by_token: HashMap<String, PathBuf>,
+    by_token: HashMap<String, (PathBuf, FileId)>,
     by_path: HashMap<PathBuf, String>,
 }
 
@@ -96,14 +106,27 @@ pub fn url_for(app: &AppHandle, path: &str) -> Result<String> {
     {
         bail!("this file can't be played");
     }
+    let Ok(meta) = std::fs::metadata(&path) else {
+        bail!("this file can't be played");
+    };
+    let id = file_id(&meta);
     let s = server(app)?;
     let token = {
         let mut files = s.files.lock().unwrap();
-        match files.by_path.get(&path) {
-            Some(t) => t.clone(),
+        let current = files
+            .by_path
+            .get(&path)
+            .filter(|t| files.by_token.get(*t).is_some_and(|(_, fid)| *fid == id))
+            .cloned();
+        match current {
+            Some(t) => t,
             None => {
+                // a new file, or another file now at this path: the old token goes
+                if let Some(old) = files.by_path.remove(&path) {
+                    files.by_token.remove(&old);
+                }
                 let t = uuid::Uuid::new_v4().simple().to_string();
-                files.by_token.insert(t.clone(), path.clone());
+                files.by_token.insert(t.clone(), (path.clone(), id));
                 files.by_path.insert(path.clone(), t.clone());
                 t
             }
@@ -221,13 +244,13 @@ fn serve(app: &AppHandle, server: &Server, conn: TcpStream) {
         },
     );
     while let Some(req) = read_request(&mut reader) {
-        let Some(path) = resolve(app, server, &req.target) else {
+        let Some((path, id)) = resolve(app, server, &req.target) else {
             // no valid token: refuse and hang up
             let _ = status(&mut write, "404 Not Found");
             break;
         };
         let mut out = std::io::BufWriter::with_capacity(256 * 1024, &mut write);
-        let ok = respond(&path, &req, &mut out).is_ok() && out.flush().is_ok();
+        let ok = respond(&path, id, &req, &mut out).is_ok() && out.flush().is_ok();
         if !ok || req.close {
             break;
         }
@@ -244,17 +267,24 @@ fn status(out: &mut impl Write, code: &str) -> std::io::Result<()> {
 }
 
 /// The file a request names, if its token is one handed out and the scope still allows it.
-fn resolve(app: &AppHandle, server: &Server, target: &str) -> Option<PathBuf> {
+fn resolve(app: &AppHandle, server: &Server, target: &str) -> Option<(PathBuf, FileId)> {
     let token = target.trim_start_matches('/').split('/').next()?;
-    let path = server.files.lock().unwrap().by_token.get(token)?.clone();
-    app.asset_protocol_scope().is_allowed(&path).then_some(path)
+    let (path, id) = server.files.lock().unwrap().by_token.get(token)?.clone();
+    app.asset_protocol_scope()
+        .is_allowed(&path)
+        .then_some((path, id))
 }
 
-fn respond(path: &Path, req: &Request, out: &mut impl Write) -> std::io::Result<()> {
+fn respond(path: &Path, id: FileId, req: &Request, out: &mut impl Write) -> std::io::Result<()> {
     let Ok(mut file) = std::fs::File::open(path) else {
         return status(out, "404 Not Found");
     };
-    let len = file.metadata()?.len();
+    let meta = file.metadata()?;
+    // another file took the path since the token was issued
+    if file_id(&meta) != id {
+        return status(out, "404 Not Found");
+    }
+    let len = meta.len();
     let (start, end, partial) = match req.range.as_deref().map(|r| parse_range(r, len)) {
         None => (0, len.saturating_sub(1), false),
         Some(Some((s, e))) => (s, e, true),

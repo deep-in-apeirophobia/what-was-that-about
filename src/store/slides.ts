@@ -99,7 +99,11 @@ export const useSlides = create<SlidesState>((set, get) => ({
   setHidden: async (slide, hidden) => {
     const updated = await attempt("Couldn't update the slide", () => api.setSlideHidden(slide.id, hidden));
     if (!updated) return;
-    loadsApplied[slide.recordingId] = loadsStarted[slide.recordingId] ?? 0;
+    const id = slide.recordingId;
+    // Loads already running may have read the slide before the change: drop them, and load
+    // again if there were any (they may also carry other changes, a delete or an added frame).
+    const running = (loadsStarted[id] ?? 0) > (loadsApplied[id] ?? 0);
+    loadsApplied[id] = loadsStarted[id] ?? 0;
     set((s) => {
       const info = s.info[slide.recordingId];
       if (!info) return s;
@@ -110,6 +114,7 @@ export const useSlides = create<SlidesState>((set, get) => ({
         },
       };
     });
+    if (running) void get().load(id);
   },
 
   remove: async (slide) => {

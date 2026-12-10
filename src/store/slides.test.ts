@@ -72,12 +72,33 @@ describe("overlapping loads", () => {
     const slide = { id: "s1", recordingId: "o3", idx: 0, hidden: false, appearances: [] };
     useSlides.setState((s) => ({ info: { ...s.info, o3: info(false, [slide]) as never } }));
     const a = later();
-    getSlides.mockReturnValueOnce(a.promise);
+    getSlides.mockReturnValueOnce(a.promise).mockResolvedValueOnce(info(false, [{ ...slide, hidden: true }]));
     const stale = useSlides.getState().load("o3");
     setSlideHidden.mockResolvedValue({ ...slide, hidden: true });
     await useSlides.getState().setHidden(slide as never, true);
+    expect((useSlides.getState().info.o3?.slides[0] as { hidden: boolean }).hidden).toBe(true);
     a.resolve(info(false, [slide]));
     await stale;
     expect((useSlides.getState().info.o3?.slides[0] as { hidden: boolean }).hidden).toBe(true);
+    // and the load it started instead agrees
+    await vi.waitFor(() => expect(getSlides).toHaveBeenCalledTimes(2));
+    expect((useSlides.getState().info.o3?.slides[0] as { hidden: boolean }).hidden).toBe(true);
+  });
+
+  it("loads again after a hide drops a load that was running", async () => {
+    const a = { id: "a", recordingId: "o4", idx: 0, hidden: false, appearances: [] };
+    const b = { id: "b", recordingId: "o4", idx: 1, hidden: false, appearances: [] };
+    useSlides.setState((s) => ({ info: { ...s.info, o4: info(false, [a, b]) as never } }));
+    // a delete of `a` reloads; `b` is hidden before that load ends
+    const reload = later();
+    getSlides.mockReturnValueOnce(reload.promise);
+    const deleting = useSlides.getState().load("o4");
+    setSlideHidden.mockResolvedValue({ ...b, hidden: true });
+    getSlides.mockResolvedValueOnce(info(false, [{ ...b, hidden: true }]));
+    await useSlides.getState().setHidden(b as never, true);
+    reload.resolve(info(false, [b]));
+    await deleting;
+    await vi.waitFor(() => expect(getSlides).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(useSlides.getState().info.o4?.slides).toEqual([{ ...b, hidden: true }]));
   });
 });

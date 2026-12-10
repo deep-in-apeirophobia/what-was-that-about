@@ -496,6 +496,12 @@ async function restoreNote(note: Note): Promise<void> {
   const saved = await attempt("Couldn't restore the note", () =>
     api.addNote(note.recordingId, fields.start, fields.end, fields.body, fields.color),
   );
-  // its details were still loading (and may have been read before the note was back)
-  if (saved && useRecording.getState().id === note.recordingId) void useRecording.getState().reload();
+  // Its details were still loading (and may have been read before the note was back). This
+  // reload supersedes the opening one, which then can't start the waveform: start it here.
+  if (saved && useRecording.getState().id === note.recordingId) {
+    const store = useRecording.getState();
+    await store.reload();
+    const now = useRecording.getState();
+    if (now.id === note.recordingId && now.detail && !now.waveform) void now.loadWaveform();
+  }
 }
