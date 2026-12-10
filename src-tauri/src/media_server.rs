@@ -106,13 +106,14 @@ pub fn url_for(app: &AppHandle, path: &str) -> Result<String> {
     {
         bail!("this file can't be played");
     }
-    let Ok(meta) = std::fs::metadata(&path) else {
-        bail!("this file can't be played");
-    };
-    let id = file_id(&meta);
     let s = server(app)?;
     let token = {
         let mut files = s.files.lock().unwrap();
+        // read under the lock: calls for the same path see the file and the tokens in one order
+        let Ok(meta) = std::fs::metadata(&path) else {
+            bail!("this file can't be played");
+        };
+        let id = file_id(&meta);
         let current = files
             .by_path
             .get(&path)
