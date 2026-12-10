@@ -8,8 +8,9 @@
 //! Bound to 127.0.0.1 on a random port. Each file gets its own random token, handed out only
 //! for files the asset scope allows (checked again on every request), so other programs and web
 //! pages can't read files through it, and one file's URL doesn't open another. A token stands for
-//! the file it was issued for (device, inode and creation time), not its path: if another file
-//! takes that path, the old URL stops working and the next request for the path gets a new token.
+//! the file it was issued for (device, inode and creation time) as it was then (size and
+//! modification time), not its path: if another file takes that path or the file is rewritten,
+//! the old URL stops working and the next request for the path gets a new token.
 //!
 //! Before a request names a valid token it costs little: a capped number of connections, a
 //! bounded request head read within a deadline, and the connection is closed after a refusal.
@@ -35,9 +36,10 @@ const IDLE: Duration = Duration::from_secs(120);
 /// Connections served at once; more are closed right away.
 const MAX_CONNECTIONS: usize = 32;
 
-/// Which file a path names: its device, inode, and when it was created. (A deleted file's inode
-/// can go to the next file made, so the inode alone doesn't tell a replacement apart.)
-type FileId = (u64, u64, i64, i64);
+/// Which file, and which version of it, a path names: device, inode and creation time (a deleted
+/// file's inode can go to the next file made), plus size and modification time (a file rewritten
+/// in place must not serve ranges of two versions to one player).
+type FileId = (u64, u64, i64, i64, u64, i64, i64);
 
 fn file_id(meta: &std::fs::Metadata) -> FileId {
     // birth time where the filesystem records it, else the inode change time (which also
@@ -48,7 +50,15 @@ fn file_id(meta: &std::fs::Metadata) -> FileId {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| (d.as_secs() as i64, i64::from(d.subsec_nanos())));
     let (secs, nanos) = born.unwrap_or((meta.ctime(), meta.ctime_nsec()));
-    (meta.dev(), meta.ino(), secs, nanos)
+    (
+        meta.dev(),
+        meta.ino(),
+        secs,
+        nanos,
+        meta.len(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+    )
 }
 
 #[derive(Default)]
@@ -407,9 +417,9 @@ mod tests {
     }
 
     /// A file deleted and made again at the same path is another file, even when it gets the
-    /// same inode back.
+    /// same inode back; a file rewritten in place is another version.
     #[test]
-    fn a_replacement_is_another_file() {
+    fn a_replacement_or_rewrite_is_another_file() {
         let dir =
             std::env::temp_dir().join(format!("wwta-media-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -422,8 +432,17 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(&path, b"second").unwrap();
         let second = file_id(&std::fs::metadata(&path).unwrap());
-        std::fs::remove_dir_all(&dir).unwrap();
         assert_ne!(first, second);
+        // rewritten in place: the same file, another version
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, b"!"))
+            .unwrap();
+        let third = file_id(&std::fs::metadata(&path).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_ne!(second, third);
     }
 
     #[test]
