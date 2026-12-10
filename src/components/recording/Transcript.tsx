@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { ChevronDown, ChevronLeft, ChevronUp, Crosshair, Highlighter, PanelRight, Search, StickyNote, Tag as TagIcon, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatTime, formatTimeRange, pluralize } from "../../lib/format";
@@ -464,6 +464,22 @@ export function Transcript() {
       setSelAction({ ids });
     });
   }, []);
+  // Keyboard steps go by the transcript's order, not the page's: the sentences in between may
+  // not be mounted (see chunkWindow.ts).
+  const [navId, setNavId] = useState<number | null>(null);
+  const idOfText = (el: HTMLElement) => Number(el.closest<HTMLElement>("[data-seg-id]")?.dataset.segId);
+  const orderOf = (el: HTMLElement) => indexById.get(idOfText(el)) ?? -1;
+  /** The text of the sentence shown `step` after the one of `from` (mounting it), if any. */
+  const sentenceNextTo = (from: HTMLElement, step: 1 | -1): HTMLElement | null => {
+    let i = orderOf(from);
+    if (i < 0) return null;
+    do i += step;
+    while (i >= 0 && i < segments.length && shown && !shown.has(segments[i].id));
+    const seg = segments[i];
+    if (!seg) return null;
+    flushSync(() => setNavId(seg.id));
+    return contentRef.current?.querySelector<HTMLElement>(`[data-seg-id="${seg.id}"] [data-seg-text]`) ?? null;
+  };
   /** On a focused sentence: Up/Down move between sentences, Shift+Up/Down select whole ones. */
   const onContentKeyDown = (e: React.KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
@@ -472,10 +488,10 @@ export function Transcript() {
     const sel = window.getSelection();
     if (!content || !here || !sel) return;
     e.preventDefault();
-    const texts = Array.from(content.querySelectorAll<HTMLElement>("[data-seg-text]"));
+    const down = e.key === "ArrowDown";
     if (!e.shiftKey) {
       // Up/Down move between sentences; the transcript is a single Tab stop.
-      const next = texts[texts.indexOf(here) + (e.key === "ArrowDown" ? 1 : -1)];
+      const next = sentenceNextTo(here, down ? 1 : -1);
       if (next) {
         next.focus({ preventScroll: true });
         next.scrollIntoView({ block: "nearest" });
@@ -483,21 +499,17 @@ export function Transcript() {
       return;
     }
     const textOf = (n: Node | null) => (n instanceof Element ? n : n?.parentElement)?.closest<HTMLElement>("[data-seg-text]") ?? null;
-    const down = e.key === "ArrowDown";
     const end = (el: HTMLElement) => [el, el.childNodes.length] as const;
-    const extending = !sel.isCollapsed && textOf(sel.anchorNode) && textOf(sel.focusNode) && content.contains(sel.anchorNode);
+    const anchor = textOf(sel.anchorNode);
+    const focus = textOf(sel.focusNode);
     let target: HTMLElement;
-    if (!extending) {
+    if (sel.isCollapsed || !anchor || !focus || !content.contains(anchor)) {
       // Start by selecting the focused sentence itself.
       target = here;
       sel.setBaseAndExtent(here, 0, ...end(here));
     } else {
-      const anchorIdx = texts.indexOf(textOf(sel.anchorNode)!);
-      const focusIdx = texts.indexOf(textOf(sel.focusNode)!);
-      const next = Math.max(0, Math.min(texts.length - 1, focusIdx + (down ? 1 : -1)));
-      target = texts[next];
-      const anchor = texts[anchorIdx];
-      if (next >= anchorIdx) sel.setBaseAndExtent(anchor, 0, ...end(target));
+      target = sentenceNextTo(focus, down ? 1 : -1) ?? focus;
+      if (orderOf(target) >= orderOf(anchor)) sel.setBaseAndExtent(anchor, 0, ...end(target));
       else sel.setBaseAndExtent(anchor, anchor.childNodes.length, target, 0);
     }
     target.focus({ preventScroll: true });
@@ -536,6 +548,35 @@ export function Transcript() {
   }, [selAction]);
 
   useEffect(() => setSelAction(null), [segments]);
+
+  // While text is selected in the transcript (also mid-drag, before there is a selection
+  // action), chunks stay mounted so the selection keeps all its text.
+  const [selecting, setSelecting] = useState(false);
+  /** Every chunk mounted, for select all (until the selection goes). */
+  const [mountAll, setMountAll] = useState(false);
+  useEffect(() => {
+    const onChange = () => {
+      const sel = window.getSelection();
+      const content = contentRef.current;
+      const on = !!sel && !sel.isCollapsed && sel.rangeCount > 0 && !!content && sel.getRangeAt(0).intersectsNode(content);
+      setSelecting(on);
+      if (!on) setMountAll(false);
+    };
+    // Select all would leave out the sentences that aren't mounted: mount them all first.
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== "a" || !contentRef.current) return;
+      if (isTypingTarget(e.target) || isPageCovered()) return;
+      e.preventDefault();
+      flushSync(() => setMountAll(true));
+      window.getSelection()?.selectAllChildren(document.body);
+    };
+    document.addEventListener("selectionchange", onChange);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("selectionchange", onChange);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
 
   const tabStopId =
     rovingId != null && segments.some((x) => x.id === rovingId) ? rovingId : segments[Math.max(0, activeIndex)]?.id;
@@ -578,8 +619,10 @@ export function Transcript() {
       noteEditor?.where === "transcript" ? chunkOf(noteAnchor.get(noteEditor.id)) : -1,
       chunkOf(selAction?.ids[0]),
       chunkOf(selAction?.ids[selAction.ids.length - 1]),
+      chunkOf(navId),
     ],
-    !!selAction,
+    !!selAction || selecting,
+    mountAll,
     `${fontSize}|${speakerFilter ? JSON.stringify(speakerFilter) : ""}|${highlightFixes}`,
     fontSize / 16,
   );

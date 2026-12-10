@@ -5,86 +5,116 @@
 //! processes) while the recording was open: hundreds of MB to GB for a video. Over HTTP the
 //! player reads only what it plays, with range requests.
 //!
-//! Bound to 127.0.0.1 on a random port; URLs carry a random token and a number standing for a
-//! file the asset scope allows (checked again on every request), so other programs and web pages
-//! can't read files through it.
+//! Bound to 127.0.0.1 on a random port. Each file gets its own random token, handed out only
+//! for files the asset scope allows (checked again on every request), so other programs and web
+//! pages can't read files through it, and one file's URL doesn't open another.
+//!
+//! Before a request names a valid token it costs little: a capped number of connections, a
+//! bounded request head read within a deadline, and the connection is closed after a refusal.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use tauri::{AppHandle, Manager};
 
-struct Server {
-    port: u16,
-    token: String,
-    /// id -> file, and back (ids are reused for the same file)
-    files: Mutex<(Vec<PathBuf>, HashMap<PathBuf, usize>)>,
+/// Longest request head (request line and headers).
+const MAX_HEAD: u64 = 16 * 1024;
+/// Time to send a request head.
+const HEAD_DEADLINE: Duration = Duration::from_secs(10);
+/// Time a kept-alive connection may wait for its next request, and a response for the player.
+const IDLE: Duration = Duration::from_secs(120);
+/// Connections served at once; more are closed right away.
+const MAX_CONNECTIONS: usize = 32;
+
+#[derive(Default)]
+struct Files {
+    by_token: HashMap<String, PathBuf>,
+    by_path: HashMap<PathBuf, String>,
 }
 
-static SERVER: OnceLock<Server> = OnceLock::new();
+struct Server {
+    port: u16,
+    files: Mutex<Files>,
+    connections: AtomicUsize,
+}
 
-fn server(app: &AppHandle) -> Result<&'static Server> {
-    if let Some(s) = SERVER.get() {
-        return Ok(s);
+/// Set once the server is listening and its thread runs; a failed start can be retried.
+static SERVER: Mutex<Option<Arc<Server>>> = Mutex::new(None);
+
+fn server(app: &AppHandle) -> Result<Arc<Server>> {
+    let mut slot = SERVER.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(s) = slot.as_ref() {
+        return Ok(s.clone());
     }
     let listener = TcpListener::bind("127.0.0.1:0")?;
-    let port = listener.local_addr()?.port();
-    let token = uuid::Uuid::new_v4().simple().to_string();
-    let s = SERVER.get_or_init(|| Server {
-        port,
-        token,
+    let s = Arc::new(Server {
+        port: listener.local_addr()?.port(),
         files: Mutex::default(),
+        connections: AtomicUsize::new(0),
     });
-    // Lost a race with another first call: its listener serves; this one is dropped.
-    if s.port == port {
-        let app = app.clone();
-        std::thread::Builder::new()
-            .name("media-server".into())
-            .spawn(move || {
-                for conn in listener.incoming().flatten() {
-                    let app = app.clone();
-                    let _ = std::thread::Builder::new()
-                        .name("media-conn".into())
-                        .spawn(move || serve(&app, conn));
+    let app = app.clone();
+    let server = s.clone();
+    std::thread::Builder::new()
+        .name("media-server".into())
+        .spawn(move || {
+            for conn in listener.incoming().flatten() {
+                if server.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    server.connections.fetch_sub(1, Ordering::SeqCst);
+                    continue;
                 }
-            })?;
-    }
+                let app = app.clone();
+                let server2 = server.clone();
+                let spawned =
+                    std::thread::Builder::new()
+                        .name("media-conn".into())
+                        .spawn(move || {
+                            serve(&app, &server2, conn);
+                            server2.connections.fetch_sub(1, Ordering::SeqCst);
+                        });
+                if spawned.is_err() {
+                    server.connections.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+        })?;
+    *slot = Some(s.clone());
     Ok(s)
 }
 
 /// URL the webview can stream `path` from. The file must be inside the asset scope.
 pub fn url_for(app: &AppHandle, path: &str) -> Result<String> {
     let path = PathBuf::from(path);
-    if !app.asset_protocol_scope().is_allowed(&path) {
+    // like the asset protocol: a plain absolute path, no `..`
+    if !path.is_absolute()
+        || path.components().any(|c| matches!(c, Component::ParentDir))
+        || !app.asset_protocol_scope().is_allowed(&path)
+    {
         bail!("this file can't be played");
     }
     let s = server(app)?;
-    let id = {
+    let token = {
         let mut files = s.files.lock().unwrap();
-        match files.1.get(&path) {
-            Some(&id) => id,
+        match files.by_path.get(&path) {
+            Some(t) => t.clone(),
             None => {
-                let id = files.0.len();
-                files.0.push(path.clone());
-                files.1.insert(path.clone(), id);
-                id
+                let t = uuid::Uuid::new_v4().simple().to_string();
+                files.by_token.insert(t.clone(), path.clone());
+                files.by_path.insert(path.clone(), t.clone());
+                t
             }
         }
     };
-    // The file name at the end helps GStreamer's type detection; only the id is used.
+    // The file name at the end helps GStreamer's type detection; only the token is used.
     let name = path
         .file_name()
         .map(|n| percent_encode(&n.to_string_lossy()))
         .unwrap_or_default();
-    Ok(format!(
-        "http://127.0.0.1:{}/{}/{id}/{name}",
-        s.port, s.token
-    ))
+    Ok(format!("http://127.0.0.1:{}/{token}/{name}", s.port))
 }
 
 fn percent_encode(s: &str) -> String {
@@ -106,10 +136,40 @@ struct Request {
     close: bool,
 }
 
-/// Read one request's head; None at end of stream or on garbage.
-fn read_request(reader: &mut BufReader<TcpStream>) -> Option<Request> {
+/// A socket read that fails once `deadline` has passed, however the bytes trickle in.
+struct Deadline {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl Read for Deadline {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
+}
+
+/// Read one line of the request head, at most `budget` bytes of it all. None past the budget.
+fn read_head_line<R: BufRead>(reader: &mut R, budget: &mut u64) -> Option<String> {
     let mut line = String::new();
-    if reader.read_line(&mut line).ok()? == 0 {
+    let n = reader.by_ref().take(*budget).read_line(&mut line).ok()? as u64;
+    *budget -= n;
+    // out of budget before the end of the line
+    if n > 0 && !line.ends_with('\n') {
+        return None;
+    }
+    Some(line)
+}
+
+/// Read one request's head; None at end of stream, on garbage, or past the size or time limits.
+fn read_request<R: BufRead>(reader: &mut R) -> Option<Request> {
+    let mut budget = MAX_HEAD;
+    let line = read_head_line(reader, &mut budget)?;
+    if line.is_empty() {
         return None;
     }
     let mut parts = line.split_whitespace();
@@ -118,12 +178,9 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> Option<Request> {
     let http10 = parts.next() == Some("HTTP/1.0");
     let mut range = None;
     let mut close = http10;
-    let mut total = line.len();
     loop {
-        let mut h = String::new();
-        let n = reader.read_line(&mut h).ok()?;
-        total += n;
-        if n == 0 || total > 16 * 1024 {
+        let h = read_head_line(reader, &mut budget)?;
+        if h.is_empty() {
             return None;
         }
         let h = h.trim_end();
@@ -151,17 +208,31 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> Option<Request> {
     }
 }
 
-fn serve(app: &AppHandle, conn: TcpStream) {
-    let _ = conn.set_read_timeout(Some(Duration::from_secs(120)));
-    let _ = conn.set_write_timeout(Some(Duration::from_secs(120)));
-    let Ok(write) = conn.try_clone() else { return };
-    let mut reader = BufReader::new(conn);
-    let mut out = std::io::BufWriter::with_capacity(256 * 1024, write);
+fn serve(app: &AppHandle, server: &Server, conn: TcpStream) {
+    let _ = conn.set_write_timeout(Some(IDLE));
+    let Ok(mut write) = conn.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::with_capacity(
+        4096,
+        Deadline {
+            stream: conn,
+            deadline: Instant::now() + HEAD_DEADLINE,
+        },
+    );
     while let Some(req) = read_request(&mut reader) {
-        let ok = respond(app, &req, &mut out).is_ok() && out.flush().is_ok();
+        let Some(path) = resolve(app, server, &req.target) else {
+            // no valid token: refuse and hang up
+            let _ = status(&mut write, "404 Not Found");
+            break;
+        };
+        let mut out = std::io::BufWriter::with_capacity(256 * 1024, &mut write);
+        let ok = respond(&path, &req, &mut out).is_ok() && out.flush().is_ok();
         if !ok || req.close {
             break;
         }
+        // a client with a valid token: wait up to IDLE for its next request
+        reader.get_mut().deadline = Instant::now() + IDLE;
     }
 }
 
@@ -172,28 +243,15 @@ fn status(out: &mut impl Write, code: &str) -> std::io::Result<()> {
     )
 }
 
-/// The file a request names, if its token matches and the scope still allows it.
-fn resolve(app: &AppHandle, target: &str) -> Option<PathBuf> {
-    let s = SERVER.get()?;
-    let mut parts = target.trim_start_matches('/').split('/');
-    let token = parts.next()?;
-    if token.len() != s.token.len() || !constant_time_eq(token.as_bytes(), s.token.as_bytes()) {
-        return None;
-    }
-    let id: usize = parts.next()?.parse().ok()?;
-    let path = s.files.lock().unwrap().0.get(id)?.clone();
+/// The file a request names, if its token is one handed out and the scope still allows it.
+fn resolve(app: &AppHandle, server: &Server, target: &str) -> Option<PathBuf> {
+    let token = target.trim_start_matches('/').split('/').next()?;
+    let path = server.files.lock().unwrap().by_token.get(token)?.clone();
     app.asset_protocol_scope().is_allowed(&path).then_some(path)
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
-fn respond(app: &AppHandle, req: &Request, out: &mut impl Write) -> std::io::Result<()> {
-    let Some(path) = resolve(app, &req.target) else {
-        return status(out, "404 Not Found");
-    };
-    let Ok(mut file) = std::fs::File::open(&path) else {
+fn respond(path: &Path, req: &Request, out: &mut impl Write) -> std::io::Result<()> {
+    let Ok(mut file) = std::fs::File::open(path) else {
         return status(out, "404 Not Found");
     };
     let len = file.metadata()?.len();
@@ -219,7 +277,7 @@ fn respond(app: &AppHandle, req: &Request, out: &mut impl Write) -> std::io::Res
     write!(
         out,
         "Content-Type: {}\r\nContent-Length: {count}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\n\r\n",
-        content_type(&path)
+        content_type(path)
     )?;
     if req.head || count == 0 {
         return Ok(());
@@ -272,7 +330,8 @@ fn content_type(path: &Path) -> &'static str {
         "wav" => "audio/wav",
         "ogg" | "oga" | "opus" => "audio/ogg",
         "flac" => "audio/flac",
-        "m4a" | "aac" => "audio/mp4",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
         "webm" => "video/webm",
         "mp4" | "m4v" => "video/mp4",
         "mkv" => "video/x-matroska",
@@ -284,7 +343,59 @@ fn content_type(path: &Path) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_range;
+    use super::{parse_range, read_request, MAX_HEAD};
+    use std::io::{BufReader, Read};
+
+    /// The Linux config differs from the shared one only by letting media load from this server.
+    #[test]
+    fn linux_csp_adds_only_the_loopback_media_source() {
+        let csp = |json: &str| -> String {
+            let v: serde_json::Value = serde_json::from_str(json).unwrap();
+            v["app"]["security"]["csp"].as_str().unwrap().to_string()
+        };
+        let shared = csp(include_str!("../tauri.conf.json"));
+        let linux = csp(include_str!("../tauri.linux.conf.json"));
+        assert!(!shared.contains("127.0.0.1"));
+        assert_eq!(
+            linux,
+            shared.replacen(
+                "http://asset.localhost blob:",
+                "http://asset.localhost http://127.0.0.1:* blob:",
+                1
+            )
+        );
+    }
+
+    #[test]
+    fn request_heads() {
+        let mut r = BufReader::new(
+            &b"GET /t/a.mp3 HTTP/1.1\r\nRange: bytes=5-\r\nConnection: close\r\n\r\n"[..],
+        );
+        let req = read_request(&mut r).unwrap();
+        assert_eq!(req.target, "/t/a.mp3");
+        assert_eq!(req.range.as_deref(), Some("bytes=5-"));
+        assert!(req.close && !req.head);
+        // nothing more on the connection
+        assert!(read_request(&mut r).is_none());
+    }
+
+    #[test]
+    fn request_head_size_is_bounded() {
+        // a line that never ends is refused once the budget is spent, not read whole
+        let endless = std::io::repeat(b'a').take(MAX_HEAD * 64);
+        let mut r = BufReader::new(endless);
+        assert!(read_request(&mut r).is_none());
+        let mut rest = Vec::new();
+        r.read_to_end(&mut rest).unwrap();
+        assert!(rest.len() as u64 >= MAX_HEAD * 62);
+
+        let mut big = b"GET / HTTP/1.1\r\n".to_vec();
+        for _ in 0..1000 {
+            big.extend_from_slice(b"X-Pad: 0123456789012345678901234567890123456789\r\n");
+        }
+        big.extend_from_slice(b"\r\n");
+        assert!(read_request(&mut BufReader::new(&big[..])).is_none());
+    }
 
     #[test]
     fn ranges() {

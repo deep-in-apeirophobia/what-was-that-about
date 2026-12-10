@@ -31,6 +31,9 @@ function sortSlides(slides: Slide[]): Slide[] {
   return [...slides].sort((a, b) => a.idx - b.idx);
 }
 
+/** Per recording: the number of the latest `load`. */
+const loadSeq: Record<string, number> = {};
+
 export const useSlides = create<SlidesState>((set, get) => ({
   tool: null,
   toolLoading: false,
@@ -54,8 +57,11 @@ export const useSlides = create<SlidesState>((set, get) => ({
   },
 
   load: async (id) => {
+    const seq = (loadSeq[id] ?? 0) + 1;
+    loadSeq[id] = seq;
     const info = await attempt("Couldn't load the slides", () => api.getSlides(id));
-    if (!info) return;
+    // Loads run concurrently and can finish out of order: only the latest one counts.
+    if (!info || loadSeq[id] !== seq) return;
     set((s) => ({
       info: { ...s.info, [id]: { ...info, slides: sortSlides(info.slides) } },
       // a scan that ended while the event was missed

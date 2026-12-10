@@ -37,8 +37,8 @@ function setup(count: number, props: { pinned?: number[]; freeze?: boolean } = {
   const root = document.createElement("div");
   const scrollRef = { current: root };
   const hook = renderHook(
-    ({ pinned, freeze }: { pinned: number[]; freeze: boolean }) => useChunkWindow(scrollRef, count, pinned, freeze, "k", 1),
-    { initialProps: { pinned: props.pinned ?? [], freeze: props.freeze ?? false } },
+    ({ pinned, freeze, all }: { pinned: number[]; freeze: boolean; all: boolean }) => useChunkWindow(scrollRef, count, pinned, freeze, all, "k", 1),
+    { initialProps: { pinned: props.pinned ?? [], freeze: props.freeze ?? false, all: false } },
   );
   return hook;
 }
@@ -75,7 +75,7 @@ describe("useChunkWindow", () => {
     mount(hook, 10);
     act(() => FakeIO.last!.report([4, 5]));
     expect(live(hook)).toEqual([4, 5, 7]);
-    hook.rerender({ pinned: [9], freeze: false });
+    hook.rerender({ pinned: [9], freeze: false, all: false });
     expect(live(hook)).toEqual([4, 5, 9]);
   });
 
@@ -87,8 +87,20 @@ describe("useChunkWindow", () => {
     act(() => FakeIO.last!.report([2, 3]));
     act(() => FakeIO.last!.report([6]));
     expect(live(hook)).toEqual([0, 1, 2, 3, 6]);
-    hook.rerender({ pinned: [], freeze: false });
+    hook.rerender({ pinned: [], freeze: false, all: false });
     expect(live(hook)).toEqual([6]);
+  });
+
+  it("mounts every chunk when asked to", () => {
+    vi.stubGlobal("IntersectionObserver", FakeIO);
+    vi.stubGlobal("ResizeObserver", FakeRO);
+    const hook = setup(6);
+    mount(hook, 6);
+    act(() => FakeIO.last!.report([3]));
+    hook.rerender({ pinned: [], freeze: false, all: true });
+    expect(live(hook)).toEqual([0, 1, 2, 3, 4, 5]);
+    hook.rerender({ pinned: [], freeze: false, all: false });
+    expect(live(hook)).toEqual([3]);
   });
 
   it("estimates unmeasured chunks from the row count", () => {

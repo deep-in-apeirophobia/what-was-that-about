@@ -120,3 +120,30 @@ describe("deleteNote", () => {
     expect(notes()).toEqual([]);
   });
 });
+
+describe("release", () => {
+  it("lets the recording go when nothing is in flight", () => {
+    useRecording.getState().release();
+    expect(useRecording.getState()).toMatchObject({ id: null, detail: null });
+  });
+
+  it("keeps it while a note save runs, so a failed save can restore the text on return", async () => {
+    const d = deferred<Note>();
+    mocked.updateNote.mockReturnValue(d.promise);
+    const p = useRecording.getState().updateNote("n1", { start: 10, end: 12, body: "edited", color: null });
+    useRecording.getState().release();
+    expect(useRecording.getState().id).toBe("r1");
+    d.reject(new Error("disk full"));
+    await p;
+    expect(notes()[0].body).toBe("first");
+    useRecording.getState().release();
+    expect(useRecording.getState().id).toBeNull();
+  });
+
+  it("keeps it while a doc is being generated", () => {
+    useRecording.setState({ pendingDoc: { requestId: "q", prompt: "summary" } });
+    useRecording.getState().release();
+    expect(useRecording.getState().id).toBe("r1");
+    useRecording.setState({ pendingDoc: null });
+  });
+});

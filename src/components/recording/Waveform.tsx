@@ -252,12 +252,14 @@ export function Waveform({
     // repainting. Here it moves only when it crosses a pixel, from the player's time.
     // (Its internals: left alone if they change.)
     const inner = instance as unknown as {
-      frameScheduler?: { start?: unknown };
+      frameScheduler?: { start?: unknown; stop?: unknown };
       updateProgress?: (time?: number) => number;
     };
     let unsubProgress = () => {};
     if (typeof inner.frameScheduler?.start === "function" && typeof inner.updateProgress === "function") {
       const update = inner.updateProgress.bind(instance);
+      // (already running when the media was playing before the waveform loaded)
+      if (typeof inner.frameScheduler.stop === "function") inner.frameScheduler.stop();
       inner.frameScheduler.start = () => {};
       let lastPx = -1;
       inner.updateProgress = (time = instance.getCurrentTime()) => {

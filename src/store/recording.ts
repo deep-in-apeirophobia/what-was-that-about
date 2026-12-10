@@ -114,6 +114,9 @@ interface RecordingState {
 
   open: (id: string) => Promise<void>;
   close: () => void;
+  /** The recording's page closed: let its data go, unless a note save or doc request is in flight
+   *  (coming back must find their state: a failed save restores the text, the doc its progress). */
+  release: () => void;
   reload: () => Promise<void>;
   loadWaveform: () => Promise<void>;
   /** A recording row changed (event or command result). Reloads details when needed. */
@@ -162,6 +165,17 @@ let revealNonce = 0;
 /** Bumped per `reload`, so a slower, older response can't overwrite a newer one. */
 let reloadSeq = 0;
 let pendingNoteSeq = 0;
+/** Note saves and deletes in flight. */
+let noteWrites = 0;
+/** Run a note write, counted in `noteWrites`. */
+async function noteWrite<T>(write: () => Promise<T>): Promise<T> {
+  noteWrites++;
+  try {
+    return await write();
+  } finally {
+    noteWrites--;
+  }
+}
 
 export const useRecording = create<RecordingState>((set, get) => ({
   id: null,
@@ -212,6 +226,10 @@ export const useRecording = create<RecordingState>((set, get) => ({
   },
 
   close: () => set({ id: null, detail: null, waveform: null }),
+
+  release: () => {
+    if (noteWrites === 0 && !get().pendingDoc) get().close();
+  },
 
   reload: async () => {
     const id = get().id;
@@ -395,7 +413,7 @@ export const useRecording = create<RecordingState>((set, get) => ({
     const { noteEditor: editor, id } = get();
     if (!id) return;
     if (editor?.id === noteId) set({ noteEditor: null });
-    const ok = await get().updateNote(noteId, fields);
+    const ok = await noteWrite(() => get().updateNote(noteId, fields));
     const still = get().detail?.notes.some((n) => n.id === noteId);
     if (!ok && editor && still && get().id === id && !get().noteDraft && !get().noteEditor) {
       set({ noteEditor: { ...editor, body: fields.body, color: fields.color } });
@@ -409,7 +427,7 @@ export const useRecording = create<RecordingState>((set, get) => ({
     const pending: Note = { ...fields, id: `${PENDING_NOTE_PREFIX}${++pendingNoteSeq}`, recordingId, createdAt: now, updatedAt: now };
     mutateNotes(recordingId, (list) => upsertNote(list, pending));
     try {
-      const saved = await api.addNote(recordingId, fields.start, fields.end, fields.body, fields.color);
+      const saved = await noteWrite(() => api.addNote(recordingId, fields.start, fields.end, fields.body, fields.color));
       mutateNotes(recordingId, (list) => upsertNote(list.filter((n) => n.id !== pending.id), saved));
       return saved;
     } catch (e) {
@@ -426,7 +444,7 @@ export const useRecording = create<RecordingState>((set, get) => ({
     const exists = (list: Note[]) => list.some((n) => n.id === noteId);
     mutateNotes(recordingId, (list) => upsertNote(list, { ...prev, ...fields, updatedAt: new Date().toISOString() }));
     try {
-      const saved = await api.updateNote({ id: noteId, ...fields });
+      const saved = await noteWrite(() => api.updateNote({ id: noteId, ...fields }));
       mutateNotes(recordingId, (list) => (exists(list) ? upsertNote(list, saved) : list));
       return true;
     } catch (e) {
@@ -443,7 +461,7 @@ export const useRecording = create<RecordingState>((set, get) => ({
     mutateNotes(recordingId, (list) => list.filter((n) => n.id !== noteId));
     if (get().noteEditor?.id === noteId) set({ noteEditor: null });
     try {
-      await api.deleteNote(noteId);
+      await noteWrite(() => api.deleteNote(noteId));
     } catch (e) {
       mutateNotes(recordingId, (list) => upsertNote(list, prev));
       toast.error("Couldn't delete the note", e);

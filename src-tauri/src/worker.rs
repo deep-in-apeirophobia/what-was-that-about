@@ -367,8 +367,12 @@ fn unload_idle_engine(state: &AppState) {
     let mut cache = match state.engine.try_lock() {
         Ok(g) => g,
         Err(TryLockError::Poisoned(p)) => p.into_inner(),
-        // in use (a voice message): it touches the clock again when done
-        Err(TryLockError::WouldBlock) => return,
+        // In use (a voice message): it's anything but idle. Wait a full period again rather
+        // than retrying until it's done (the clip touches the clock when it finishes too).
+        Err(TryLockError::WouldBlock) => {
+            *last = Some(Instant::now());
+            return;
+        }
     };
     *last = None;
     drop(last);

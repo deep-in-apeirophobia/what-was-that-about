@@ -28,7 +28,7 @@ const supported = () => typeof IntersectionObserver !== "undefined" && typeof Re
 /**
  * Which of `count` chunks inside the scroll container `scrollRef` to mount.
  * `pinned`: chunks that must stay mounted. `freeze`: keep every mounted chunk (e.g. while text
- * is selected, so the selection isn't cut). `layoutKey`: changes when every row's height may
+ * is selected, so the selection isn't cut). `all`: mount every chunk. `layoutKey`: changes when every row's height may
  * change (text size, filters), dropping the remembered heights. `fontScale`: text size / 16px,
  * for the first estimates.
  */
@@ -37,6 +37,7 @@ export function useChunkWindow(
   count: number,
   pinned: readonly number[],
   freeze: boolean,
+  all: boolean,
   layoutKey: string,
   fontScale: number,
 ): ChunkWindow {
@@ -160,13 +161,13 @@ export function useChunkWindow(
 
   const pinnedKey = pinned.join(",");
   const live = useMemo(() => {
-    if (!enabled) return new Set(Array.from({ length: count }, (_, i) => i));
+    if (!enabled || all) return new Set(Array.from({ length: count }, (_, i) => i));
     const s = new Set<number>();
     for (const k of near) if (k < count) s.add(k);
     for (const k of pinned) if (k >= 0 && k < count) s.add(k);
     return s;
     // `pinned` is compared by value (pinnedKey)
-  }, [enabled, near, count, pinnedKey]);
+  }, [enabled, all, near, count, pinnedKey]);
 
   const placeholderHeight = (k: number, rows: number) => {
     const known = heights.current.get(k);
