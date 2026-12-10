@@ -31,8 +31,14 @@ function sortSlides(slides: Slide[]): Slide[] {
   return [...slides].sort((a, b) => a.idx - b.idx);
 }
 
-/** Per recording: the number of the latest `load`. */
-const loadSeq: Record<string, number> = {};
+// Loads of a recording run concurrently and can finish out of order. Each gets a number when it
+// starts; a result is applied only if it's newer than what the store shows already (a newer load
+// that failed doesn't hide an older one that worked). A change applied from its own result makes
+// the loads already running stale: they may have read the data from before it.
+/** Per recording: the number of the latest load started. */
+const loadsStarted: Record<string, number> = {};
+/** Per recording: the number of the load (or the change) the store shows. */
+const loadsApplied: Record<string, number> = {};
 
 export const useSlides = create<SlidesState>((set, get) => ({
   tool: null,
@@ -57,11 +63,11 @@ export const useSlides = create<SlidesState>((set, get) => ({
   },
 
   load: async (id) => {
-    const seq = (loadSeq[id] ?? 0) + 1;
-    loadSeq[id] = seq;
+    const seq = (loadsStarted[id] ?? 0) + 1;
+    loadsStarted[id] = seq;
     const info = await attempt("Couldn't load the slides", () => api.getSlides(id));
-    // Loads run concurrently and can finish out of order: only the latest one counts.
-    if (!info || loadSeq[id] !== seq) return;
+    if (!info || seq <= (loadsApplied[id] ?? 0)) return;
+    loadsApplied[id] = seq;
     set((s) => ({
       info: { ...s.info, [id]: { ...info, slides: sortSlides(info.slides) } },
       // a scan that ended while the event was missed
@@ -93,6 +99,7 @@ export const useSlides = create<SlidesState>((set, get) => ({
   setHidden: async (slide, hidden) => {
     const updated = await attempt("Couldn't update the slide", () => api.setSlideHidden(slide.id, hidden));
     if (!updated) return;
+    loadsApplied[slide.recordingId] = loadsStarted[slide.recordingId] ?? 0;
     set((s) => {
       const info = s.info[slide.recordingId];
       if (!info) return s;

@@ -6,6 +6,7 @@ vi.mock("../lib/api", () => ({
     addNote: vi.fn(),
     updateNote: vi.fn(),
     deleteNote: vi.fn(),
+    getRecording: vi.fn(),
   },
 }));
 
@@ -13,7 +14,7 @@ const { api } = await import("../lib/api");
 const { useRecording } = await import("./recording");
 const { useToasts } = await import("./toasts");
 
-const mocked = api as unknown as Record<"addNote" | "updateNote" | "deleteNote", ReturnType<typeof vi.fn>>;
+const mocked = api as unknown as Record<"addNote" | "updateNote" | "deleteNote" | "getRecording", ReturnType<typeof vi.fn>>;
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -140,10 +141,34 @@ describe("release", () => {
     expect(useRecording.getState().id).toBeNull();
   });
 
+  it("keeps the text a failed save put back, for when the user returns", async () => {
+    mocked.addNote.mockRejectedValue(new Error("disk full"));
+    useRecording.getState().startNote({ start: 2, end: 4, anchorSegmentId: 0 });
+    await useRecording.getState().saveDraft("keep me", null);
+    useRecording.getState().release();
+    expect(useRecording.getState().id).toBe("r1");
+    expect(useRecording.getState().noteDraft).toMatchObject({ body: "keep me" });
+  });
+
   it("keeps it while a doc is being generated", () => {
     useRecording.setState({ pendingDoc: { requestId: "q", prompt: "summary" } });
     useRecording.getState().release();
     expect(useRecording.getState().id).toBe("r1");
     useRecording.setState({ pendingDoc: null });
+  });
+});
+
+describe("undoing a delete", () => {
+  it("saves the note again while the reopened recording is still loading", async () => {
+    mocked.deleteNote.mockResolvedValue(undefined);
+    await useRecording.getState().deleteNote("n1");
+    const undo = useToasts.getState().toasts.at(-1)?.action;
+    // left and came back: the same recording, its details not loaded yet
+    useRecording.setState({ detail: null });
+    mocked.addNote.mockResolvedValue({ ...base, id: "n9" });
+    mocked.getRecording.mockReturnValue(new Promise(() => {}));
+    undo!.onClick();
+    await vi.waitFor(() => expect(mocked.addNote).toHaveBeenCalledWith("r1", 10, 12, "first", null));
+    await vi.waitFor(() => expect(mocked.getRecording).toHaveBeenCalledWith("r1"));
   });
 });

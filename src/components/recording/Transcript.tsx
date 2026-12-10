@@ -550,17 +550,42 @@ export function Transcript() {
   useEffect(() => setSelAction(null), [segments]);
 
   // While text is selected in the transcript (also mid-drag, before there is a selection
-  // action), chunks stay mounted so the selection keeps all its text.
+  // action), chunks stay mounted, and so does every chunk between the selection's ends (a
+  // Shift+click after a scrollbar jump skips them), so the selection keeps all its text.
   const [selecting, setSelecting] = useState(false);
+  /** First and last chunk the selection covers. */
+  const [selChunks, setSelChunks] = useState<readonly [number, number] | null>(null);
   /** Every chunk mounted, for select all (until the selection goes). */
   const [mountAll, setMountAll] = useState(false);
+  const chunkCountRef = useRef(0);
   useEffect(() => {
+    const chunkAt = (n: Node) => {
+      const c = (n instanceof Element ? n : n.parentElement)?.closest<HTMLElement>("[data-chunk]");
+      return c ? Number(c.dataset.chunk) : null;
+    };
     const onChange = () => {
       const sel = window.getSelection();
       const content = contentRef.current;
-      const on = !!sel && !sel.isCollapsed && sel.rangeCount > 0 && !!content && sel.getRangeAt(0).intersectsNode(content);
+      const range = sel && !sel.isCollapsed && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      const on = !!range && !!content && range.intersectsNode(content);
       setSelecting(on);
-      if (!on) setMountAll(false);
+      if (!on) {
+        setMountAll(false);
+        setSelChunks(null);
+        return;
+      }
+      // An end outside the chunks (in a note around them, or outside the transcript) covers the
+      // chunks on its inner side, if any.
+      const chunks = content.querySelectorAll("[data-chunk]");
+      const first = chunks[0];
+      const last = chunks[chunks.length - 1];
+      const ahead = (n: Node, el: Node | undefined) => !!el && (n === el || !!(n.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+      const behind = (n: Node, el: Node | undefined) =>
+        !!el && (n === el || !!(n.compareDocumentPosition(el) & (Node.DOCUMENT_POSITION_PRECEDING | Node.DOCUMENT_POSITION_CONTAINED_BY)));
+      const lo = chunkAt(range.startContainer) ?? (ahead(range.startContainer, first) ? 0 : null);
+      const hi = chunkAt(range.endContainer) ?? (behind(range.endContainer, last) ? chunkCountRef.current - 1 : null);
+      const next = lo != null && hi != null && lo <= hi ? ([lo, hi] as const) : null;
+      setSelChunks((prev) => (prev && next && prev[0] === next[0] && prev[1] === next[1] ? prev : next));
     };
     // Select all would leave out the sentences that aren't mounted: mount them all first.
     const onKeyDown = (e: KeyboardEvent) => {
@@ -595,6 +620,7 @@ export function Transcript() {
     return i == null ? -1 : Math.floor(i / CHUNK);
   };
   const chunkCount = Math.ceil(segments.length / CHUNK);
+  chunkCountRef.current = chunkCount;
   const chunkRows = useMemo(() => {
     const rows = new Array<number>(Math.ceil(segments.length / CHUNK)).fill(0);
     segments.forEach((seg, i) => {
@@ -620,6 +646,7 @@ export function Transcript() {
       chunkOf(selAction?.ids[0]),
       chunkOf(selAction?.ids[selAction.ids.length - 1]),
       chunkOf(navId),
+      ...(selChunks ? Array.from({ length: selChunks[1] - selChunks[0] + 1 }, (_, j) => selChunks[0] + j) : []),
     ],
     !!selAction || selecting,
     mountAll,

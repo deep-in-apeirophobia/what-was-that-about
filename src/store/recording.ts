@@ -115,7 +115,8 @@ interface RecordingState {
   open: (id: string) => Promise<void>;
   close: () => void;
   /** The recording's page closed: let its data go, unless a note save or doc request is in flight
-   *  (coming back must find their state: a failed save restores the text, the doc its progress). */
+   *  or a note is being written (coming back must find their state: a failed save restores the
+   *  text, the doc its progress). */
   release: () => void;
   reload: () => Promise<void>;
   loadWaveform: () => Promise<void>;
@@ -228,7 +229,8 @@ export const useRecording = create<RecordingState>((set, get) => ({
   close: () => set({ id: null, detail: null, waveform: null }),
 
   release: () => {
-    if (noteWrites === 0 && !get().pendingDoc) get().close();
+    const { pendingDoc, noteDraft, noteEditor } = get();
+    if (noteWrites === 0 && !pendingDoc && !noteDraft && !noteEditor) get().close();
   },
 
   reload: async () => {
@@ -486,9 +488,14 @@ function mutateNotes(recordingId: string, fn: (notes: Note[]) => Note[]): void {
 /** Undo a delete: add the note again (it gets a new id). */
 async function restoreNote(note: Note): Promise<void> {
   const fields: NoteFields = { start: note.start, end: note.end, body: note.body, color: note.color };
-  if (useRecording.getState().id === note.recordingId) {
+  const { id, detail } = useRecording.getState();
+  if (id === note.recordingId && detail) {
     await useRecording.getState().addNote(fields);
     return;
   }
-  await attempt("Couldn't restore the note", () => api.addNote(note.recordingId, fields.start, fields.end, fields.body, fields.color));
+  const saved = await attempt("Couldn't restore the note", () =>
+    api.addNote(note.recordingId, fields.start, fields.end, fields.body, fields.color),
+  );
+  // its details were still loading (and may have been read before the note was back)
+  if (saved && useRecording.getState().id === note.recordingId) void useRecording.getState().reload();
 }
