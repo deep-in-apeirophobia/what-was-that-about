@@ -305,8 +305,9 @@ function SlideCard({ slide, active }: { slide: Slide; active: boolean }) {
   return (
     <div
       ref={ref}
+      // scroll margin: following the playhead stops a card clear of the sticky header
       className={clsx(
-        "group rounded-lg border p-2 transition-colors",
+        "group scroll-mt-14 rounded-lg border p-2 transition-colors",
         active ? "border-accent bg-accent-soft/40" : "border-line hover:border-line-strong",
         slide.hidden && "opacity-55",
       )}
@@ -415,7 +416,9 @@ export function SlidesTab() {
 
   return (
     <div>
-      <div className="flex items-center gap-1 border-b border-line px-3 py-2">
+      {/* stays in view while the slides scroll, so a missed slide can be added from anywhere in the list;
+          opaque, in the colour the see-through panel shows over the canvas */}
+      <div className="sticky top-0 z-10 flex items-center gap-1 border-b border-line bg-[color-mix(in_srgb,var(--surface)_60%,var(--canvas))] px-3 py-2">
         <span className="ps-1 text-[12px] text-muted">
           {pluralize(info.slides.length - hiddenCount, "slide")}, shown {pluralize(appearances, "time")}
         </span>
