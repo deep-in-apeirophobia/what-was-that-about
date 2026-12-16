@@ -10,6 +10,26 @@ interactive HTML docs generated from the transcript.
 Everything except the optional AI features works **offline**. Speech models are not bundled;
 the app downloads them on first use, or you can import files you downloaded yourself.
 
+**Documentation:** the [wiki](docs/README.md) has a [user guide](docs/README.md#user-guide)
+and [technical docs](docs/README.md#technical-docs) on how everything works inside, with diagrams.
+
+![A recording open in the app: transcript with the current sentence highlighted, AI overview on the right, waveform player at the bottom](docs/images/recording.png)
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Library of recordings with status, length and tags](docs/images/library.png) | ![Ask: a chat about a recording whose answer cites transcript segments](docs/images/ask.png) |
+| **Library.** Every recording, its status and topics. | **Ask.** Answers cite the moments they come from; click one to play it. |
+| ![Summary tab with the AI summary, action items, key points, chapters and topics](docs/images/overview.png) | ![An interactive timeline doc generated from a transcript; clicking a chapter plays it](docs/images/docs.png) |
+| **Analyze.** Summary, chapters, tags and action items. | **Docs.** Mind maps, timelines, quizzes and more, made from a transcript. |
+| ![Tasks page grouped by deadline](docs/images/tasks.png) | ![Search palette with hits from several recordings](docs/images/search.png) |
+| **Tasks.** To-dos picked out of your recordings, grouped by deadline. | **Search.** Across every transcript and note. |
+| ![Speech models ranked by accuracy and speed on this computer](docs/images/models.png) | ![Export dialog with options and a live preview](docs/images/export.png) |
+| **Models.** Ranked for your language and your computer. | **Export.** PDF, Word, Markdown, subtitles and more, with a live preview. |
+| ![A Persian lecture transcript shown right to left](docs/images/rtl.png) | ![The recording view in the dark theme](docs/images/dark.png) |
+| **Right-to-left** transcripts for Persian and Arabic. | **Dark theme.** |
+
 ## Speech models
 
 Pick the language you transcribe in (**Models**, **Settings** or the first-run screen; English
@@ -99,8 +119,14 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
   ("Copy link to this moment"). Notes appear inline, in a Notes tab, as waveform pins, on a
   library-wide Notes page, in search, in exports, and as context for AI answers. They are
   anchored by time, so they survive re-transcription.
+- Speakers: a small on-device speaker model labels who spoke when. Rename, merge or split
+  speakers, show or play only one of them, and let the app recognize a remembered voice in
+  other recordings ([details](docs/user-guide/transcripts-and-player.md#speakers)).
+- Slides: find the slides shown in a video (or an Adobe Connect screen share) with ffmpeg,
+  each with every time it was on screen, and export them as a PDF, images or Markdown with
+  what was said next to each one ([details](docs/user-guide/slides.md)).
 - Export as PDF, Word, Markdown, plain text, CSV, JSON or SRT/WebVTT subtitles, with a live
-  preview. Choose whether timestamps, speaker names, the AI summary and your notes go in.
+  preview. Choose whether timestamps, speaker names, the AI summary, your notes and slides go in.
   PDFs embed the Vazirmatn font (OFL, `assets/fonts/`), so Persian text prints correctly.
 
 ### Adobe Connect recordings
@@ -117,7 +143,7 @@ Three ways to bring in a Connect meeting:
 The archive holds one Flash video (FLV) file per stream; the app reads `mainstream.xml` for
 when each speaker's stream started, decodes the voice streams (Speex, Nellymoser, AAC, MP3)
 and mixes them onto one timeline, so transcript timestamps follow the meeting. Screen-share
-video is ignored.
+video isn't used for the transcript, but it can be scanned for slides.
 
 ### AI features (optional, OpenRouter)
 
@@ -179,7 +205,8 @@ A one-hour recording is roughly 40k tokens, a fraction of a cent with these mode
   related sections.
 
 Only what a feature needs is sent to OpenRouter, and only when you use it: transcript text,
-your notes and chat, plus images and voice messages you attach to a question. Voice messages
+your notes and chat, plus images and voice messages you attach to a question, and (for
+recordings with semantic search on) the text you search for, to match it by meaning. Voice messages
 go to OpenRouter only when the chosen model accepts audio (otherwise they're transcribed on
 your computer). Your recordings' audio never leaves your computer.
 
@@ -190,7 +217,7 @@ are on by default and can be turned off in **Settings → Privacy** (or on the f
 
 - **Sent:** a random install id, app version and build number, OS, CPU/RAM/GPU model, app
   opens, the transcription language, which speech and AI models are used, file formats,
-  recording lengths (bucketed), transcription speed, AI request latency/token counts/cost, and
+  recording lengths (rounded to the second, plus a bucket), transcription speed, AI request latency/token counts/cost, and
   counts (searches, notes, tasks and their kinds, exports, images and voice messages attached
   to questions). Once per
   app version, a hardware profile: a CPU benchmark score, GPU memory and how fast each speech
@@ -343,7 +370,7 @@ src                  React 19 + TypeScript UI (Vite, Tailwind, wavesurfer.js, zu
 ```
 
 Some implementation notes:
-- Whisper runs on VAD-aligned chunks of up to ~28 s. whisper.cpp's built-in VAD doesn't remap
+- Whisper runs on VAD-aligned chunks of up to ~20 s. whisper.cpp's built-in VAD doesn't remap
   token timestamps, so this keeps word timings exact.
 - On Linux, whisper.cpp is compiled with `-D_GLIBCXX_USE_CXX11_ABI=0` to match sherpa-onnx's
   prebuilt libraries (see `.cargo/config.toml`). On Windows everything uses the static CRT, and
