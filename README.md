@@ -207,9 +207,10 @@ A one-hour recording is roughly 40k tokens, a fraction of a cent with these mode
   related sections.
 
 Only what a feature needs is sent to OpenRouter, and only when you use it: transcript text,
-your notes and chat, plus images and voice messages you attach to a question. Voice messages
-go to OpenRouter only when the chosen model accepts audio (otherwise they're transcribed on
-your computer). Your recordings' audio never leaves your computer.
+your notes and chat, plus images and audio you attach to a question, and (where semantic search
+is on) the words you search for. Voice messages and attached audio go to OpenRouter only when the
+chosen model accepts audio (otherwise they're transcribed on your computer). The audio of the
+recordings in your library never leaves your computer.
 
 ## Privacy and telemetry
 
@@ -218,7 +219,7 @@ are on by default and can be turned off in **Settings → Privacy** (or on the f
 
 - **Sent:** a random install id, app version and build number, OS, CPU/RAM/GPU model, app
   opens, the transcription language, which speech and AI models are used, file formats,
-  recording lengths (bucketed), transcription speed, AI request latency/token counts/cost, and
+  recording lengths (in seconds, and bucketed), transcription speed, AI request latency/token counts/cost, and
   counts (searches, notes, tasks and their kinds, exports, images and voice messages attached
   to questions). Once per
   app version, a hardware profile: a CPU benchmark score, GPU memory and how fast each speech

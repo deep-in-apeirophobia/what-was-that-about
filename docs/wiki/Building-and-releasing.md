@@ -7,7 +7,7 @@ You need Rust, Node 22 with pnpm, CMake and a C/C++ toolchain. `rust-toolchain.t
 | System | Also needed |
 |---|---|
 | Windows | Visual Studio 2022 Build Tools (C++), the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) with `VULKAN_SDK` set, and LLVM/Clang. Clone into a short path such as `C:\src\wwta`, because the whisper.cpp build goes over Windows' 260-character limit otherwise. |
-| Linux | `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev libssl-dev clang libclang-dev`, plus `libvulkan-dev` and `glslc` or the Vulkan SDK |
+| Linux | `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev libssl-dev clang libclang-dev`, plus the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or `libvulkan-dev` and `glslc` from a recent distribution. Ubuntu 22.04's are too old |
 | macOS | The Xcode command line tools |
 | NixOS | Nothing. `nix develop` gives you a shell with everything. Run the app from inside it too. |
 

@@ -20,20 +20,22 @@ flowchart LR
 | OpenRouter | You use an AI feature | See below | Don't add a key |
 | GitHub | 20 seconds after launch, then every 6 hours | A normal download request, nothing about you or your library | **Settings → Update automatically** |
 | PostHog | During use | Anonymous usage counts | **Settings → Share anonymous usage statistics** |
-| Sentry | After a crash or an unexpected error | The error, with paths and tokens removed | **Settings → Send crash reports** |
+| Sentry | After a crash or an unexpected error | The error. Tokens and paths in common places, such as your home folder, are removed, but part of an unusual path can remain | **Settings → Send crash reports** |
 | Your Adobe Connect server | You import a recording by link | The link you pasted | Import the ZIP instead |
 
 Builds you compile yourself send nothing to PostHog or Sentry unless you add keys at build time. They don't update themselves either.
 
 ## What OpenRouter gets
 
-The transcript text a feature needs, your notes and chat, and any images you attach to a question. A voice message is sent only if the model you chose accepts audio. Otherwise the app transcribes it on your computer and sends the text. The audio of your recordings is never sent.
+The transcript text a feature needs, your notes and chat, and any images you attach to a question. If you enabled [semantic search](Search-and-topics.md#search-by-meaning), the words you search for are sent too.
+
+The audio of the recordings in your library is never sent. Sound you add to a question yourself, as a voice message or an attached audio file, is sent if the model you chose accepts audio. Otherwise the app transcribes it on your computer and sends the text. Clips over five minutes are also transcribed here, as long as a speech model is installed.
 
 OpenRouter passes the request to the company that runs the model. Their privacy terms apply to it.
 
 ## What the statistics contain
 
-Included: a random install id, the app version, your operating system, CPU, memory and graphics card, which models and languages you use, file formats, recording lengths, speeds, AI response times and costs, and counts of things like searches, notes and exports.
+Included: a random install id, the app version, your operating system, CPU, memory and graphics card, which models and languages you use, file formats, recording lengths in seconds, speeds, AI response times and costs, and counts of things like searches, notes and exports.
 
 Never included: audio, transcripts, notes, tasks, chats, attachments, generated docs, titles, file names, search text or API keys.
 

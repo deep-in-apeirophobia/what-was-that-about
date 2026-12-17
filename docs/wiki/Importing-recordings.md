@@ -10,6 +10,8 @@ The app reads mp3, m4a, aac, wav, flac, ogg, opus, webm, mp4, mkv, mov and flv. 
 
 By default the app copies each file into its library, so the recording keeps working if you move or delete the original. Turn off **Settings → Library → Copy imported files into the library** to save the disk space. Deleting a recording in the app never deletes the original file.
 
+Adobe Connect archives and flv files are the exception. The app keeps only their sound, so keep the original if you may want to [find slides](Slides.md) in it later.
+
 Several files can wait in line. The app prepares two at a time and transcribes one at a time.
 
 ## Adobe Connect meetings

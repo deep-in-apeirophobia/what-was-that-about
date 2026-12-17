@@ -1,6 +1,6 @@
 # What Was That About
 
-A desktop app for Windows, Linux and macOS that turns recordings into text you can read, search and ask questions about. Speech recognition runs on your own computer. Only the optional AI features use the network.
+A desktop app for Windows, Linux and macOS that turns recordings into text you can read, search and ask questions about. Speech recognition runs on your own computer. The AI features are optional and use the network. The app also downloads speech models, checks for updates and sends anonymous statistics and crash reports, which you can turn off. [Privacy](Privacy.md) lists all of it.
 
 ![A recording open in the app: the transcript on the left, an AI answer with clickable timestamps on the right, the waveform below](images/recording-light.png)
 

@@ -47,7 +47,9 @@ Every line the model sees starts with its sentence number, such as `[34]`. The m
 
 ### Limiting a question to some speakers
 
-If you choose one person, the tools return only that person's sentences. The others are never sent. Summaries and docs are left out as well, since they mix everyone's words.
+If you choose one person, the tools return only that person's sentences. The tools never send the others. Summaries and docs are left out as well, since they mix everyone's words.
+
+The limit doesn't reach back into the conversation. Earlier questions and answers are still sent, and they may quote other people. Start a new conversation if that matters.
 
 ## Staying inside the model's memory
 

@@ -31,7 +31,7 @@ Ask a question about one recording in its **Ask AI** tab, or about all of them o
 Answers link to the sentences they come from. Click a time to hear it. That's the quickest way to check an answer, and worth doing for anything that matters, because AI models make mistakes.
 
 - Keep as many conversations as you like and switch between them above the chat.
-- Attach images, or record a voice message with the microphone button. If the model can't take the file, the app turns it into text first. Voice messages are transcribed on your computer, and images are described by a small OpenAI model on OpenRouter.
+- Attach images, or record a voice message with the microphone button. If the model accepts audio, a voice message of up to five minutes is sent to it as sound. Otherwise the app transcribes it on your computer and sends the text. If the model can't take images, a small OpenAI model on OpenRouter describes them.
 - Choose **All speakers** below the conversation to limit the question to what certain people said.
 
 ## Docs
@@ -46,4 +46,4 @@ Items in a doc can jump to the moment they come from, and some follow along whil
 
 ## What gets sent
 
-Transcript text, your notes and chat, and the images or voice messages you attach. The app sends them when you use one of these features, and after each transcription if you turned on **Analyze automatically**. The audio of your recordings is never sent. [Privacy](Privacy.md) has the full list, and [How the AI features work](How-the-AI-features-work.md) explains how the app decides what to send.
+Transcript text, your notes and chat, and the images or voice messages you attach. The app sends them when you use one of these features, and after each transcription if you turned on **Analyze automatically**. The audio of the recordings in your library is never sent. An audio file you attach to a question is treated like a voice message. [Privacy](Privacy.md) has the full list, and [How the AI features work](How-the-AI-features-work.md) explains how the app decides what to send.
