@@ -1,0 +1,47 @@
+# What Was That About
+
+A desktop app for Windows, Linux and macOS that turns recordings into text you can read, search and ask questions about. Speech recognition runs on your own computer. Only the optional AI features use the network.
+
+![A recording open in the app: the transcript on the left, an AI answer with clickable timestamps on the right, the waveform below](images/recording-light.png)
+
+## Use the app
+
+| Page | What it covers |
+|---|---|
+| [Getting started](Getting-started.md) | Install, pick a speech model, transcribe your first recording |
+| [Speech models](Speech-models.md) | Which model to use for your language, installing without internet |
+| [Importing recordings](Importing-recordings.md) | File formats and Adobe Connect meetings |
+| [Reading and playback](Reading-and-playback.md) | The transcript, the player, correcting text |
+| [Speakers](Speakers.md) | Who said what, naming people, saved voices |
+| [Notes and tasks](Notes-and-tasks.md) | Notes on a moment, and a to-do list across recordings |
+| [Search and topics](Search-and-topics.md) | Finding a moment in any recording |
+| [AI features](AI-features.md) | Summaries, transcript fixes, Ask and Docs |
+| [Slides](Slides.md) | Getting the slides out of a video |
+| [Exporting](Exporting.md) | PDF, Word, Markdown, subtitles and data formats |
+| [Settings](Settings.md) | Every setting and its default |
+| [Keyboard shortcuts](Keyboard-shortcuts.md) | All of them on one page |
+| [Privacy](Privacy.md) | What leaves your computer, and when |
+| [Troubleshooting](Troubleshooting.md) | Fixes for common problems |
+
+## How it works inside
+
+The technical docs explain each part of the app with a diagram, in plain language first and in detail after. You don't need to know Rust or machine learning to follow the first half of each page.
+
+Start with [How it works](How-it-works.md). It follows one recording from file to answer and links to the rest:
+
+| Page | The question it answers |
+|---|---|
+| [Audio decoding](How-audio-decoding-works.md) | How does any file become sound a model can read? |
+| [Transcription](How-transcription-works.md) | How does sound become timed sentences? |
+| [Choosing a model](How-model-selection-works.md) | How does the app know what runs well on my computer? |
+| [Speaker detection](How-speaker-detection-works.md) | How does it tell voices apart? |
+| [Storage](How-storage-works.md) | Where does everything live on disk? |
+| [Search](How-search-works.md) | How does it find words, and meanings? |
+| [AI features](How-the-AI-features-work.md) | What exactly is sent to the AI model? |
+| [Interactive docs](How-interactive-docs-work.md) | How can AI-written pages run safely inside the app? |
+| [Slide detection](How-slide-detection-works.md) | How are slides found in a video? |
+| [The app shell](How-the-app-shell-works.md) | How do the interface and the engine talk to each other? |
+| [Updates](How-updates-work.md) | How can a 110 MB app update with a small download? |
+| [Building and releasing](Building-and-releasing.md) | How do I build it, test it and ship it? |
+
+The screenshots in this wiki show the app's interface with a made-up demo library.

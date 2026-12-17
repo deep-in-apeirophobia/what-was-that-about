@@ -1,0 +1,52 @@
+# Privacy
+
+Your recordings stay on your computer. This page lists everything the app does send, and when.
+
+```mermaid
+flowchart LR
+    subgraph pc["On your computer"]
+        audio["Recordings"] -->|"speech model, offline"| text["Transcripts, notes, chats"]
+    end
+    text -->|"only when you use<br/>an AI feature"| or["OpenRouter"]
+    app["The app itself"] -->|"asks for speech models"| hf["Hugging Face"]
+    app -->|"asks for updates"| gh["GitHub"]
+    app -->|"anonymous counts"| ph["PostHog"]
+    app -->|"crash reports"| se["Sentry"]
+```
+
+| Service | When | What it gets | Turn it off |
+|---|---|---|---|
+| Hugging Face | You install a speech model | A normal download request | Install the files [by hand](Speech-models.md#installing-without-internet) |
+| OpenRouter | You use an AI feature | See below | Don't add a key |
+| GitHub | 20 seconds after launch, then every 6 hours | A normal download request, nothing about you or your library | **Settings → Update automatically** |
+| PostHog | During use | Anonymous usage counts | **Settings → Share anonymous usage statistics** |
+| Sentry | After a crash or an unexpected error | The error, with paths and tokens removed | **Settings → Send crash reports** |
+| Your Adobe Connect server | You import a recording by link | The link you pasted | Import the ZIP instead |
+
+Builds you compile yourself send nothing to PostHog or Sentry unless you add keys at build time. They don't update themselves either.
+
+## What OpenRouter gets
+
+The transcript text a feature needs, your notes and chat, and any images you attach to a question. A voice message is sent only if the model you chose accepts audio. Otherwise the app transcribes it on your computer and sends the text. The audio of your recordings is never sent.
+
+OpenRouter passes the request to the company that runs the model. Their privacy terms apply to it.
+
+## What the statistics contain
+
+Included: a random install id, the app version, your operating system, CPU, memory and graphics card, which models and languages you use, file formats, recording lengths, speeds, AI response times and costs, and counts of things like searches, notes and exports.
+
+Never included: audio, transcripts, notes, tasks, chats, attachments, generated docs, titles, file names, search text or API keys.
+
+Events wait in a file while you are offline. Turning statistics off deletes that file.
+
+## Where your data is
+
+Everything is in one folder:
+
+| System | Folder |
+|---|---|
+| Windows | `%APPDATA%\com.whatwasthatabout.desktop` |
+| Linux | `~/.local/share/com.whatwasthatabout.desktop` |
+| macOS | `~/Library/Application Support/com.whatwasthatabout.desktop` |
+
+It isn't encrypted, and the OpenRouter key is in `settings.json` as plain text. On Linux and macOS only your user account can read that file. To back up your library, close the app and copy the folder. [How storage works](How-storage-works.md) describes what's inside.

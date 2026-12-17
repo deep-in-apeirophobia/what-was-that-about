@@ -1,0 +1,51 @@
+# Troubleshooting
+
+## Transcription
+
+**It says no installed model handles my language.** Install one from **Settings → Speech models**, or pick the right language at the top of that page. The app doesn't fall back to a model for another language, because the result would be nonsense.
+
+**It's slow.** Look at the speed on the model's card. Whisper models need a graphics card. Without one, choose a CPU model such as Parakeet or Shenava. If you do have a graphics card, check that **Use GPU** is on.
+
+**The first Whisper run seems stuck.** On NVIDIA cards the driver compiles shaders once, which can take a couple of minutes. Later runs start quickly.
+
+**Whisper uses the wrong graphics card.** On computers with two, the app picks the separate card with the most memory. The recording's progress message shows which device it uses.
+
+**Whisper runs on the CPU although I have a graphics card.** The card has too little memory for that model. It needs about 1.5 times the size of the model file, plus some headroom for the desktop. Whisper large-v3 turbo is smaller than large-v3.
+
+**Whisper models don't work on Windows.** They need a graphics driver with Vulkan, which current NVIDIA, AMD and Intel drivers include. Update your driver, or use a CPU model.
+
+**"No speech was detected".** The file is silent or very quiet. Play it in the app to check.
+
+## Playback
+
+**A file doesn't play on Linux.** Install `gst-plugins-good` and `gst-libav`, or use the AppImage, which includes them.
+
+**A recording stopped playing after I moved the file.** It wasn't copied into the library. Put the file back, or import it again with **Copy imported files into the library** turned on. The Slides tab can be pointed to a moved video.
+
+## AI features
+
+**"No OpenRouter API key".** Add one in Settings. Use **Test** to check it.
+
+**An answer is wrong.** Click its citations and listen. If the transcript itself is wrong there, fix the sentence and ask again. A model with more reasoning effort can also help.
+
+**A doc comes out empty or broken.** Try again, or choose a stronger model. Very small models have trouble with long tasks.
+
+## Updates and installing
+
+**Windows warns about the installer.** The installers aren't code-signed yet. Choose **More info → Run anyway**.
+
+**macOS says the app is damaged or can't be opened.** Right-click it and choose **Open**, or run the `xattr` command in [Getting started](Getting-started.md#1-install-the-app).
+
+**The app offers a download instead of updating itself.** That's normal for `.msi` installs on Windows and for larger updates on macOS. Download the new installer and run it.
+
+**The app doesn't start after an update.** Start it a few more times. After three failed starts it goes back to the version that worked. If nothing happens at all, reinstall it. Your library isn't touched.
+
+## Log files
+
+| System | Folder |
+|---|---|
+| Windows | `%LOCALAPPDATA%\com.whatwasthatabout.desktop\logs` |
+| Linux | `~/.local/share/com.whatwasthatabout.desktop/logs` |
+| macOS | `~/Library/Logs/com.whatwasthatabout.desktop` |
+
+Found a bug? [Open an issue](https://github.com/deep-in-apeirophobia/what-was-that-about/issues) with what you did, what happened, and the end of the log file. Read the log before you post it, since it can contain file paths.

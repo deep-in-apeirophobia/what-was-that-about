@@ -10,6 +10,30 @@ interactive HTML docs generated from the transcript.
 Everything except the optional AI features works **offline**. Speech models are not bundled;
 the app downloads them on first use, or you can import files you downloaded yourself.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/wiki/images/recording-dark.png">
+  <img alt="A recording open in the app: the transcript on the left, an AI answer with clickable timestamps on the right, the waveform below" src="docs/wiki/images/recording-light.png">
+</picture>
+
+**[Download](https://github.com/deep-in-apeirophobia/what-was-that-about/releases)** ·
+**[User guide](docs/wiki/Home.md)** · **[How it works](docs/wiki/How-it-works.md)** ·
+**[Build from source](#build-from-source)**
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Summary tab with action items](docs/wiki/images/summary.png) | ![Speaker list with three named people](docs/wiki/images/speakers.png) |
+| **Summary, chapters and action items** from the AI model you choose | **Who said what**, worked out on your computer |
+| ![Ask page with an answer citing recordings](docs/wiki/images/ask-library.png) | ![Search results for a word](docs/wiki/images/search.png) |
+| **Ask your whole library**, with links to the exact moments | **Search** transcripts, notes and topics |
+| ![Slides found in a video](docs/wiki/images/slides.png) | ![Export window with a PDF preview](docs/wiki/images/export.png) |
+| **Slides** found in a video, with the times they were shown | **Export** to PDF, Word, Markdown, subtitles and more |
+| ![Tasks page](docs/wiki/images/tasks.png) | ![Speech models page](docs/wiki/images/models.png) |
+| **Tasks** from all recordings in one list | **Speech models** ranked for your language and computer |
+
+The screenshots show a made-up demo library.
+
 ## Speech models
 
 Pick the language you transcribe in (**Models**, **Settings** or the first-run screen; English
@@ -99,6 +123,10 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
   ("Copy link to this moment"). Notes appear inline, in a Notes tab, as waveform pins, on a
   library-wide Notes page, in search, in exports, and as context for AI answers. They are
   anchored by time, so they survive re-transcription.
+- Speaker detection on your computer: see who says what, name people, and have the app recognize
+  saved voices in other recordings.
+- Slides from videos: find the slides shown in a recording (needs ffmpeg), jump to when each was
+  on screen, and export them.
 - Export as PDF, Word, Markdown, plain text, CSV, JSON or SRT/WebVTT subtitles, with a live
   preview. Choose whether timestamps, speaker names, the AI summary and your notes go in.
   PDFs embed the Vazirmatn font (OFL, `assets/fonts/`), so Persian text prints correctly.
@@ -136,7 +164,7 @@ A one-hour recording is roughly 40k tokens, a fraction of a cent with these mode
   Relative deadlines ("by Friday", "in two weeks") are counted from the day the recording was
   added to the library; ones that depend on an unknown schedule ("next session") keep the
   words without a date. Add items to the library-wide **Tasks** page from the recording's
-  Overview, one at a time or all at once, or turn on **Settings → Add action items to Tasks**
+  Summary, one at a time or all at once, or turn on **Settings → Add action items to Tasks**
   to add them after every analysis. On the Tasks page, tasks are grouped by deadline (overdue,
   today, next 7 days, later, none) and can be ticked off, edited, rescheduled, filtered by kind
   or text, or written by hand; each one links back to where it was said. Tasks stay when their
@@ -329,9 +357,13 @@ numbers, so keep `ci.yml`'s name.
 
 ## Architecture
 
+[How it works](docs/wiki/How-it-works.md) explains each part in plain language with diagrams. In
+short:
+
 ```
 crates/wwta-core     audio decode/resample (Symphonia), Silero VAD + engines (sherpa-onnx, whisper.cpp),
                      safetensors→GGML converter, model catalog/downloads, SQLite library, search,
+                     speaker detection, slide detection,
                      OpenRouter client, the Ask/Docs agent (tools, context compaction, doc guides),
                      exports
 crates/wwta-cli      headless CLI (also the CI smoke test)
@@ -343,7 +375,7 @@ src                  React 19 + TypeScript UI (Vite, Tailwind, wavesurfer.js, zu
 ```
 
 Some implementation notes:
-- Whisper runs on VAD-aligned chunks of up to ~28 s. whisper.cpp's built-in VAD doesn't remap
+- Whisper runs on VAD-aligned chunks of up to ~20 s. whisper.cpp's built-in VAD doesn't remap
   token timestamps, so this keeps word timings exact.
 - On Linux, whisper.cpp is compiled with `-D_GLIBCXX_USE_CXX11_ABI=0` to match sherpa-onnx's
   prebuilt libraries (see `.cargo/config.toml`). On Windows everything uses the static CRT, and
