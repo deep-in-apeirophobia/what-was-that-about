@@ -123,12 +123,14 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
   ("Copy link to this moment"). Notes appear inline, in a Notes tab, as waveform pins, on a
   library-wide Notes page, in search, in exports, and as context for AI answers. They are
   anchored by time, so they survive re-transcription.
-- Speaker detection on your computer: see who says what, name people, and have the app recognize
-  saved voices in other recordings.
-- Slides from videos: find the slides shown in a recording (needs ffmpeg), jump to when each was
-  on screen, and export them.
+- Speakers: a small on-device speaker model labels who spoke when. Rename, merge or split
+  speakers, show or play only one of them, and let the app recognize a remembered voice in
+  other recordings ([details](docs/wiki/Speakers.md)).
+- Slides: find the slides shown in a video (or an Adobe Connect screen share) with ffmpeg,
+  each with every time it was on screen, and export them as a PDF, images or Markdown with
+  what was said next to each one ([details](docs/wiki/Slides.md)).
 - Export as PDF, Word, Markdown, plain text, CSV, JSON or SRT/WebVTT subtitles, with a live
-  preview. Choose whether timestamps, speaker names, the AI summary and your notes go in.
+  preview. Choose whether timestamps, speaker names, the AI summary, your notes and slides go in.
   PDFs embed the Vazirmatn font (OFL, `assets/fonts/`), so Persian text prints correctly.
 
 ### Adobe Connect recordings
@@ -145,7 +147,7 @@ Three ways to bring in a Connect meeting:
 The archive holds one Flash video (FLV) file per stream; the app reads `mainstream.xml` for
 when each speaker's stream started, decodes the voice streams (Speex, Nellymoser, AAC, MP3)
 and mixes them onto one timeline, so transcript timestamps follow the meeting. Screen-share
-video is ignored.
+video isn't used for the transcript, but it can be scanned for slides.
 
 ### AI features (optional, OpenRouter)
 
@@ -358,8 +360,8 @@ numbers, so keep `ci.yml`'s name.
 
 ## Architecture
 
-[How it works](docs/wiki/How-it-works.md) explains each part in plain language with diagrams. In
-short:
+[How it works](docs/wiki/How-it-works.md) explains each part in plain language with diagrams, and
+the [developer reference](docs/wiki/Home.md#developer-reference) has every detail. In short:
 
 ```
 crates/wwta-core     audio decode/resample (Symphonia), Silero VAD + engines (sherpa-onnx, whisper.cpp),

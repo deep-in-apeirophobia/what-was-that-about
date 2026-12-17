@@ -123,3 +123,7 @@ Set `WWTA_OPENROUTER_BASE` to the address of a server that speaks OpenRouter's p
 | [`llm.rs`](../../crates/wwta-core/src/llm.rs) | Talking to OpenRouter, prompts, reading the replies |
 | [`context.rs`](../../crates/wwta-core/src/context.rs) | Estimating tokens, splitting long transcripts |
 | [`ai.rs`](../../src-tauri/src/ai.rs) | Ties it to the library and the interface |
+
+## Every detail
+
+The developer reference goes deeper: [AI and agent](AI-and-agent-reference.md).

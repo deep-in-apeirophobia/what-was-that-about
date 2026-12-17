@@ -44,4 +44,24 @@ Start with [How it works](How-it-works.md). It follows one recording from file t
 | [Updates](How-updates-work.md) | How can a 110 MB app update with a small download? |
 | [Building and releasing](Building-and-releasing.md) | How do I build it, test it and ship it? |
 
+## Developer reference
+
+For people who change the code. These pages go through the same parts in full, with the constants, data structures and file names.
+
+| Page | What it covers |
+|---|---|
+| [Architecture](Architecture-reference.md) | Processes, crates, every command and event, the data folder. Start here |
+| [Frontend](Frontend-reference.md) | Views, stores, the browser mock, the player, drawing long transcripts |
+| [Data and search](Data-and-search-reference.md) | Tables, notes and tasks, text normalization, embeddings |
+| [Transcription pipeline](Transcription-pipeline-reference.md) | Decoding, VAD settings, windows, both engines, word times, the queue |
+| [Models and hardware](Models-and-hardware-reference.md) | The catalog, downloads, speed estimates, the recommendation rule |
+| [Speakers](Speakers-reference.md) | Voice windows, clustering, remembered voices |
+| [Adobe Connect](Adobe-Connect-reference.md) | The archive, Flash codecs, one timeline |
+| [AI and agent](AI-and-agent-reference.md) | The agent loop, its tools, context limits, attachments |
+| [Docs sandbox](Docs-sandbox-reference.md) | The frame, its security policy and the `window.WWTA` bridge |
+| [Slides and exports](Slides-and-exports-reference.md) | The slide algorithm step by step, and each export format |
+| [Updates and releases](Updates-and-releases-reference.md) | The manifest, deltas, rollback, publishing |
+| [Telemetry](Telemetry-reference.md) | Every event and its properties, and how reports are scrubbed |
+| [Development](Development-reference.md) | Running, testing, the CLI, CI, a map of the repository |
+
 The screenshots in this wiki show the app's interface with a made-up demo library.

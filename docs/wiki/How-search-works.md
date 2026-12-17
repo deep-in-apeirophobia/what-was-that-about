@@ -49,3 +49,7 @@ Without one, it compares words. A word that is rare in your library counts more 
 | [`search.rs`](../../crates/wwta-core/src/search.rs) | All four searches, merging and related moments |
 | [`text.rs`](../../crates/wwta-core/src/text.rs) | `normalize_for_search` and highlights |
 | [`ai.rs`](../../src-tauri/src/ai.rs) | `index_embeddings` and `semantic_search` |
+
+## Every detail
+
+The developer reference goes deeper: [Data and search](Data-and-search-reference.md).

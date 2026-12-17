@@ -103,3 +103,7 @@ Telemetry is optional. `.env.example` lists the variables. Without them the buil
 The pages are in [`docs/wiki`](https://github.com/deep-in-apeirophobia/what-was-that-about/tree/main/docs/wiki) in the main repository, so a pull request can change the code and its documentation together. A workflow copies them to the GitHub wiki after a push to `main`. Edits made on the wiki itself are overwritten.
 
 Link to other pages by file name, such as `How-search-works.md`, and to code with a relative path, such as `../../crates/wwta-core/src/search.rs`. Both work when you read the pages in the repository, and the workflow rewrites them for the wiki. New pages also need a line in `_Sidebar.md`.
+
+## Every detail
+
+The developer reference goes deeper: [Development](Development-reference.md) and [Updates and releases](Updates-and-releases-reference.md).

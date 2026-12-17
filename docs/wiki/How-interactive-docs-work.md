@@ -73,3 +73,7 @@ The transcript is added when you open the page and isn't stored inside it. A doc
 | [`docproto.rs`](../../src-tauri/src/docproto.rs) | Serving pages with the policy and the bridge |
 | [`docBridge.ts`](../../src/lib/docBridge.ts) | Checking messages from a page |
 | [`DocViewer.tsx`](../../src/components/recording/DocViewer.tsx) | The frame |
+
+## Every detail
+
+The developer reference goes deeper: [Docs sandbox](Docs-sandbox-reference.md).

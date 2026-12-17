@@ -87,3 +87,7 @@ Loading a large model takes seconds and up to a few gigabytes of memory. The app
 | [`asr/sherpa.rs`](../../crates/wwta-core/src/asr/sherpa.rs), [`asr/whisper.rs`](../../crates/wwta-core/src/asr/whisper.rs) | The two engines |
 | [`text.rs`](../../crates/wwta-core/src/text.rs) | Sentences, Persian digits, style prompts |
 | [`worker.rs`](../../src-tauri/src/worker.rs) | The queue and the loaded model |
+
+## Every detail
+
+The developer reference goes deeper: [Transcription pipeline](Transcription-pipeline-reference.md).

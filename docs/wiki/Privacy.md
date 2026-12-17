@@ -39,7 +39,7 @@ Included: a random install id, the app version, your operating system, CPU, memo
 
 Never included: audio, transcripts, notes, tasks, chats, attachments, generated docs, titles, file names, search text or API keys.
 
-Events wait in a file while you are offline. Turning statistics off deletes that file.
+Events wait in a file while you are offline. Turning statistics off deletes that file. The [telemetry reference](Telemetry-reference.md) lists every event.
 
 ## Where your data is
 

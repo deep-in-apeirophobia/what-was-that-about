@@ -48,3 +48,7 @@ This is the only part that can use the network, and only if you ask for it or ru
 | [`speakers.rs`](../../crates/wwta-core/src/speakers.rs) | Cutting, grouping, tidying, labels and saved voices, with all the limits as constants at the top |
 | [`asr/speaker.rs`](../../crates/wwta-core/src/asr/speaker.rs) | Running the voice model |
 | [`worker.rs`](../../src-tauri/src/worker.rs) | `detect_speakers`, which ties it together |
+
+## Every detail
+
+The developer reference goes deeper: [Speakers](Speakers-reference.md).

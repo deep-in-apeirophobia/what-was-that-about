@@ -75,3 +75,7 @@ Taraneh is published in a research format. Converting it normally takes Python s
 | [`hardware.rs`](../../crates/wwta-core/src/hardware.rs) | The benchmark and the estimates |
 | [`ggml.rs`](../../crates/wwta-core/src/ggml.rs) | The Taraneh converter |
 | [`modelRanking.ts`](../../src/lib/modelRanking.ts) | The same ranking for the interface |
+
+## Every detail
+
+The developer reference goes deeper: [Models and hardware](Models-and-hardware-reference.md).

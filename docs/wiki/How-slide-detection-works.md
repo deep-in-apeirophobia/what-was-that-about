@@ -56,3 +56,7 @@ ffmpeg runs as a separate program. The app looks for it on the system path, in t
 | [`slides/store.rs`](../../crates/wwta-core/src/slides/store.rs) | Slides in the database |
 | [`slides/export.rs`](../../crates/wwta-core/src/slides/export.rs), [`slides/pdf.rs`](../../crates/wwta-core/src/slides/pdf.rs) | Exports |
 | [`slides.rs`](../../src-tauri/src/slides.rs) | Background scans and their progress |
+
+## Every detail
+
+The developer reference goes deeper: [Slides and exports](Slides-and-exports-reference.md).

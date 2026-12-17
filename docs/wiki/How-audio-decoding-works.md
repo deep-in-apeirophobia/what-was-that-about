@@ -64,3 +64,7 @@ Inside a stream, each packet carries its own time. The app uses it, so a gap fro
 | [`flv.rs`](../../crates/wwta-core/src/flv.rs) | Flash video streams |
 | [`adobe_connect.rs`](../../crates/wwta-core/src/adobe_connect.rs) | Connect archives and links |
 | [`src/lib/audio.ts`](../../src/lib/audio.ts) | Decoding in the web view |
+
+## Every detail
+
+The developer reference goes deeper: [Transcription pipeline](Transcription-pipeline-reference.md) and [Adobe Connect](Adobe-Connect-reference.md).

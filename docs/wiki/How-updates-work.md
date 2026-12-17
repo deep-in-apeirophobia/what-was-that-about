@@ -72,3 +72,7 @@ Builds you make yourself have no public key and never update.
 | [`codec.rs`](../../crates/wwta-update/src/codec.rs), [`sign.rs`](../../crates/wwta-update/src/sign.rs) | Deltas and signatures |
 | [`publish.rs`](../../crates/wwta-update/src/publish.rs) | Making a release |
 | [`updater.rs`](../../src-tauri/src/updater.rs) | The part inside the app |
+
+## Every detail
+
+The developer reference goes deeper: [Updates and releases](Updates-and-releases-reference.md).

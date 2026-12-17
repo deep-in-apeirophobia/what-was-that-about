@@ -87,3 +87,7 @@ flowchart TB
 | Token | The unit language models count in. An English word is a bit more than one |
 | Context window | How many tokens a language model can take in at once |
 | Real time | 10× real time means an hour of audio takes six minutes |
+
+## Every detail
+
+The developer reference goes deeper: [Architecture](Architecture-reference.md).

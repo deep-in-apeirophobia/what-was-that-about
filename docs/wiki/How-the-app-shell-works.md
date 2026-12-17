@@ -114,3 +114,7 @@ Anonymous usage events go to a file first and are sent in batches, so they survi
 | [`sysinfo.rs`](../../src-tauri/src/sysinfo.rs) | The GPU check and other facts about the computer |
 | [`media_server.rs`](../../src-tauri/src/media_server.rs) | Playing media on Linux |
 | [`telemetry.rs`](../../src-tauri/src/telemetry.rs) | Usage events and crash reports |
+
+## Every detail
+
+The developer reference goes deeper: [Architecture](Architecture-reference.md), [Frontend](Frontend-reference.md) and [Telemetry](Telemetry-reference.md).

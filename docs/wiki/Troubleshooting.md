@@ -14,7 +14,17 @@
 
 **Whisper models don't work on Windows.** They need a graphics driver with Vulkan, which current NVIDIA, AMD and Intel drivers include. Update your driver, or use a CPU model.
 
+**The text is in the wrong language or makes no sense.** Set the right language under **Settings → Transcription → Language**, install a model for it, and transcribe the recording again.
+
+**A model won't download.** Try the install again, since it continues where it stopped. If your network blocks it, [install the files by hand](Speech-models.md#installing-without-internet).
+
 **"No speech was detected".** The file is silent or very quiet. Play it in the app to check.
+
+## Importing
+
+**The app can't read a file.** Convert it to MP3, M4A or WAV and import that.
+
+**An Adobe Connect link doesn't import.** The recording probably needs a login. Open it in your browser, sign in and copy the address from there, with its `?session=…` part. Or [download the ZIP](Importing-recordings.md#adobe-connect-meetings) yourself.
 
 ## Playback
 

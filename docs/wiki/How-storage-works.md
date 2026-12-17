@@ -93,3 +93,7 @@ Deleting a recording deletes everything that belongs to it, plus its folder. Tas
 | [`db.rs`](../../crates/wwta-core/src/db.rs) | The tables and every query |
 | [`state.rs`](../../src-tauri/src/state.rs) | The folder layout, loading and saving settings |
 | [`types.rs`](../../crates/wwta-core/src/types.rs) | The shapes of the data, also used by the interface |
+
+## Every detail
+
+The developer reference goes deeper: [Data and search](Data-and-search-reference.md) and [Architecture](Architecture-reference.md).
