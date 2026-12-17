@@ -211,8 +211,8 @@ A one-hour recording is roughly 40k tokens, a fraction of a cent with these mode
 Only what a feature needs is sent to OpenRouter, and only when you use it: transcript text,
 your notes and chat, plus images and audio you attach to a question, and (where semantic search
 is on) the words you search for. Voice messages and attached audio go to OpenRouter only when the
-chosen model accepts audio (otherwise they're transcribed on your computer). The audio of the
-recordings in your library never leaves your computer.
+chosen model accepts audio (otherwise they're transcribed on your computer). The app never
+sends a recording's audio on its own, only a file you attach yourself.
 
 ## Privacy and telemetry
 

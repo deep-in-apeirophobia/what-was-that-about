@@ -46,4 +46,4 @@ Items in a doc can jump to the moment they come from, and some follow along whil
 
 ## What gets sent
 
-Transcript text, your notes and chat, and the images or voice messages you attach. The app sends them when you use one of these features, and after each transcription if you turned on **Analyze automatically**. The audio of the recordings in your library is never sent. An audio file you attach to a question is treated like a voice message. [Privacy](Privacy.md) has the full list, and [How the AI features work](How-the-AI-features-work.md) explains how the app decides what to send.
+Transcript text, your notes and chat, and the images or voice messages you attach. The app sends them when you use one of these features, and after each transcription if you turned on **Analyze automatically**. The app never sends the audio of your recordings on its own. An audio file you attach to a question is treated like a voice message. [Privacy](Privacy.md) has the full list, and [How the AI features work](How-the-AI-features-work.md) explains how the app decides what to send.

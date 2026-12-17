@@ -513,8 +513,8 @@ feature.
 
 Only what a feature needs is sent to OpenRouter, and only when the user starts it: transcript
 text, notes and chat, the search text (where semantic search is on), plus attached images and
-audio (audio only when the chat model accepts it). The audio of recordings in the library never
-leaves the computer.
+audio (audio only when the chat model accepts it). The app never sends a recording's
+audio on its own.
 
 Analytics (`track_ai`) record the kind of request, model, latency, token counts, cost, and
 counts such as tool calls, compactions and draft edits. Prompts, answers, transcripts and doc

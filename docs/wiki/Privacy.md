@@ -29,7 +29,7 @@ Builds you compile yourself send nothing to PostHog or Sentry unless you add key
 
 The transcript text a feature needs, your notes and chat, and any images you attach to a question. If you enabled [semantic search](Search-and-topics.md#search-by-meaning), the words you search for are sent too.
 
-The audio of the recordings in your library is never sent. Sound you add to a question yourself, as a voice message or an attached audio file, is sent if the model you chose accepts audio. Otherwise the app transcribes it on your computer and sends the text. Clips over five minutes are also transcribed here, as long as a speech model is installed.
+The app never sends the audio of your recordings on its own. Sound you add to a question yourself, as a voice message or an attached audio file, is sent if the model you chose accepts audio. Otherwise the app transcribes it on your computer and sends the text. Clips over five minutes are also transcribed here, as long as a speech model is installed.
 
 OpenRouter passes the request to the company that runs the model. Their privacy terms apply to it.
 
