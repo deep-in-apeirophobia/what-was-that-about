@@ -40,22 +40,20 @@ pub fn app_version(build: Option<u64>) -> String {
 
 // ------------------------------------------------------------------ privacy scrubbing
 
-/// Remove things that could identify a person or their content from free text: home
-/// directories / absolute paths, and session tokens in URLs.
+/// Remove things that could identify a person or their content from free text: absolute paths,
+/// quoted file names, and tokens and keys.
+///
+/// File names often contain spaces, so nothing marks where an unquoted path ends. Our errors
+/// put the reason after the path (`opening <path>: <reason>`), so see [`path_end`]: when it
+/// isn't clear, too much is removed rather than too little.
 pub fn scrub(s: &str) -> String {
     static RES: OnceLock<Vec<(regex::Regex, &'static str)>> = OnceLock::new();
     let res = RES.get_or_init(|| {
         vec![
             (
-                regex::Regex::new(r"(?i)\b[A-Z]:\\[^\s'\x22<>|]+").unwrap(),
-                "<path>",
-            ),
-            (
-                regex::Regex::new(
-                    r"(?:/home/|/Users/|/root/|/tmp/|/var/|/mnt/|/media/|/run/)[^\s'\x22<>]+",
-                )
-                .unwrap(),
-                "<path>",
+                // a quoted name without its folder: the attached file "Notes.pdf" is missing
+                regex::Regex::new(r#""[^"\n]*\.[0-9]?[A-Za-z][A-Za-z0-9]{1,4}(\\?)""#).unwrap(),
+                "\"<file>$1\"",
             ),
             (
                 regex::Regex::new(r"(?i)(session|token|key)=[^&\s'\x22]+").unwrap(),
@@ -67,11 +65,190 @@ pub fn scrub(s: &str) -> String {
             ),
         ]
     });
-    let mut out = s.to_string();
+    let mut out = scrub_paths(s);
     for (re, rep) in res {
         out = re.replace_all(&out, *rep).into_owned();
     }
     out
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Found {
+    Url,
+    UnixPath,
+    /// Drive letter or network share. Names in it can't contain `: " < > | *`.
+    WindowsPath,
+}
+
+fn scrub_paths(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut pos = 0;
+    while let Some((start, body, kind)) = next_path(s, pos, false) {
+        out.push_str(&s[pos..start]);
+        if kind == Found::Url {
+            out.push_str(&scrub_local_url(&s[start..body]));
+            pos = body;
+            continue;
+        }
+        // A path ends at the latest where its line does, or before the next path or URL.
+        let line_end = s[body..].find(['\n', '\r']).map_or(s.len(), |i| body + i);
+        let limit = next_path(&s[..line_end], body, true).map_or(line_end, |(next, ..)| {
+            let before = s[..next].trim_end_matches(is_opener).trim_end();
+            before.len().max(body)
+        });
+        pos = path_end(&s[..limit], start, body, kind, limit < line_end);
+        out.push_str("<path>");
+    }
+    out.push_str(&s[pos..]);
+    out
+}
+
+/// Characters that can come right before a path that they quote or enclose.
+fn is_opener(c: char) -> bool {
+    "\"'`“‘«([{<=".contains(c)
+}
+
+/// The next absolute path or URL at or after `from`: where it starts, where its recognized
+/// prefix ends (the whole of it for a URL), and what it is. With `separate`, only one set apart
+/// by a space counts, so that a folder inside the current path isn't taken for a new path.
+fn next_path(s: &str, from: usize, separate: bool) -> Option<(usize, usize, Found)> {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?x)
+            (?P<url> [A-Za-z][A-Za-z0-9+.\-]+://[^\s"<>]* )
+            | (?P<drive> \b[A-Za-z]:[\\/] )
+            # \\server\share and \\?\C:\, with the backslashes doubled in Debug output
+            | (?P<share> \\\\+[?.]\\+(?:[A-Za-z]:)? | \\\\+[^\\/\s:"<>|*?]+\\ )
+            # where people's files usually are, whatever comes before
+            | (?P<usual> /(?:home|Users|root|tmp|var|mnt|media|run|Volumes)/ )
+            # any other absolute path with a folder in it
+            | (?P<other> ~?/{1,2}[^/\n:"<>]+/ )
+            "#,
+        )
+        .unwrap()
+    });
+    let mut at = from;
+    loop {
+        let c = re.captures_at(s, at)?;
+        let m = c.get(0)?;
+        let before = &s[..m.start()];
+        let last = before.chars().next_back();
+        let mut kind = Found::UnixPath;
+        let mut ok = true;
+        let mut body = m.end();
+        if c.name("url").is_some() {
+            let scheme = &m.as_str()[..m.as_str().find("://").unwrap_or(0)];
+            if ["file", "smb", "afp"]
+                .iter()
+                .any(|x| scheme.eq_ignore_ascii_case(x))
+            {
+                body = m.start() + scheme.len() + 3;
+            } else {
+                kind = Found::Url;
+            }
+        } else if c.name("drive").is_some() {
+            kind = Found::WindowsPath;
+        } else if c.name("usual").is_none() {
+            if c.name("share").is_some() {
+                kind = Found::WindowsPath;
+            }
+            // not the middle of a word or a relative path, and not the hint about download
+            // links in wwta-core's adobe_connect.rs
+            ok = last.is_none_or(|l| l.is_whitespace() || is_opener(l) || ":,;|".contains(l))
+                && !s[m.start()..].starts_with("/output/download.zip");
+        }
+        if separate {
+            let outside = before.strip_suffix(is_opener).unwrap_or(before);
+            ok &= outside.ends_with(char::is_whitespace);
+        }
+        if ok {
+            return Some((m.start(), body, kind));
+        }
+        at = m.start() + s[m.start()..].chars().next().map_or(1, char::len_utf8);
+    }
+}
+
+/// Where the path that starts at `start` (and whose prefix ends at `body`) ends in `text`, which
+/// stops before the next path or URL if there is one on the line (`more`).
+fn path_end(text: &str, start: usize, body: usize, kind: Found, more: bool) -> usize {
+    let rest = &text[body..];
+    let windows = kind == Found::WindowsPath;
+    let quote = match text[..start].chars().next_back() {
+        Some(q @ ('"' | '\'' | '`')) => Some(q),
+        Some('“') => Some('”'),
+        Some('‘') => Some('’'),
+        Some('«') => Some('»'),
+        _ => None,
+    };
+    if let Some(end) = quote.and_then(|q| closing_quote(rest, q, windows)) {
+        return body + end;
+    }
+    if windows {
+        let end = rest.find([':', '"', '<', '>', '|', '*']);
+        return body + end.unwrap_or(rest.len());
+    }
+    // A Unix name can contain anything, also ": ", so only what follows the last one is taken
+    // for the reason, and only if it doesn't look like the rest of a name. Before another path,
+    // a reason ends in a colon (`<path>: can't open: <path>`, but not `<path> to <path>`).
+    let rest = rest.trim_end();
+    let (rest, colon) = match rest.strip_suffix(':') {
+        Some(r) => (r, true),
+        None => (rest, false),
+    };
+    match rest.rfind(": ").filter(|_| colon || !more) {
+        Some(i) if !looks_like_name(&rest[i + 2..]) => body + i,
+        _ => body + rest.len(),
+    }
+}
+
+/// The quote that ends a quoted path. Names contain quotes too (`'/home/ali/Ali's talk.mp3'`),
+/// so prefer one that is followed by punctuation, and otherwise take the last one.
+fn closing_quote(rest: &str, quote: char, windows: bool) -> Option<usize> {
+    let mut last = None;
+    for (i, _) in rest.match_indices(quote) {
+        let backslashes = rest[..i].bytes().rev().take_while(|b| *b == b'\\').count();
+        if quote == '"' && backslashes % 2 == 1 {
+            continue; // escaped in Debug output
+        }
+        let after = &rest[i + quote.len_utf8()..];
+        let ends = after.is_empty()
+            || after == ":"
+            || after.starts_with(": ")
+            || after.starts_with([';', ')', ']', '}'])
+            || (quote != '\'' && after.starts_with(','));
+        if ends || (windows && quote == '"') {
+            return Some(i);
+        }
+        last = Some(i);
+    }
+    last
+}
+
+/// Whether the text after a ": " is more likely the rest of a file name than an error reason.
+fn looks_like_name(s: &str) -> bool {
+    static EXT: OnceLock<regex::Regex> = OnceLock::new();
+    let ext =
+        EXT.get_or_init(|| regex::Regex::new(r"\.[0-9]?[A-Za-z][A-Za-z0-9]{0,4}\W*$").unwrap());
+    if s.contains("(os error ") {
+        return false;
+    }
+    s.replace("I/O", "").contains(['/', '\\']) || ext.is_match(s)
+}
+
+/// URLs stay readable, except the app's own file URLs, which hold a local path or file name.
+fn scrub_local_url(url: &str) -> String {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)^((?:asset://[^/]*|https?://(?:asset\.localhost|127\.0\.0\.1(?::\d+)?))/).*?([).,:;']*)$",
+        )
+        .unwrap()
+    });
+    match re.captures(url) {
+        Some(c) if c[0].len() > c[1].len() => format!("{}<path>{}", &c[1], &c[2]),
+        _ => url.to_string(),
+    }
 }
 
 /// Coarse category for an error message, safe to send as an analytics property.
@@ -372,28 +549,51 @@ fn scrub_event(
     }
     event.server_name = None;
     event.user = None;
+    if let Some(sentry::protocol::Context::Device(d)) = event.contexts.get_mut("device") {
+        d.name = None;
+    }
+    scrub_event_text(&mut event);
+    Some(event)
+}
+
+/// Scrub every free-text field of an event.
+fn scrub_event_text(event: &mut sentry::protocol::Event<'static>) {
     if let Some(m) = event.message.as_mut() {
         *m = scrub(m);
+    }
+    if let Some(l) = event.logentry.as_mut() {
+        l.message = scrub(&l.message);
+        l.params.iter_mut().for_each(scrub_value);
     }
     for ex in event.exception.values.iter_mut() {
         if let Some(v) = ex.value.as_mut() {
             *v = scrub(v);
         }
     }
-    for b in event.breadcrumbs.values.iter_mut() {
-        if let Some(m) = b.message.as_mut() {
-            *m = scrub(m);
-        }
-        for v in b.data.values_mut() {
-            if let Value::String(s) = v {
-                *s = scrub(s);
-            }
-        }
+    event
+        .breadcrumbs
+        .values
+        .iter_mut()
+        .for_each(scrub_breadcrumb);
+    event.extra.values_mut().for_each(scrub_value);
+}
+
+fn scrub_breadcrumb(b: &mut sentry::Breadcrumb) {
+    if let Some(m) = b.message.as_mut() {
+        *m = scrub(m);
     }
-    if let Some(sentry::protocol::Context::Device(d)) = event.contexts.get_mut("device") {
-        d.name = None;
+    b.data.values_mut().for_each(scrub_value);
+}
+
+/// Scrub all strings in a JSON value (the UI's console breadcrumbs hold their arguments in an
+/// array).
+fn scrub_value(v: &mut Value) {
+    match v {
+        Value::String(s) => *s = scrub(s),
+        Value::Array(a) => a.iter_mut().for_each(scrub_value),
+        Value::Object(o) => o.values_mut().for_each(scrub_value),
+        _ => {}
     }
-    Some(event)
 }
 
 /// Initialise Sentry if a DSN was compiled in and crash reports are enabled. Must run before
@@ -416,9 +616,7 @@ pub fn init_sentry(
         .auto_session_tracking(true)
         .before_send(scrub_event)
         .before_breadcrumb(|mut b| {
-            if let Some(m) = b.message.as_mut() {
-                *m = scrub(m);
-            }
+            scrub_breadcrumb(&mut b);
             Some(b)
         });
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -458,6 +656,229 @@ mod tests {
         assert!(!s.contains("atrin") && !s.contains("Ali") && !s.contains("breezabc123"));
         assert!(!s.contains("abcdef123456"));
         assert!(s.contains("<path>") && s.contains("session=<redacted>"));
+    }
+
+    /// Every (message, expected) pair must scrub exactly, and scrubbing twice (as `report_error`
+    /// followed by `scrub_event` does) must change nothing more.
+    fn check(cases: &[(&str, &str)]) {
+        for (input, expected) in cases {
+            let once = scrub(input);
+            assert_eq!(&once, expected, "input: {input}");
+            assert_eq!(scrub(&once), once, "not idempotent: {input}");
+        }
+    }
+
+    const NOT_FOUND: &str = "No such file or directory (os error 2)";
+
+    #[test]
+    fn scrubs_paths_outside_the_home_folder() {
+        for path in [
+            "/Volumes/USB/Lecture.mp3",
+            "/Volumes/My Passport/Lecture.mp3",
+            "/private/var/folders/x/Lecture.mp3",
+            "/data/audio/Lecture.mp3",
+            "/srv/share/Lecture.mp3",
+            "/run/user/1000/gvfs/smb-share:server=nas,share=ali/Lecture.mp3",
+            "/mnt/c/Users/Ali/Lecture.mp3",
+            "~/Music/Lecture.mp3",
+            "file:///home/ali/My%20Lecture.mp3",
+            r"D:\Lecture.mp3",
+            "D:/Audio/Lecture.mp3",
+            r"\\server\share\Lecture.mp3",
+            r"\\192.168.1.5\My Share\Lecture.mp3",
+            r"\\?\C:\Users\Ali\Lecture.mp3",
+            r"\\?\UNC\server\share\Lecture.mp3",
+        ] {
+            assert_eq!(
+                scrub(&format!("opening {path}: {NOT_FOUND}")),
+                format!("opening <path>: {NOT_FOUND}"),
+                "{path}"
+            );
+            assert_eq!(scrub(&format!("can't read {path}")), "can't read <path>");
+        }
+    }
+
+    #[test]
+    fn scrubs_names_with_spaces() {
+        check(&[
+            (
+                "opening /home/ali/My Recording.mp3: No such file or directory (os error 2)",
+                "opening <path>: No such file or directory (os error 2)",
+            ),
+            (
+                r"opening C:\Users\Ali Rezaei\My Recording.mp3: The system cannot find the file specified. (os error 2)",
+                "opening <path>: The system cannot find the file specified. (os error 2)",
+            ),
+            // a reason with a colon of its own survives on Windows, where names can't have one
+            (
+                r"parsing C:\My Models\model 1.safetensors: invalid header: expected value",
+                "parsing <path>: invalid header: expected value",
+            ),
+            // the path ends the message
+            (
+                "the video file is missing: /home/ali/My Recording (1).mp4",
+                "the video file is missing: <path>",
+            ),
+            // apostrophes, dots, and colons in a name
+            (
+                "opening /home/ali/Ali's story v1.2 final.mp3: Permission denied (os error 13)",
+                "opening <path>: Permission denied (os error 13)",
+            ),
+            (
+                "opening /home/ali/Lecture 3: Dr. Karimi.mp3: Input/output error (os error 5)",
+                "opening <path>: Input/output error (os error 5)",
+            ),
+            (
+                "the video file is missing: /home/ali/Lecture 3: Dr. Karimi.mp4",
+                "the video file is missing: <path>",
+            ),
+            (
+                "the folder is missing: /home/ali/Therapy: Dr. Karimi/May 4",
+                "the folder is missing: <path>",
+            ),
+            (
+                "copying /home/ali/Lecture: Karimi.mp3 to /data/x/Lecture: Karimi.mp3: disk I/O error",
+                "copying <path> <path>: disk I/O error",
+            ),
+            // several paths, and a reason that repeats the path (rusqlite)
+            (
+                "copying /home/ali/a b.mp3 to /Volumes/My Disk/c d.mp3: disk I/O error",
+                "copying <path> <path>: disk I/O error",
+            ),
+            (
+                "opening /home/ali/My Library/library.sqlite: unable to open database file: /home/ali/My Library/library.sqlite",
+                "opening <path>: unable to open database file: <path>",
+            ),
+            // other lines are left alone
+            (
+                "reading /home/ali/a b.mp3\ncaused by: bad header",
+                "reading <path>\ncaused by: bad header",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn scrubs_non_latin_names() {
+        check(&[
+            (
+                "opening /home/علی/جلسه اول با دکتر کریمی.mp3: No such file or directory (os error 2)",
+                "opening <path>: No such file or directory (os error 2)",
+            ),
+            (
+                "opening /Volumes/فلش من/می‌خواهم ۱۲.m4a: Permission denied (os error 13)",
+                "opening <path>: Permission denied (os error 13)",
+            ),
+            (
+                r"opening C:\Users\علی\جلسه اول.mp3: سیستم فایل را پیدا نکرد (os error 2)",
+                "opening <path>: سیستم فایل را پیدا نکرد (os error 2)",
+            ),
+            (
+                r"copying \\سرور\اشتراک\会議 録音.wav: Zugriff verweigert (os error 5)",
+                "copying <path>: Zugriff verweigert (os error 5)",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn scrubs_quoted_paths() {
+        check(&[
+            (
+                "can't open \"/home/ali/My Recording.mp3\": not found",
+                "can't open \"<path>\": not found",
+            ),
+            (
+                "can't open '/home/ali/Ali's story.mp3': not found",
+                "can't open '<path>': not found",
+            ),
+            (
+                "can't open “/home/ali/جلسه اول.mp3”: not found",
+                "can't open “<path>”: not found",
+            ),
+            (
+                "moved '/home/ali/a b.mp3' to '/home/ali/c d.mp3'",
+                "moved '<path>' to '<path>'",
+            ),
+            // Debug output escapes quotes and doubles backslashes
+            (
+                r#"Error { path: "/home/ali/the \"big\" talk.mp3", source: Os { code: 2, message: "No such file" } }"#,
+                r#"Error { path: "<path>", source: Os { code: 2, message: "No such file" } }"#,
+            ),
+            (
+                r#"Error { path: "C:\\Users\\Ali\\My Recording.mp3", code: 2 }"#,
+                r#"Error { path: "<path>", code: 2 }"#,
+            ),
+            (
+                r#"Error { path: "\\\\server\\My Share\\a b.mp3", code: 2 }"#,
+                r#"Error { path: "<path>", code: 2 }"#,
+            ),
+            (
+                r#"{"from":"/home/ali/a b.mp3","to":"/data/x/c d.mp3"}"#,
+                r#"{"from":"<path>","to":"<path>"}"#,
+            ),
+            // a name without its folder (a chat attachment)
+            (
+                "the attached file \"Therapy notes.pdf\" is missing (No such file or directory (os error 2))",
+                "the attached file \"<file>\" is missing (No such file or directory (os error 2))",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn keeps_urls_and_ordinary_text() {
+        for s in [
+            "error sending request for url (https://openrouter.ai/api/v1/chat/completions): connection reset",
+            "GET https://example.com/home/page/file.html?a=1: 404",
+            "unsupported type image/png; use and/or audio/mp4 at 3/4",
+            "couldn't download the recording (add /output/download.zip?download=zip to the recording link) and import that file: the server answered 403 Forbidden",
+            "tauri://localhost/index.html",
+            "cancelled",
+        ] {
+            assert_eq!(scrub(s), s);
+        }
+        check(&[
+            (
+                "opening /home/ali/a b.zip https://vc.example.ir/p1/?session=abc&x=1 failed",
+                "opening <path> https://vc.example.ir/p1/?session=<redacted>&x=1 failed",
+            ),
+            // the app's own file URLs hold a local path or name
+            (
+                "can't load asset://localhost/%2Fhome%2Fali%2FAli's%20talk.mp3 now",
+                "can't load asset://localhost/<path> now",
+            ),
+            (
+                "can't load http://asset.localhost/C%3A%5CUsers%5CAli%5Ca.mp3",
+                "can't load http://asset.localhost/<path>",
+            ),
+            (
+                "can't load http://127.0.0.1:4321/0f3a/Therapy.mp3",
+                "can't load http://127.0.0.1:4321/<path>",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn scrubs_nested_event_data() {
+        let path = "/Volumes/USB/My Recording.mp3";
+        let mut event = sentry::protocol::Event {
+            message: Some(format!("import: opening {path}: not found")),
+            ..Default::default()
+        };
+        event.extra.insert("detail".into(), json!({ "p": [path] }));
+        // the UI's console breadcrumbs carry their arguments as an array
+        event.breadcrumbs.values.push(sentry::Breadcrumb {
+            data: [("arguments".to_string(), json!(["failed", path, 3]))].into(),
+            ..Default::default()
+        });
+        scrub_event_text(&mut event);
+        assert_eq!(
+            event.message.as_deref(),
+            Some("import: opening <path>: not found")
+        );
+        assert_eq!(event.extra["detail"], json!({ "p": ["<path>"] }));
+        assert_eq!(
+            event.breadcrumbs.values[0].data["arguments"],
+            json!(["failed", "<path>", 3])
+        );
     }
 
     #[test]

@@ -218,7 +218,8 @@ see what the app runs on and which speech models are fast enough there. Consent 
   minidump is a small snapshot of the crashed process). Sentry's crash reporter re-runs the same
   executable as a helper process; code before `sentry::init` also runs there, which is why the
   updater's early step checks for `_SENTRY_CRASH_REPORTER_SERVER` and does nothing in that case;
-- `before_send` = `scrub_event` and a `before_breadcrumb` hook that scrubs breadcrumb messages.
+- `before_send` = `scrub_event` and a `before_breadcrumb` hook that scrubs breadcrumb messages and
+  data.
 
 Besides crashes and panics, the app reports some handled failures with `report_error`: failed
 imports, failed transcriptions, failed speaker detection, failed model installs (except network
@@ -238,28 +239,59 @@ flowchart LR
     EV["Sentry event or breadcrumb"] --> ON{"crash reports on?"}
     ON -->|"no"| X["dropped"]
     ON -->|"yes"| CLR["remove server name, user, device name"]
-    CLR --> MSG["scrub() message, exception values, breadcrumb text and data"]
+    CLR --> MSG["scrub() message, exception values, breadcrumb text and data, extra data"]
     MSG --> SEND["sent to Sentry"]
 ```
 
 `scrub_event` drops the event entirely when crash reports are off. Otherwise it removes the
 server (machine) name, the user field and the device name, and runs `scrub` over the message,
-every exception value, and breadcrumb messages and string data.
+every exception value, breadcrumb messages, and all strings in breadcrumb data and extra data,
+including nested ones (the UI's console breadcrumbs keep their arguments in an array).
 
 `scrub(text)` replaces:
 
 | Pattern | Replaced with |
 |---|---|
-| Windows paths like `C:\Users\…` | `<path>` |
-| Unix paths starting with `/home/`, `/Users/`, `/root/`, `/tmp/`, `/var/`, `/mnt/`, `/media/`, `/run/` | `<path>` |
+| Windows paths: drive letters (`C:\Users\…`, `D:/…`), network shares (`\\server\share\…`) and `\\?\…` | `<path>` |
+| Any absolute Unix path with a folder in it (`/home/…`, `/Volumes/…`, `/data/…`), `~/…` and `file://…` | `<path>` |
+| The path in the app's own file URLs (`asset://localhost/…`, `http://asset.localhost/…`, `http://127.0.0.1:<port>/…`) | `asset://localhost/<path>` etc. |
+| A quoted file name without its folder (`"Notes.pdf"`) | `"<file>"` |
 | `session=…`, `token=…`, `key=…` in URLs (case-insensitive) | `session=<redacted>` etc. |
 | Strings that look like API keys (`sk-…`, `phc-…`, 8+ characters) | `<redacted>` |
 
-The test `scrubs_paths_and_tokens` checks this with a Persian file name, a Windows user folder,
-an Adobe Connect session token and an OpenRouter-style key.
+Other URLs stay readable, apart from the tokens in them.
 
-The path patterns have gaps. Other prefixes, such as `/Volumes/` on macOS, are not matched, and a
-match ends at the first space, so the rest of a file name with spaces can remain in a report.
+File names often contain spaces, so nothing marks where an unquoted path ends. Our errors put the
+reason after the path (`opening <path>: <reason>`), and `path_end` relies on that:
+
+- A **quoted** path ends at its closing quote.
+- A **Windows** path ends at the first `:` after the drive, because names can't contain one. The
+  whole reason is kept.
+- A **Unix** name can contain `: ` itself (`Lecture 3: Intro.mp3`), so everything up to the last
+  `: ` on the line is removed. If what follows looks like the rest of a name (it has a file
+  extension or a slash), it is removed too.
+- With no `: ` after the path, the rest of the line is removed, up to the next path or URL.
+
+So `opening /home/ali/My Recording.mp3: No such file or directory (os error 2)` becomes
+`opening <path>: No such file or directory (os error 2)`. When it isn't clear where a path ends,
+too much is removed rather than too little. Put the reason after `: ` in new error messages, or it
+is lost from the report.
+
+What can still get through:
+
+- part of a Unix name that contains `: `, when the message ends with the path and the name has no
+  extension;
+- part of a quoted name that contains a quote followed by punctuation, or of a name with a line
+  break;
+- a file directly in the root folder (`/file.mp3`), and a file name that is neither quoted nor part
+  of a path;
+- errors from the UI whose stack trace points into the app's own scripts, in builds with uploaded
+  source maps. `tauri-plugin-sentry` can't parse these events and forwards them unchanged, without
+  calling `before_send`. They are neither scrubbed nor dropped when crash reports are turned off,
+  until the app restarts.
+
+The tests next to `scrub` cover each of these rules, with names in Persian and other scripts. CI
+doesn't run them: use `cargo test -p what-was-that-about`.
 
 Analytics events don't go through `scrub`, because they never contain free text in the first
 place: every property is a number, a flag, a bucket, a model or setting id, a file extension or an
@@ -269,7 +301,8 @@ error category. When you add an event, keep it that way.
 
 From the README and the code above: audio, transcripts, notes, task text, chat messages,
 attachments, generated docs, recording titles, file names or paths, search text, and API keys are
-never part of usage statistics. Crash reports can contain parts of a path that `scrub` misses. The search event sends only the query's length; the note event only its length; the
+never part of usage statistics. Crash reports have paths, quoted file names and tokens removed, with
+the exceptions listed under [Scrubbing](#scrubbing-keeping-private-data-out). The search event sends only the query's length; the note event only its length; the
 import events only the file extension; the settings event only whether a key is set.
 
 ## Rules for adding telemetry
