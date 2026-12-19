@@ -365,6 +365,77 @@ pub fn page_allowed(url: &str) -> bool {
     })
 }
 
+/// How far a host reaches: this machine, the local network, or the internet (in that order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reach {
+    Loopback,
+    Local,
+    Public,
+}
+
+/// [`Reach`] of a URL's host, from the address alone (no DNS lookup, so a public name that
+/// resolves to a private address counts as public).
+pub fn reach(u: &reqwest::Url) -> Reach {
+    use std::net::IpAddr;
+    let Some(host) = u.host_str() else {
+        return Reach::Loopback;
+    };
+    if is_localhost_name(host) {
+        return Reach::Loopback;
+    }
+    let ip: IpAddr = match host.trim_start_matches('[').trim_end_matches(']').parse() {
+        Ok(ip) => ip,
+        Err(_) => return Reach::Public,
+    };
+    let ip = match ip {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        v4 => v4,
+    };
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            if v4.is_loopback() || v4.is_unspecified() || v4.is_broadcast() {
+                Reach::Loopback
+            } else if v4.is_private()
+                || v4.is_link_local()
+                // 100.64.0.0/10, carrier-grade NAT; also used by some campus networks.
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+            {
+                Reach::Local
+            } else {
+                Reach::Public
+            }
+        }
+        IpAddr::V6(v6) => {
+            let seg = v6.segments()[0];
+            if v6.is_loopback() || v6.is_unspecified() {
+                Reach::Loopback
+            } else if (seg & 0xfe00) == 0xfc00 || (seg & 0xffc0) == 0xfe80 {
+                // Unique local fc00::/7 and link-local fe80::/10.
+                Reach::Local
+            } else {
+                Reach::Public
+            }
+        }
+    }
+}
+
+/// Whether the app may download `item`, found on the page at `page`: never closer to this
+/// machine than the page itself. A page on the internet can't aim the app (and the cookies
+/// it sends) at this computer or at the local network, such as a router or printer; an
+/// intranet portal can still list files on the local network. Without a usable page
+/// address, only internet addresses.
+pub fn item_allowed_from(item: &str, page: &str) -> bool {
+    let Ok(item) = reqwest::Url::parse(item) else {
+        return false;
+    };
+    let page = reqwest::Url::parse(page).map_or(Reach::Public, |p| reach(&p));
+    reach(&item) >= page
+}
+
 fn is_localhost_name(host: &str) -> bool {
     let h = host.trim_end_matches('.').to_ascii_lowercase();
     h == "localhost" || h.ends_with(".localhost")
@@ -633,5 +704,40 @@ mod tests {
         assert_eq!(address_to_url("tauri://localhost"), None);
         assert_eq!(address_to_url("javascript:alert(1)"), None);
         assert_eq!(address_to_url(""), None);
+    }
+
+    #[test]
+    fn items_never_closer_to_this_machine_than_their_page() {
+        let public = "https://moodle.example.edu/course/view.php?id=1";
+        let lan = "http://192.168.1.10/moodle/course/view.php?id=1";
+        let this_machine = "http://127.0.0.1:8000/course";
+        for item in [
+            "http://127.0.0.1:8080/x.mp4",
+            "http://[::1]/x.mp4",
+            "http://0.0.0.0/x.mp4",
+            "http://localhost/x.mp4",
+            "http://app.localhost/x.mp4",
+            "http://[::ffff:127.0.0.1]/x.mp4",
+        ] {
+            assert!(!item_allowed_from(item, public), "{item}");
+            assert!(!item_allowed_from(item, lan), "{item}");
+            assert!(item_allowed_from(item, this_machine), "{item}");
+        }
+        for item in [
+            "http://192.168.1.1/x.mp4",
+            "http://10.0.0.5/x.mp4",
+            "http://172.16.3.4/x.mp4",
+            "http://169.254.1.1/x.mp4",
+            "http://100.64.0.1/x.mp4",
+            "http://[fd00::1]/x.mp4",
+            "http://[fe80::1]/x.mp4",
+        ] {
+            assert!(!item_allowed_from(item, public), "{item}");
+            assert!(item_allowed_from(item, lan), "{item}");
+        }
+        assert!(item_allowed_from("https://cdn.example.org/x.mp4", public));
+        assert!(item_allowed_from("https://cdn.example.org/x.mp4", lan));
+        assert!(!item_allowed_from("http://10.0.0.5/x.mp4", ""));
+        assert!(item_allowed_from("https://cdn.example.org/x.mp4", ""));
     }
 }

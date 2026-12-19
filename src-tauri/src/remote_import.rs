@@ -1,9 +1,12 @@
 //! Importing recordings from links (`import_url`). Pasted links, the Moodle connector and the
 //! sign-in window all end up here; `wwta_core::remote` decides what kind of link it is.
 
+use std::collections::HashMap;
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
@@ -12,10 +15,59 @@ use wwta_core::types::*;
 
 use crate::commands::{allow_asset, prepare_and_queue};
 use crate::events;
-use crate::state::AppState;
+use crate::state::{AppState, Paths};
 use crate::worker;
 
 type CmdResult<T> = Result<T, String>;
+
+/// Link downloads running now, by recording id: their cancel flags.
+static DOWNLOADS: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> =
+    LazyLock::new(Default::default);
+
+/// At most this many link downloads at once; the rest wait (a Moodle course import can
+/// start dozens). Decoding has its own limit (`AppState::decode_slots`).
+static DOWNLOAD_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+
+/// Stop a recording's download, if one is running (the recording is being deleted). The
+/// download task removes what it wrote and doesn't decode or report it.
+pub fn cancel_download(id: &str) {
+    if let Some(c) = DOWNLOADS.lock().unwrap().get(id) {
+        c.store(true, Ordering::Relaxed);
+    }
+}
+
+/// At startup, before `reset_interrupted`: recordings whose download the last run didn't
+/// finish (still `transcribing` or `queued`, and their source file, inside the recording's
+/// folder, missing) become `error` with a message, and their partial files are removed.
+/// Otherwise they would come back as `new` with nothing to decode.
+pub fn mark_interrupted_downloads(db: &wwta_core::db::Db, paths: &Paths) -> anyhow::Result<()> {
+    for r in db.list_recordings()? {
+        if !matches!(
+            r.status,
+            RecordingStatus::Transcribing | RecordingStatus::Queued
+        ) {
+            continue;
+        }
+        let dir = paths.recording_dir(&r.id);
+        let src = Path::new(&r.source_path);
+        if !src.starts_with(&dir) || src.exists() {
+            continue;
+        }
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                if e.path().extension().is_some_and(|x| x == "part") {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+        db.set_status(
+            &r.id,
+            RecordingStatus::Error,
+            Some("The download stopped when the app closed. Delete this and import it again."),
+        )?;
+    }
+    Ok(())
+}
 
 /// Options for `import_url`. All optional; `null`/absent is fine.
 #[derive(Debug, Default, Deserialize)]
@@ -42,9 +94,14 @@ pub async fn import_url(
     let opts = options.unwrap_or_default();
     let url = url.trim().to_string();
     let kind = match &opts.media_ext {
-        Some(ext) => LinkKind::Media {
-            ext: ext.trim_start_matches('.').to_ascii_lowercase(),
-        },
+        Some(ext) => {
+            // It becomes part of a file name: only the extensions the app knows.
+            let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+            if !remote::MEDIA_EXTS.contains(&ext.as_str()) {
+                return Err(format!("unsupported file type: {ext}"));
+            }
+            LinkKind::Media { ext }
+        }
         None => remote::classify(&url).map_err(|e| format!("{e:#}"))?,
     };
     let auth = Auth {
@@ -79,10 +136,47 @@ pub fn start_download(
         .map_err(|e| format!("{e:#}"))?;
     allow_asset(app, &rec.audio_path);
     allow_asset(app, &rec.source_path);
-    let fut = download(Progress::new(app.clone(), rec.id.clone()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    DOWNLOADS
+        .lock()
+        .unwrap()
+        .insert(rec.id.clone(), cancel.clone());
+    let fut = download(Progress::new(app.clone(), rec.id.clone(), cancel.clone()));
     let (app2, id) = (app.clone(), rec.id.clone());
     tauri::async_runtime::spawn(async move {
-        match fut.await {
+        let result = {
+            let permit = match DOWNLOAD_SLOTS.try_acquire() {
+                Ok(p) => Ok(p),
+                Err(_) => {
+                    worker::progress(
+                        &app2,
+                        &id,
+                        TranscriptionStage::Decoding,
+                        0.0,
+                        Some("Waiting for other downloads…".into()),
+                        vec![],
+                    );
+                    DOWNLOAD_SLOTS.acquire().await
+                }
+            };
+            match permit {
+                Ok(_permit) if !cancel.load(Ordering::Relaxed) => fut.await,
+                _ => Err(anyhow::anyhow!("cancelled")),
+            }
+        };
+        DOWNLOADS.lock().unwrap().remove(&id);
+        if cancel.load(Ordering::Relaxed) {
+            // Deleted while downloading. The delete may not have been able to remove the
+            // folder while a file in it was open (Windows), and a late step may have
+            // recreated part of it: remove it now that nothing writes there.
+            let state = app2.state::<AppState>();
+            let dir = state.paths.recording_dir(&id);
+            if dir.starts_with(&state.paths.library) && dir.exists() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+            return;
+        }
+        match result {
             Ok(()) => prepare_and_queue(&app2, id, source),
             Err(e) => fail(&app2, &id, source, &format!("{e:#}")),
         }
@@ -122,15 +216,30 @@ pub struct Progress {
     app: AppHandle,
     id: String,
     last: std::time::Instant,
+    cancel: Arc<AtomicBool>,
 }
 
 impl Progress {
-    fn new(app: AppHandle, id: String) -> Self {
+    fn new(app: AppHandle, id: String, cancel: Arc<AtomicBool>) -> Self {
         Self {
             app,
             id,
             last: std::time::Instant::now() - std::time::Duration::from_secs(1),
+            cancel,
         }
+    }
+
+    /// Set when the recording is deleted: pass it to the download and stop between steps.
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        self.cancel.clone()
+    }
+
+    /// An error if the download was cancelled.
+    pub fn check(&self) -> anyhow::Result<()> {
+        if self.cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("cancelled");
+        }
+        Ok(())
     }
 
     /// Show `label` with no byte count yet.
@@ -228,13 +337,14 @@ fn import_media(
         Box::pin(async move {
             let label = "Downloading…";
             progress.start(label);
+            let cancel = progress.cancel_flag();
             let got = remote::download_media(
                 &url,
                 &auth,
                 &dir,
                 "source",
                 Some(&ext),
-                &AtomicBool::new(false),
+                &cancel,
                 &mut |done, total| progress.bytes(label, done, total),
             )
             .await?;
@@ -267,7 +377,8 @@ fn import_connect(
         Box::pin(async move {
             let label = "Downloading from Adobe Connect…";
             progress.start(label);
-            adobe_connect::download(&link, &zip, &AtomicBool::new(false), &mut |done, total| {
+            let cancel = progress.cancel_flag();
+            adobe_connect::download(&link, &zip, &cancel, &mut |done, total| {
                 progress.bytes(label, done, total)
             })
             .await?;
@@ -311,7 +422,7 @@ async fn import_bbb(
     let app2 = app.clone();
     start_download(&app, rec, SOURCE, move |mut progress| {
         Box::pin(async move {
-            let cancel = AtomicBool::new(false);
+            let cancel = progress.cancel_flag();
             let label = "Downloading from BigBlueButton…";
             progress.start(label);
             bbb::download_audio(
@@ -323,12 +434,13 @@ async fn import_bbb(
                 &mut |done, total| progress.bytes(label, done, total),
             )
             .await?;
+            progress.check()?;
             // slides and the screen share are extras: a failure leaves the audio imported
             progress.start("Downloading slides…");
             match bbb::download_slides(&found.location, &auth, &id, &dir, &cancel, &mut |_, _| {})
                 .await
             {
-                Ok(slides) if !slides.is_empty() => {
+                Ok(slides) if !slides.is_empty() && progress.check().is_ok() => {
                     let state = app2.state::<AppState>();
                     let saved = state
                         .db
@@ -342,6 +454,7 @@ async fn import_bbb(
                 Ok(_) => {}
                 Err(e) => log::warn!("BBB slides not imported: {e:#}"),
             }
+            progress.check()?;
             let label = "Downloading the screen share…";
             let share = bbb::download_deskshare(
                 &found.location,

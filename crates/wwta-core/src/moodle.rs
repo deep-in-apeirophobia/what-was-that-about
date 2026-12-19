@@ -744,9 +744,7 @@ impl Client {
     pub fn file_download_url(&self, fileurl: &str) -> Option<String> {
         let site = Url::parse(&self.site).ok()?;
         let mut u = Url::parse(fileurl).ok()?;
-        if u.host_str() != site.host_str()
-            || u.port_or_known_default() != site.port_or_known_default()
-        {
+        if !same_origin(&u, &site) {
             return None;
         }
         let path = u.path().to_string();
@@ -950,7 +948,7 @@ pub async fn open_web_session(
     let mut u =
         Url::parse(&key.autologinurl).context("the site sent an unusable autologin address")?;
     let site = Url::parse(&client.site)?;
-    if u.host_str() != site.host_str() {
+    if !same_origin(&u, &site) {
         bail!("the site sent an autologin address on another host");
     }
     u.query_pairs_mut()
@@ -1012,6 +1010,14 @@ fn html_error(body: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Same scheme, host and port: the only place the token or the web session may go. A
+/// teacher-written `http://` link to the site's own host must not get them in the clear.
+fn same_origin(u: &Url, site: &Url) -> bool {
+    u.scheme() == site.scheme()
+        && u.host_str() == site.host_str()
+        && u.port_or_known_default() == site.port_or_known_default()
+}
+
 /// What a session GET gave back.
 enum Fetched {
     Page(String),
@@ -1021,8 +1027,8 @@ enum Fetched {
 async fn session_get(client: &Client, session: &WebSession, url: &str) -> Result<Fetched> {
     let site = Url::parse(&client.site)?;
     let u = Url::parse(url).context("not a valid link")?;
-    if u.host_str() != site.host_str() {
-        bail!("refusing to send the session to another host");
+    if !same_origin(&u, &site) {
+        bail!("refusing to send the session to another address");
     }
     let http = no_redirect_client()?;
     let resp = http

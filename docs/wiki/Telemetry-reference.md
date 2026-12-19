@@ -221,7 +221,7 @@ see what the app runs on and which speech models are fast enough there. Consent 
   minidump is a small snapshot of the crashed process). Sentry's crash reporter re-runs the same
   executable as a helper process; code before `sentry::init` also runs there, which is why the
   updater's early step checks for `_SENTRY_CRASH_REPORTER_SERVER` and does nothing in that case;
-- `before_send` = `scrub_event` and a `before_breadcrumb` hook that scrubs breadcrumb messages.
+- `before_send` = `scrub_event` and a `before_breadcrumb` hook that scrubs breadcrumb messages and drops every breadcrumb of the sign-in window (`browser`, `browser-ui`, `browser-site`), whose navigation crumbs would carry the user's own sites.
 
 Besides crashes and panics, the app reports some handled failures with `report_error`: failed
 imports, failed transcriptions, failed speaker detection, failed model installs (except network

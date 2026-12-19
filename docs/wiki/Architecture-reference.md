@@ -213,7 +213,7 @@ The commands, grouped the way `api.ts` groups them:
 | System and settings | `get_system_info`, `get_hardware_report`, `send_hardware_profile`, `get_settings`, `save_settings`, `track_ui` | `commands.rs` |
 | Updates | `get_update_status`, `check_for_updates`, `apply_update`, `mark_update_healthy` | `commands.rs` → `updater.rs` |
 | Speech models | `list_models`, `install_model`, `cancel_model_install`, `import_model_files`, `delete_model` | `commands.rs` |
-| Library and playback | `list_recordings`, `get_recording`, `import_files`, `import_link`, `submit_decoded_audio`, `rename_recording`, `delete_recording`, `transcribe`, `cancel_transcription`, `update_segment_text`, `get_waveform`, `media_url`, `prepare_playback_wav` | `commands.rs` |
+| Library and playback | `list_recordings`, `get_recording`, `import_files`, `import_link`, `import_url`, `submit_decoded_audio`, `rename_recording`, `delete_recording`, `transcribe`, `cancel_transcription`, `update_segment_text`, `get_waveform`, `media_url`, `prepare_playback_wav` | `commands.rs` |
 | Export | `export_transcript`, `preview_export`, `pdf_unsupported` | `commands.rs` |
 | Notes and tasks | `add_note`, `update_note`, `delete_note`, `list_all_notes`, `list_tasks`, `add_action_items`, `create_task`, `update_task`, `set_task_done`, `delete_task`, `restore_task` | `commands.rs` |
 | Search and topics | `search`, `related_segments`, `list_tags`, `segments_for_tag` | `commands.rs` |
@@ -303,7 +303,9 @@ Step by step:
    files are added to Tauri's asset scope so the web view may load them. `import_url`
    ([`remote_import.rs`](../../src-tauri/src/remote_import.rs)) does the same for a link (a media
    file, an Adobe Connect or a [BigBlueButton](BigBlueButton-reference.md) recording),
-   downloading it in the background first.
+   downloading it in the background first. At most three link downloads run at once; the rest
+   show "Waiting for other downloads…". Deleting a recording cancels its download, and the
+   download task removes what it wrote.
 2. **Decode.** `prepare_and_queue` runs `worker::prepare_audio` on the blocking pool (at most two
    at once). It decodes the file to 16 kHz mono with `wwta_core::audio::decode_to_16k_mono`,
    writes `pcm16k.wav` (the cached audio every later step reuses) and `peaks.u8` (waveform peaks,
@@ -347,8 +349,10 @@ stateDiagram-v2
 ```
 
 A cancelled or interrupted job never leaves a half-written transcript: segments are only replaced
-at the end. On startup, `Db::reset_interrupted` sets recordings left `queued` or `transcribing` back to
-`ready` (if they have segments) or `new`.
+at the end. On startup, `remote_import::mark_interrupted_downloads` first turns recordings whose
+link download didn't finish (source file missing from their folder) into `error`, removing
+partial `.part` files. Then `Db::reset_interrupted` sets recordings left `queued` or `transcribing`
+back to `ready` (if they have segments) or `new`.
 
 ### From transcript to AI
 

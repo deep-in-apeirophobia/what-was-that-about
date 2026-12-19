@@ -10,6 +10,10 @@
   var KEY = "__wwtaFinder";
   if (window[KEY]) return;
   var MAX = 200;
+  // Keep in step with page_media::MAX_REPORT_BYTES (counted in UTF-16 units here, so a
+  // report this accepts can still be refused there; that only drops one poll).
+  var MAX_BYTES = 512 * 1024;
+  var stringify = JSON.stringify;
   var MEDIA_EXTS = __MEDIA_EXTS__;
   var isTop = window === window.top;
   var page = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
@@ -228,15 +232,25 @@
         if (it && typeof it.u === "string" && typeof it.k === "string") add(it.u, it.k, it.n, it.t);
       }
     });
-    // The app calls this with the last `seq` it saw; items are sent only when the list changed.
+    // The app calls this with the last `seq` it saw and the page id it saw it on. Items are
+    // sent when the list changed, or when this is a page the app hasn't read yet. The answer
+    // is a JSON string, serialized with the `JSON.stringify` captured before any page script
+    // ran and refused here if it's too big: page scripts can patch the built-ins this reads,
+    // but not a string's length, so a hostile page can't push more than the cap into the app.
     Object.defineProperty(window, KEY, {
-      value: function (since) {
-        return {
-          page: page,
-          seq: seq,
-          title: text(document.title, 160),
-          items: seq > since ? Array.from(found.values()) : null,
-        };
+      value: function (since, knownPage) {
+        var s;
+        try {
+          s = stringify({
+            page: page,
+            seq: seq,
+            title: text(document.title, 160),
+            items: seq > since || knownPage !== page ? Array.from(found.values()) : null,
+          });
+        } catch (_) {
+          return null;
+        }
+        return typeof s === "string" && s.length <= MAX_BYTES ? s : null;
       },
       writable: false,
       configurable: false,

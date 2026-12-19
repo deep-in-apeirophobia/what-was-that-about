@@ -429,6 +429,8 @@ async fn fetch_text(
         .apply(client.get(url.clone()))
         .send()
         .await
+        // `without_url`: errors are shown and stored, and links can carry tokens.
+        .map_err(|e| e.without_url())
         .context("couldn't reach the BigBlueButton server")?;
     if let Some(why) = refused(&resp) {
         return Ok(Err(Some(why)));
@@ -439,6 +441,7 @@ async fn fetch_text(
     Ok(Ok(resp
         .text()
         .await
+        .map_err(|e| e.without_url())
         .context("the download was interrupted")?))
 }
 
@@ -581,14 +584,18 @@ pub async fn download_slides(
 }
 
 async fn fetch_image(client: &reqwest::Client, auth: &Auth, url: &Url) -> Result<Vec<u8>> {
-    let resp = auth.apply(client.get(url.clone())).send().await?;
+    let resp = auth
+        .apply(client.get(url.clone()))
+        .send()
+        .await
+        .map_err(|e| e.without_url())?;
     if let Some(why) = refused(&resp) {
         return Err(protected(&why));
     }
     if !resp.status().is_success() {
         bail!("the server answered {}", resp.status());
     }
-    Ok(resp.bytes().await?.to_vec())
+    Ok(resp.bytes().await.map_err(|e| e.without_url())?.to_vec())
 }
 
 /// Slide images are stored as JPEG (the PDF export embeds them as they are). A JPEG is kept;

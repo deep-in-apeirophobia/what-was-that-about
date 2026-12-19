@@ -496,6 +496,13 @@ fn file_urls_get_the_token_only_on_the_site() {
     assert!(c
         .file_download_url("https://moodle.example.edu:8443/lms/pluginfile.php/1/x.mp4")
         .is_none());
+    // Plain http to the site's own host (even on port 443) would send the token in the clear.
+    assert!(c
+        .file_download_url("http://moodle.example.edu:443/lms/pluginfile.php/1/x.mp4")
+        .is_none());
+    assert!(c
+        .file_download_url("http://moodle.example.edu/lms/pluginfile.php/1/x.mp4")
+        .is_none());
     assert!(c
         .file_download_url("https://moodle.example.edu/other/pluginfile.php/1/x.mp4")
         .is_none());

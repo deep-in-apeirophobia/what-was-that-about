@@ -18,7 +18,7 @@ flowchart TB
     imp["remote_import::import_url"]
     ui -- "browser_* commands" --> rust
     rust -- "browser://state event<br/>(to browser-ui only)" --> ui
-    rust -- "every second: evaluate __wwtaFinder(seq)" --> site
+    rust -- "every second: evaluate __wwtaFinder(seq, page)" --> site
     site -. "return value, checked by page_media" .-> rust
     rust -- "cookies_for_url(link)" --> site
     rust --> imp
@@ -49,18 +49,21 @@ Cookies with an expiry date survive a restart. Session cookies (no expiry) end w
 
 ## The channel for results
 
-The site view has no channel to the app. A script, [`browser_finder.js`](../../src-tauri/src/browser_finder.js), runs in every page and frame of the site view before the page's own scripts (`initialization_script_for_all_frames`). It keeps a list of what it finds. Once a second, `spawn_poll` in [`browser.rs`](../../src-tauri/src/browser.rs) evaluates `window.__wwtaFinder(<last seq>)` in the site view with `eval_with_callback` and reads the return value:
+The site view has no channel to the app. A script, [`browser_finder.js`](../../src-tauri/src/browser_finder.js), runs in every page and frame of the site view before the page's own scripts (`initialization_script_for_all_frames`). It keeps a list of what it finds. Once a second, `spawn_poll` in [`browser.rs`](../../src-tauri/src/browser.rs) evaluates `window.__wwtaFinder(<last seq>, <last page id>)` in the site view with `eval_with_callback` and reads the return value, a JSON string:
 
 ```json
 { "page": "k3j2…", "seq": 7, "title": "Week 3", "items": [{ "u": "https://…/a.mp4", "k": "element", "n": "Lecture 1", "t": "video/mp4" }] }
 ```
 
-`items` is `null` when nothing changed since that `seq`. A new `page` id means a new document.
+`items` is `null` when nothing changed since that `seq` on that page. A new `page` id means a new document, and a page the app hasn't read yet always sends its whole list. (The app clears its list when a load starts, while the old document can still answer one poll; the page id keeps that answer from hiding the new page's items.) Only one poll is out at a time; one that gets no answer is given up after 10 seconds.
+
+The script serializes its answer with the `JSON.stringify` it captured before any page script ran, and returns nothing if the string is longer than 512 KB. Page scripts can patch the built-ins the script reads, but not a string's length, so a hostile page can't push more than that into the app.
 
 The page can't start a message. It can only change what the call returns, and it can do that anyway, since the script runs in the page's own JavaScript world. So nothing in the answer is trusted. [`page_media::parse_report`](../../crates/wwta-core/src/page_media.rs) checks it:
 
 - An answer over 512 KB is ignored. At most 200 items, links up to 4,096 characters.
 - Links must parse as `http` or `https` with a host.
+- An item may not be closer to this computer than the page it was found on (`page_media::item_allowed_from`). A page on the internet can't list `127.0.0.1`, `localhost` or a local-network address such as `192.168.1.1`; a page on the local network can list local-network files. Without this, one click would make the app send a request, with that host's cookies, to a router or a local service. The app's HTTP client applies the same rule to redirects.
 - The kind of each item comes from the link alone (`classify_found`). The page's own label counts in two cases only. `player` marks a player that can't be downloaded. `element` or `media`, together with a Content-Type, picks a file type for a media link without an extension.
 - Names lose control characters and bidi overrides, and are cut to 120 characters.
 
@@ -108,7 +111,9 @@ The site may be hostile: a compromised portal, a malicious link a student follow
 | Read library files through the `asset:` protocol | Tauri derives that protocol's `Access-Control-Allow-Origin` from a web view's first URL. The site view starts on the app's `browser-start.html`, so the header names the app's origin and a site's fetch fails. |
 | Frame a generated doc (`wwta-doc://`), which receives transcript data | The protocol answers 403 to every web view except `main`. |
 | Make the app import something on its own | Imports start only from the toolbar's buttons. The page can put a link in the list. The user sees its name, kind and host, and the import sends that host only its own cookies. |
-| Flood the app with data, or spoof names | The checks in `parse_report`. |
+| Flood the app with data, or spoof names | The size cap inside the page, one poll at a time, and the checks in `parse_report`. |
+| Aim an import at this computer or the local network | `item_allowed_from` for listed items, and the HTTP client's redirect policy (`models::redirect_policy`) for redirects. Both compare by address only, with no DNS lookup, so a public name that resolves to a private address isn't caught. |
+| Leak the user's browsing to crash reports | The Sentry plugin records each web view's navigations with the full URL. `before_breadcrumb` drops every breadcrumb of the sign-in window's window and web views. |
 | Spoof the address bar | The app shows `Webview::url`, which comes from the engine. |
 | Read the site's cookies back from the app | The cookies go only into the download request. They aren't stored, logged or sent to the toolbar. |
 

@@ -88,6 +88,7 @@ pub fn run() {
             let data = app.path().app_data_dir()?;
             let paths = Paths::new(data)?;
             let db = Db::open(&paths.data.join("library.sqlite"))?;
+            remote_import::mark_interrupted_downloads(&db, &paths)?;
             db.reset_interrupted()?;
             let scope = app.asset_protocol_scope();
             for r in db.list_recordings()? {

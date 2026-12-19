@@ -20,7 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
@@ -95,6 +95,8 @@ struct Inner {
     imported: HashMap<FoundKind, u32>,
     /// The start page's address (it differs between platforms and development builds).
     start: Option<Url>,
+    /// When the poll now waiting for the page's answer was sent.
+    polling: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -230,11 +232,20 @@ fn create(app: &AppHandle) -> anyhow::Result<()> {
     let load_app = app.clone();
     let title_app = app.clone();
     let download_app = app.clone();
+    let nav_app = app.clone();
     #[allow(unused_mut)]
     let mut site = WebviewBuilder::new(SITE, WebviewUrl::App(START_PAGE.into()))
         .initialization_script_for_all_frames(finder_script())
         .on_navigation(move |url| {
-            let ok = page_media::navigation_allowed(url.as_str()) || is_start_page(url);
+            let ok = page_media::navigation_allowed(url.as_str()) || {
+                // Once the start page's address is known, only that exact address; before
+                // (its first load), anything shaped like it.
+                let start = browser(&nav_app).inner.lock().unwrap().start.clone();
+                match start {
+                    Some(start) => same_page(url, &start),
+                    None => is_start_page(url),
+                }
+            };
             if !ok {
                 log::info!(
                     "sign-in window: blocked a navigation to a {}: link",
@@ -321,6 +332,14 @@ fn create(app: &AppHandle) -> anyhow::Result<()> {
 }
 
 /// The start page, which is an app page.
+/// Same scheme, host, port and path (query and fragment ignored).
+fn same_page(a: &Url, b: &Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
+        && a.path() == b.path()
+}
+
 fn is_start_page(url: &Url) -> bool {
     let local = matches!(url.scheme(), "tauri")
         || matches!(url.host_str(), Some("localhost" | "tauri.localhost"));
@@ -428,7 +447,10 @@ fn linux_toolbar_height(view: webkit2gtk::WebView, h: i32) {
 // ------------------------------------------------------------------ reading the page
 
 const POLL_JS: &str = "(function(){try{var f=window.__wwtaFinder;\
-    return typeof f==='function'?f(__SINCE__):{none:1}}catch(e){return {none:1}}})()";
+    return typeof f==='function'?f(__SINCE__,'__PAGE__'):{none:1}}catch(e){return {none:1}}})()";
+
+/// A poll whose answer hasn't come back is given up on after this long.
+const POLL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Ask the page for its list every [`POLL`] while the window is open.
 fn spawn_poll(app: AppHandle) {
@@ -452,21 +474,43 @@ fn spawn_poll(app: AppHandle) {
                     push(&app);
                 }
             }
-            let since = browser(&app).inner.lock().unwrap().seq;
-            let js = POLL_JS.replace("__SINCE__", &since.to_string());
+            // One poll at a time: a page that answers slowly (or hugely) mustn't pile them up.
+            let (since, page) = {
+                let b = browser(&app);
+                let mut g = b.inner.lock().unwrap();
+                if g.polling.is_some_and(|t| t.elapsed() < POLL_TIMEOUT) {
+                    continue;
+                }
+                g.polling = Some(Instant::now());
+                // `page` is the id parse_report kept: ASCII letters and digits only.
+                (g.seq, g.page.clone())
+            };
+            let js = POLL_JS
+                .replace("__SINCE__", &since.to_string())
+                .replace("__PAGE__", &page);
             let cb_app = app.clone();
-            let _ = site.eval_with_callback(js, move |raw| on_report(&cb_app, &raw));
+            let sent = site.eval_with_callback(js, move |raw| {
+                browser(&cb_app).inner.lock().unwrap().polling = None;
+                on_report(&cb_app, &raw);
+            });
+            if sent.is_err() {
+                browser(&app).inner.lock().unwrap().polling = None;
+            }
         }
     });
 }
 
 fn on_report(app: &AppHandle, raw: &str) {
-    let Some(r) = page_media::parse_report(raw) else {
+    let Some(mut r) = page_media::parse_report(raw) else {
         return;
     };
     let b = browser(app);
     {
         let mut g = b.inner.lock().unwrap();
+        // Never closer to this machine than the page (see item_allowed_from).
+        let page_url = g.url.clone();
+        r.items
+            .retain(|f| page_media::item_allowed_from(&f.url, &page_url));
         let new_page = r.page != g.page;
         if !new_page && r.seq <= g.seq {
             return;
@@ -477,7 +521,14 @@ fn on_report(app: &AppHandle, raw: &str) {
             return;
         }
         g.page = r.page;
-        g.seq = r.seq;
+        // A new page always sends its whole list (the poll passes the page id it knows). If
+        // one still came back without items, ask for everything again next time rather than
+        // trusting its `seq`.
+        g.seq = if new_page && r.items.is_empty() {
+            0
+        } else {
+            r.seq
+        };
         // Keep files the user tried to download on this page.
         let downloads: Vec<Found> = if new_page {
             vec![]

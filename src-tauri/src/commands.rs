@@ -786,6 +786,7 @@ pub fn rename_recording(
 #[tauri::command]
 pub fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.worker.cancel(&id);
+    crate::remote_import::cancel_download(&id);
     if let Some(scan) = state.slide_jobs.lock().unwrap().get(&id) {
         scan.store(true, std::sync::atomic::Ordering::Relaxed);
     }
