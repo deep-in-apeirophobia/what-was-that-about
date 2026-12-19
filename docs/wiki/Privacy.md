@@ -53,7 +53,7 @@ Other things to know:
 
 - The agent may keep its own history of these sessions on this computer, as it does for your coding sessions. Claude Code, for example, writes them under `~/.claude/projects/`. The app starts the agent in an empty folder, `agent-workdir` inside the app's data folder, so its project files land there.
 - The agent loads its own configuration: your global instructions (such as `CLAUDE.md`), its settings and any MCP servers you set up for it. They can change its answers.
-- The app refuses the agent's requests to read files, write files, run commands or browse. It answers every permission request itself and grants only its own tools (searching and reading the recording or library the question is about). An agent you have set up to skip permission prompts entirely would not ask; the app never selects such a mode.
+- The app refuses the agent's requests to read files, write files, run commands or browse. It answers every permission request itself and grants only its own tools: searching and reading the recording or library the request is about, and for Docs writing the draft. An agent you have set up to skip permission prompts entirely would not ask; the app never selects such a mode.
 - **Run with npx** lets `npx` download the agent's adapter from npm the first time it starts. Nothing is downloaded while it is off.
 - OpenRouter gets nothing in this mode, except your search words and transcript text for [semantic search](Search-and-topics.md#search-by-meaning) if you turned that on, since local agents can't make embeddings.
 - The app shows no prompt before it first sends something to the agent. Choosing **Local agent** and an agent is the consent, as adding an OpenRouter key is.

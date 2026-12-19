@@ -217,6 +217,18 @@ const FALLBACK_MESSAGES: Record<NonNullable<AgentProbe["errorKind"]>, string> = 
   other: "The agent couldn't be started.",
 };
 
+/**
+ * What a failed test says. `message` is the backend's error text ("agent not installed: <hint>",
+ * "agent timed out: initialize"), which is made for logs and toasts: show the hint on its own for
+ * a missing agent or a needed sign-in, and plain words for a crash or a timeout.
+ */
+export function probeMessage(p: AgentProbe): string {
+  const kind = p.errorKind ?? "other";
+  if ((kind === "missing" || kind === "auth") && p.hint) return p.hint;
+  if (kind === "crashed" || kind === "timeout") return FALLBACK_MESSAGES[kind];
+  return p.message || FALLBACK_MESSAGES[kind];
+}
+
 /** One line about a working agent: "Claude Code 0.118 · ready · images: yes". */
 export function readyLine(p: AgentProbe): string {
   const info = p.info;
@@ -237,7 +249,7 @@ export function ProbeResult({
 }) {
   if (probe.ok) return <Notice tone="ok">{readyLine(probe)}</Notice>;
   const kind = probe.errorKind ?? "other";
-  const message = probe.message || FALLBACK_MESSAGES[kind];
+  const message = probeMessage(probe);
   // methods the app can run itself; the others mean "log in from a terminal", which the hint says
   const methods = kind === "auth" ? (probe.info?.authMethods ?? []).filter((m) => !m.terminal) : [];
   return (
@@ -475,10 +487,8 @@ export function AgentRows({ settings, update }: { settings: Settings; update: Up
         </div>
         {missing && status && (
           <Notice tone="info">
-            <div>
-              <b className="font-medium text-fg">{name} isn't installed.</b> <HintText text={status.installHint} />
-            </div>
-            {status.npxAvailable && <div>Or turn on Run with npx below.</div>}
+            {/* the hint names the agent and says how to install it (and about npx where it applies) */}
+            <HintText text={status.installHint} />
           </Notice>
         )}
         {agent.preset === "" && <p className="text-[12.5px] text-warn">Pick an agent to use the AI features.</p>}

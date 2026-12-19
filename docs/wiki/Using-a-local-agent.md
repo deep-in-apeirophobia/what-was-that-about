@@ -20,23 +20,23 @@ The app talks to agents with the [Agent Client Protocol](https://agentclientprot
 | Agent | What the app runs | Install | Sign in |
 |---|---|---|---|
 | Claude Code | `claude-agent-acp`, the ACP adapter for Claude Code | `npm i -g @agentclientprotocol/claude-agent-acp` (needs Node.js 22 or newer) | Run `claude` in a terminal and log in. The adapter uses the same login. |
-| Codex | `codex-acp`, the ACP adapter for Codex | `npm i -g @agentclientprotocol/codex-acp` (needs Node.js 22 or newer) | Run `codex login`, or press **Sign in** after a test in Settings |
+| Codex | `codex-acp`, the ACP adapter for Codex | `npm i -g @agentclientprotocol/codex-acp` (needs Node.js 22 or newer) | Run `codex` in a terminal and log in, or press **Sign in** when a test asks for it |
 | Gemini CLI | `gemini --acp` | [Gemini CLI](https://github.com/google-gemini/gemini-cli): `npm i -g @google/gemini-cli` | Run `gemini` in a terminal and sign in |
 | Antigravity (experimental) | `antigravity acp --process-per-session` | Install Antigravity and make sure `antigravity` is on your `PATH` | Open Antigravity and sign in |
 | Custom | The program and arguments you enter | Any agent with an ACP mode, for example OpenCode (`opencode` with `acp`), Goose (`goose` with `acp`) or GitHub Copilot CLI (`npx` with `@github/copilot --acp`) | As that agent requires |
 
-The app looks for these programs on your `PATH` and in the usual install folders (npm's global folder, `~/.local/bin`, Volta, Homebrew and so on). If yours is somewhere else, choose **Custom** and enter its full path.
+The app looks for these programs on your `PATH` and in the usual install folders (npm's global folder, `~/.local/bin`, Volta, Homebrew and so on). If yours is somewhere else, add that folder to your `PATH`, or choose **Custom** and enter its full path. A Custom agent doesn't get the extra settings the app gives a known one: for Codex, add `INITIAL_AGENT_MODE=read-only` under **Environment variables**. The app still refuses the agent's requests to touch files or run commands.
 
 ### Run with npx
 
-For Claude Code and Codex, if the adapter isn't installed but Node.js is, the card says **can run with npx** and Settings shows a **Run with npx** switch. With it on, `npx` downloads the adapter from npm the first time the agent starts, and the first test can take a minute or two. It is off by default; nothing is downloaded until you turn it on.
+For Claude Code and Codex, if the adapter isn't installed but `npx` (part of Node.js) is, the card says **Not installed · can run with npx** and Settings shows a **Run with npx** switch. With it on, `npx` downloads the adapter from npm the first time the agent starts, and the first test can take a minute or two. It is off by default; nothing is downloaded until you turn it on.
 
 ## Set it up
 
 1. Install the agent and sign in to it, as in the table above. Check that it works in a terminal.
 2. In **Settings → AI features**, set **AI provider** to **Local agent**. You can also choose **Use an agent installed on this computer** in the first-run setup.
 3. Pick the agent. Each card says where it was found, or that it isn't installed. After installing one, press **Check again**.
-4. Press **Test**. The app starts the agent and sends it one short prompt. A working agent shows a line such as "Claude Code 0.118 · ready · images: yes".
+4. Press **Test**. The app starts the agent and sends it one short prompt. A working agent shows a line such as "Claude Code 0.118.0 · ready · images: yes · answered in 2.4 s". If the agent offers its own way to sign in, such as Codex's ChatGPT login, a failed test shows a **Sign in** button.
 5. Choose a **Model** if you want one other than the agent's default. The list is filled in after a successful test.
 
 **Reasoning effort**, **AI output language**, **Analyze automatically** and **Add action items to Tasks** work as with OpenRouter. Reasoning effort applies only to agents that offer the choice.
@@ -51,16 +51,16 @@ The app refuses the agent's requests to read or write files, run commands or bro
 
 ## When something goes wrong
 
-The test, and any AI action that fails, says what is wrong. A message about a missing agent or a sign-in comes with an **Open Settings** button.
+**Test** says what is wrong. An AI action that fails says it in its error message, in a shorter form; when the agent is missing or needs a sign-in, that message has an **Open Settings** button.
 
-| Message | What to do |
-|---|---|
-| "… isn't installed" | Install it with the command shown (it has a copy button) and press **Check again**, or turn on **Run with npx** |
-| "This agent needs Node.js 22 or newer" | Install a current Node.js from [nodejs.org](https://nodejs.org) |
-| "Sign in to … first" | Log in to the agent in a terminal as the message says, or press **Sign in** if it shows one, then **Test** again |
-| "The agent didn't respond" | It started but didn't answer in time. Press **Test** again. The log file has details ([Troubleshooting](Troubleshooting.md#log-files)) |
-| "The agent stopped unexpectedly" | The agent's process ended mid-request. The next request starts it again. If it keeps happening, check that the agent works on its own |
-| "The agent declined to answer" | Its provider refused the request. Rephrase or try again |
+| Test says | An AI action says | What to do |
+|---|---|---|
+| "… isn't installed. Install it with …" | "agent not installed: …" | Install it with the command shown (it has a copy button) and press **Check again**, or turn on **Run with npx** |
+| "This agent needs Node.js 22 or newer." | "agent not installed: This agent needs Node.js 22 or newer." | Install a current Node.js from [nodejs.org](https://nodejs.org) |
+| "Sign in to … first: …" | "agent needs sign-in: …" | Log in to the agent in a terminal as the message says, or press **Sign in** if it shows one, then **Test** again |
+| "The agent didn't respond. Details are in the log." | "agent timed out: …" | It started but didn't answer in time: 30 seconds to start (2 minutes through npx), 3 minutes without any sign of progress during an answer. Press **Test** again. The log file has details ([Troubleshooting](Troubleshooting.md#log-files)) |
+| "The agent stopped unexpectedly." | "agent stopped unexpectedly" | The agent's process ended mid-request. The next request starts it again. Changing the agent settings while it works also ends the request this way. If it keeps happening, check that the agent works on its own |
+| | "the agent declined to answer" | Its provider refused the request. Rephrase or try again |
 
 More in [Troubleshooting](Troubleshooting.md#local-agents).
 

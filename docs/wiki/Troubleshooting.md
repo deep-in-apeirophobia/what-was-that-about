@@ -50,11 +50,11 @@ Press **Test** under **Settings → AI features** after each fix. [Using a local
 
 **"agent needs sign-in" or "Sign in to … first".** The agent isn't logged in. Run the command the message shows in a terminal and log in, then press **Test** again. Some agents, such as Codex, show a **Sign in** button that does it from the app.
 
-**"The agent didn't respond".** It started but didn't answer in time. The first start through npx can take a minute or two while it downloads. Press **Test** again; if it keeps failing, the log file has the details.
+**"The agent didn't respond" or "agent timed out".** It started but didn't answer in time: it has 30 seconds to start (2 minutes through npx) and 3 minutes without any sign of progress while answering. The first start through npx can take a minute or two while it downloads. Press **Test** again; if it keeps failing, the log file has the details.
 
-**"The agent stopped unexpectedly".** The agent's process ended in the middle of a request. The next request starts it again. If it keeps happening, check that the agent works on its own in a terminal.
+**"agent stopped unexpectedly".** The agent's process ended in the middle of a request. The next request starts it again. Changing the agent, its model or the AI provider while a request runs also ends it this way. If it keeps happening, check that the agent works on its own in a terminal.
 
-**"The agent declined to answer".** The agent's provider refused the request. Try again, or rephrase the question.
+**"the agent declined to answer".** The agent's provider refused the request. Try again, or rephrase the question.
 
 **Answers are slow.** Agents start a session with a large built-in prompt for every request, so they are slower than OpenRouter. Fix transcript is the slowest, since it sends many small parts.
 

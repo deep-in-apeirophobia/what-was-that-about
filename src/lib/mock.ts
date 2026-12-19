@@ -1007,32 +1007,33 @@ const MOCK_AGENTS: PresetStatus[] = [
     name: "Claude Code",
     found: "/home/you/.npm-global/bin/claude-agent-acp",
     npxAvailable: false,
-    installHint: "npm i -g @agentclientprotocol/claude-agent-acp",
-    loginHint: "run `claude` in a terminal and log in, then press Test again",
+    installHint:
+      "Claude Code's ACP adapter isn't installed. Install it with `npm i -g @agentclientprotocol/claude-agent-acp`, or allow running it with npx.",
+    loginHint: "Sign in to Claude Code first: run `claude` in a terminal and log in, then press Test again.",
   },
   {
     id: "codex",
     name: "Codex",
     found: null,
     npxAvailable: true,
-    installHint: "npm i -g @agentclientprotocol/codex-acp",
-    loginHint: "run `codex login` in a terminal, then press Test again",
+    installHint: "Codex's ACP adapter isn't installed. Install it with `npm i -g @agentclientprotocol/codex-acp`, or allow running it with npx.",
+    loginHint: "Sign in to Codex first: run `codex` in a terminal and log in, or press Sign in, then press Test again.",
   },
   {
     id: "gemini",
     name: "Gemini CLI",
     found: null,
     npxAvailable: false,
-    installHint: "npm i -g @google/gemini-cli",
-    loginHint: "run `gemini` in a terminal and sign in, then press Test again",
+    installHint: "Gemini CLI isn't installed. Install it with `npm i -g @google/gemini-cli`.",
+    loginHint: "Sign in to Gemini CLI first: run `gemini` in a terminal and log in, then press Test again.",
   },
   {
     id: "antigravity",
     name: "Antigravity",
     found: null,
     npxAvailable: false,
-    installHint: "Install Antigravity and make sure `antigravity` is on PATH",
-    loginHint: "open Antigravity and sign in, then press Test again",
+    installHint: "Antigravity isn't installed, or its `antigravity` command isn't on PATH.",
+    loginHint: "Sign in to Antigravity first: open it and log in, then press Test again.",
   },
 ];
 let codexSignedIn = false;
@@ -1082,14 +1083,18 @@ const probeFail = (errorKind: NonNullable<AgentProbe["errorKind"]>, message: str
   replyMs: null,
 });
 
+// Shaped like the backend's `AgentProbe::failed`: `message` is the error text, `hint` the
+// install or sign-in text for a missing agent or a needed sign-in.
+const missingProbe = (hint: string): AgentProbe => probeFail("missing", `agent not installed: ${hint}`, null, hint);
+
 async function probeMockAgent(a: AgentSettings): Promise<AgentProbe> {
-  if (a.preset === "") return probeFail("missing", "Choose an agent first.");
+  if (a.preset === "") return missingProbe("choose an agent in Settings");
   if (a.preset === "custom") {
     const program = a.command.trim();
-    if (!program) return probeFail("missing", "Enter the agent's program first.");
+    if (!program) return missingProbe("enter the agent's command in Settings");
     await sleep(900);
-    if (/crash/i.test(program)) return probeFail("crashed", "The agent stopped unexpectedly.");
-    if (/hang|slow/i.test(program)) return probeFail("timeout", "The agent didn't respond. Details are in the log.");
+    if (/crash/i.test(program)) return probeFail("crashed", "agent stopped unexpectedly");
+    if (/hang|slow/i.test(program)) return probeFail("timeout", "agent timed out: initialize");
     const name = program.split(/[\\/]/).pop() || program;
     return {
       ok: true,
@@ -1104,13 +1109,11 @@ async function probeMockAgent(a: AgentSettings): Promise<AgentProbe> {
   const viaNpx = !st.found && a.allowNpx && st.npxAvailable;
   if (!st.found && !viaNpx) {
     await sleep(250);
-    const what = st.id === "claude" || st.id === "codex" ? `${st.name}'s ACP adapter` : st.name;
-    const npx = st.npxAvailable ? ", or allow running it with npx" : "";
-    return probeFail("missing", `${what} isn't installed. Install it with \`${st.installHint}\`${npx}.`);
+    return missingProbe(st.installHint);
   }
   await sleep(viaNpx ? 2600 : 1400);
   if (st.id === "codex" && !codexSignedIn) {
-    return probeFail("auth", `Sign in to Codex first: ${st.loginHint}.`, MOCK_AGENT_INFO.codex);
+    return probeFail("auth", `agent needs sign-in: ${st.loginHint}`, MOCK_AGENT_INFO.codex, st.loginHint);
   }
   const info = MOCK_AGENT_INFO[st.id as "claude" | "codex"];
   return { ok: true, info: { ...info, authMethods: [...info.authMethods] }, errorKind: null, message: null, hint: null, replyMs: viaNpx ? 4100 : 2380 };

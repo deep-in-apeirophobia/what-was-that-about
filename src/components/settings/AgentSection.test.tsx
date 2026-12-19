@@ -18,10 +18,32 @@ const { useSettings } = await import("../../store/settings");
 
 const mocked = api as unknown as Record<"saveSettings" | "detectAgents" | "probeAgent" | "authenticateAgent", ReturnType<typeof vi.fn>>;
 
+// hints as crates/wwta-core/src/acp/presets.rs words them
 const STATUSES: PresetStatus[] = [
-  { id: "claude", name: "Claude Code", found: "/usr/local/bin/claude-agent-acp", npxAvailable: false, installHint: "npm i -g @agentclientprotocol/claude-agent-acp", loginHint: "run `claude`" },
-  { id: "codex", name: "Codex", found: null, npxAvailable: true, installHint: "npm i -g @agentclientprotocol/codex-acp", loginHint: "run `codex login`" },
-  { id: "gemini", name: "Gemini CLI", found: null, npxAvailable: false, installHint: "npm i -g @google/gemini-cli", loginHint: "run `gemini`" },
+  {
+    id: "claude",
+    name: "Claude Code",
+    found: "/usr/local/bin/claude-agent-acp",
+    npxAvailable: false,
+    installHint: "Claude Code's ACP adapter isn't installed. Install it with `npm i -g @agentclientprotocol/claude-agent-acp`, or allow running it with npx.",
+    loginHint: "Sign in to Claude Code first: run `claude` in a terminal and log in, then press Test again.",
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    found: null,
+    npxAvailable: true,
+    installHint: "Codex's ACP adapter isn't installed. Install it with `npm i -g @agentclientprotocol/codex-acp`, or allow running it with npx.",
+    loginHint: "Sign in to Codex first: run `codex` in a terminal and log in, or press Sign in, then press Test again.",
+  },
+  {
+    id: "gemini",
+    name: "Gemini CLI",
+    found: null,
+    npxAvailable: false,
+    installHint: "Gemini CLI isn't installed. Install it with `npm i -g @google/gemini-cli`.",
+    loginHint: "Sign in to Gemini CLI first: run `gemini` in a terminal and log in, then press Test again.",
+  },
 ];
 
 const INFO: AgentInfo = {
@@ -81,20 +103,20 @@ describe("AI provider and agent rows", () => {
     render(<Harness />);
     fireEvent.click(await screen.findByRole("radio", { name: /Gemini CLI/ }));
     expect(agentNow().preset).toBe("gemini");
-    expect(await screen.findByText("Gemini CLI isn't installed.")).toBeTruthy();
+    expect(await screen.findByText(/^Gemini CLI isn't installed\. Install it with/)).toBeTruthy();
     expect(screen.getByText("npm i -g @google/gemini-cli")).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "Run with npx" })).toBeNull();
 
     fireEvent.click(screen.getByRole("radio", { name: /Codex/ }));
-    expect(await screen.findByText("Or turn on Run with npx below.")).toBeTruthy();
+    expect(await screen.findByText(/, or allow running it with npx\./)).toBeTruthy();
     fireEvent.click(screen.getByRole("switch", { name: "Run with npx" }));
     expect(agentNow()).toMatchObject({ preset: "codex", allowNpx: true });
-    await waitFor(() => expect(screen.queryByText("Codex isn't installed.")).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Codex's ACP adapter isn't installed/)).toBeNull());
 
     // npx is per agent: another preset starts without it
     fireEvent.click(screen.getByRole("radio", { name: /Gemini CLI/ }));
     expect(agentNow()).toMatchObject({ preset: "gemini", allowNpx: false });
-    expect(await screen.findByText("Gemini CLI isn't installed.")).toBeTruthy();
+    expect(await screen.findByText(/^Gemini CLI isn't installed\./)).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "Run with npx" })).toBeNull();
   });
 
@@ -125,8 +147,9 @@ describe("AI provider and agent rows", () => {
         ],
       },
       errorKind: "auth",
-      message: "Sign in to Codex first: run `codex login` in a terminal, then press Test again.",
-      hint: null,
+      // as the backend sends it: the error text, and the hint on its own
+      message: "agent needs sign-in: Sign in to Codex first: run `codex login` in a terminal, then press Test again.",
+      hint: "Sign in to Codex first: run `codex login` in a terminal, then press Test again.",
       replyMs: null,
     });
     mocked.probeAgent.mockResolvedValueOnce({ ...ok, info: { ...INFO, name: "Codex", version: "0.9" } });
@@ -134,6 +157,9 @@ describe("AI provider and agent rows", () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "Test" }));
     expect(await screen.findByText("codex login")).toBeTruthy();
+    // the hint once, without the error prefix
+    expect(screen.getAllByText("codex login")).toHaveLength(1);
+    expect(screen.queryByText(/agent needs sign-in/)).toBeNull();
     // the terminal method has no button
     expect(screen.queryByRole("button", { name: /API key/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Sign in with ChatGPT" }));
@@ -144,7 +170,7 @@ describe("AI provider and agent rows", () => {
 
   it("shows why a test failed and drops the result when the agent changes", async () => {
     useSettings.setState({ settings: { ...base, aiProvider: "agent", agent: { ...AGENT, preset: "claude" } } });
-    mocked.probeAgent.mockResolvedValue({ ok: false, info: null, errorKind: "timeout", message: null, hint: null, replyMs: null });
+    mocked.probeAgent.mockResolvedValue({ ok: false, info: null, errorKind: "timeout", message: "agent timed out: initialize", hint: null, replyMs: null });
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "Test" }));
     expect(await screen.findByText("The agent didn't respond. Details are in the log.")).toBeTruthy();
@@ -160,6 +186,22 @@ describe("AI provider and agent rows", () => {
     fireEvent.blur(args);
     expect(agentNow()).toMatchObject({ preset: "custom", command: "opencode", args: ["acp", "--name", "my agent"] });
     expect((screen.getByRole("button", { name: "Test" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("a missing agent", () => {
+  const hint = STATUSES[2].installHint;
+
+  it("says once how to install it, in the card notice and in the test result", async () => {
+    useSettings.setState({ settings: { ...base, aiProvider: "agent", agent: { ...AGENT, preset: "gemini" } } });
+    mocked.probeAgent.mockResolvedValue({ ok: false, info: null, errorKind: "missing", message: `agent not installed: ${hint}`, hint, replyMs: null });
+    render(<Harness />);
+    expect(await screen.findByText("npm i -g @google/gemini-cli")).toBeTruthy();
+    expect(screen.queryByText(/isn't installed\..*isn't installed/)).toBeNull();
+    expect(screen.getAllByText(/^Gemini CLI isn't installed\./)).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    await waitFor(() => expect(screen.getAllByText("npm i -g @google/gemini-cli")).toHaveLength(2));
+    expect(screen.queryByText(/agent not installed/)).toBeNull();
   });
 });
 

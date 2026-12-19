@@ -26,7 +26,7 @@ With a local agent the app starts the agent as a separate program and talks to i
 - **Fill in a form** becomes one agent session with no tools: the app sends the prompt and collects the reply.
 - **Look things up** works differently. The agent runs its own loop, so the app hands it the same tools (search, read and so on) as a small private tool server that only that one session can reach. When the agent calls a tool, the app runs it exactly as it would for OpenRouter, with the same speaker limit and the same citations.
 
-The agent is told to use only the app's tools. It also has its own built-in tools for files, commands and the web; the app refuses every request to use them. Agents manage their own context, so "Staying inside the model's memory" below applies to OpenRouter only. [Using a local agent](Using-a-local-agent.md) covers setting one up; the [local agents reference](Local-agents-reference.md) has the details.
+The agent is told to use only the app's tools. It also has its own built-in tools for files, commands and the web; the app refuses every request to use them. Agents manage their own context while they work, so dropping and folding tool results (see "Staying inside the model's memory" below) happens only with OpenRouter. A long chat is still summarized before it is sent, and a long transcript is still condensed for Analyze, against the context size the agent reports (128,000 tokens until it reports one). [Using a local agent](Using-a-local-agent.md) covers setting one up; the [local agents reference](Local-agents-reference.md) has the details.
 
 ## Asking a question
 

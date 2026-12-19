@@ -108,7 +108,7 @@ outside site.
 | One thread per slide scan | Finding slides in a video with ffmpeg | [`slides.rs`](../../src-tauri/src/slides.rs) |
 | `media-server` and `media-conn` threads (Linux only) | Loopback HTTP server that streams media to the player | [`media_server.rs`](../../src-tauri/src/media_server.rs) |
 | A one-off thread at startup | Detects the GPU and records the "app opened" analytics event | `telemetry_app_opened` in [`lib.rs`](../../src-tauri/src/lib.rs) |
-| A **child process** per local agent configuration | With **Local agent** selected: the coding agent (for example `claude-agent-acp` or `codex-acp`, which start their own CLI), started on the first AI request and stopped after 5 minutes idle, on a settings change and on exit. On Windows it is in a job object that kills it with the app; on Unix it runs in its own process group. | `acp::process`, `acp::client` in [`wwta-core`](../../crates/wwta-core/src/acp), held in `AppState.agent` |
+| A **child process** per local agent configuration | With **Local agent** selected: the coding agent (for example `claude-agent-acp` or `codex-acp`, which start their own CLI), started on the first AI request and stopped after 5 minutes idle, on a settings change and on exit. **Test** in Settings starts one more, stopped when the test ends. On Windows it is in a job object that kills it with the app; on Unix it runs in its own process group, and on Linux it also gets SIGTERM when the app dies. | `acp::process`, `acp::client` in [`wwta-core`](../../crates/wwta-core/src/acp), held in `AppState.agent` |
 | A **child process of the agent** per Ask or Docs turn | The tool relay: the agent starts the app's own executable with `--wwta-tool-relay <port>` as an MCP server. It only copies bytes between its stdin/stdout and the app's loopback tool bridge. | `acp::relay`, the early-exit block in [`lib.rs`](../../src-tauri/src/lib.rs); see [Local agents](Local-agents-reference.md) |
 | A short-lived **child process** | GPU probe: the app re-runs its own executable with `--wwta-probe-gpus`. Listing GPUs loads the graphics drivers (often hundreds of MB) for the life of the process, so this happens in a child that exits right away. | `gpu_probe_main` / `probe_gpus_in_child` in [`sysinfo.rs`](../../src-tauri/src/sysinfo.rs) |
 
@@ -166,7 +166,7 @@ through `State<'_, AppState>` or `app.state::<AppState>()`.
 | `slide_jobs` | `Mutex<HashMap<String, Arc<AtomicBool>>>` | Running slide scans: recording id → cancel flag |
 | `analytics` | `Arc<Analytics>` | Usage statistics client; a no-op when off or not compiled in |
 | `llm_models` | `tokio::sync::Mutex<Option<Vec<LlmModelInfo>>>` | Cached OpenRouter model list |
-| `agent` | `Mutex<Option<AgentClient>>` | The local agent client for the current `agent` settings (keyed by a hash of them); created lazily by `agent_client()`, dropped when `aiProvider` or `agent` changes, shut down on exit |
+| `agent` | `Mutex<AgentSlot>` | The local agent client for the saved settings. `agent_client()` returns it while its `AgentConfig` equals the one the settings give, else replaces it and shuts the old one down; `save_settings` drops it when `aiProvider` or `agent` changes (or the effort, with a local agent); `shutdown_agent()` stops it on exit |
 
 Cancellation follows one pattern everywhere: a job gets an `Arc<AtomicBool>`, the cancel command
 sets it, and the long-running code checks it between steps and stops with an error that reads
@@ -474,8 +474,9 @@ The SQLite schema is described in [Data and search](Data-and-search-reference.md
   [Sign-in window](Sign-in-window-reference.md#threat-model).
 - **Local agents.** The agent process runs as the user. The app advertises no file or terminal
   capabilities to it, refuses every permission request that is not for its own tools, and
-  exposes those tools only through a loopback server that accepts one connection with a
-  one-time token. See [Local agents](Local-agents-reference.md#permission-policy).
+  exposes those tools only through a loopback server per Ask or Docs turn that serves one
+  connection at a time and only after it sends that turn's random token. See
+  [Local agents](Local-agents-reference.md#permission-policy).
 - **Capabilities.** [`capabilities/default.json`](../../src-tauri/capabilities/default.json) grants
   the main window the core, dialog, opener, log and sentry plugin permissions.
   [`capabilities/browser.json`](../../src-tauri/capabilities/browser.json) lets the sign-in

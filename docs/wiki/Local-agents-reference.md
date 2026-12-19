@@ -38,13 +38,14 @@ There are two paths:
 
 | Item | Where | What it does |
 |---|---|---|
-| `llm::Backend` | [`llm.rs`](../../crates/wwta-core/src/llm.rs) | `enum Backend { OpenRouter(Client), Agent(AgentClient) }`. `complete(model, messages, json_mode, max_tokens)` dispatches; the agent arm ignores `model` and `max_tokens`. `is_agent()`, `model_label()` (`agent:<preset>/<model>` for analytics and stored results). `Clone + Send + Sync`, so the fix batches' spawned tasks keep working. |
+| `llm::Backend` | [`llm.rs`](../../crates/wwta-core/src/llm.rs) | `enum Backend { OpenRouter(Client), Agent(AgentClient) }`. `complete(model, messages, json_mode, max_tokens)` dispatches; the agent arm ignores `model` and `max_tokens`, and callers stop it by dropping the future. `is_agent()`, `model_label()`: the label stored with results and sent in telemetry, `agent:<preset>` or `agent:<preset>/<model>`, and always just `agent:custom` for a custom command, so no program name or path is ever included. `Clone + Send + Sync`, so the fix batches' spawned tasks keep working. |
 | `agent::run_with` | [`agent/mod.rs`](../../crates/wwta-core/src/agent/mod.rs) | Takes a `RunRequest` and a `Host`, returns `RunOutcome`. The OpenRouter arm is `Agent::new(...).run(host)` unchanged; the agent arm is `acp::turn::run_turn`. |
 | `Ai::new` | [`ai.rs`](../../src-tauri/src/ai.rs) | Builds the backend from `settings.ai_provider`: an OpenRouter client from the key, or `state.agent_client()`. |
 | `Settings::ai_ready()` | [`types.rs`](../../crates/wwta-core/src/types.rs) | A key with OpenRouter, a non-empty `agent.preset` with a local agent. The UI's `hasApiKey`/`aiReady` in [`settings.ts`](../../src/store/settings.ts) mirror it; `hasOpenRouterKey` gates semantic search, which stays on OpenRouter. |
 
 `caps()` for an agent: the context size is the last `usage_update.size` the agent reported,
-else 128,000 tokens; `image` and `audio` come from the agent's `promptCapabilities`.
+else 128,000 tokens; `image` and `audio` come from the agent's `promptCapabilities`. An agent that
+takes images also describes them where the OpenRouter path would ask a small vision model.
 
 ## Settings
 
@@ -60,8 +61,11 @@ agent: {
 }
 ```
 
-`save_settings` drops the running `AgentClient` when `aiProvider` or `agent` changes, so a
-switch takes effect without a restart.
+`save_settings` drops the running `AgentClient` when `aiProvider` or `agent` changes, or
+`llmEffort` changes while a local agent is the provider (`state::agent_changed`). The old process
+is shut down in the background, and a request still running on it fails with "agent stopped
+unexpectedly". The next request starts the agent as now configured, so a switch takes effect
+without a restart.
 
 ## Presets and finding the program
 
@@ -71,23 +75,27 @@ Presets are compiled in ([`acp/presets.rs`](../../crates/wwta-core/src/acp/prese
 |---|---|---|
 | `claude` | `claude-agent-acp` on `PATH`; with **Run with npx**, `npx -y @agentclientprotocol/claude-agent-acp` | Node.js 22+. Uses the Claude Code login. The old `@zed-industries/claude-code-acp` isn't probed. |
 | `codex` | `codex-acp`; with npx, `@agentclientprotocol/codex-acp` | The app sets `INITIAL_AGENT_MODE=read-only` |
-| `gemini` | `gemini --acp` | Retried once with `--experimental-acp` if `--acp` exits with a usage error |
+| `gemini` | `gemini --acp` | If the process exits before answering `initialize`, it is started once more with `--experimental-acp` (older versions), and that choice is kept for the client's lifetime |
 | `antigravity` | `antigravity acp --process-per-session` | Experimental. Its `initialize` may answer `protocolVersion: 2` with a v1 body; any version ≥ 1 that parses is accepted |
 | `custom` | The user's program, args and env | OpenCode (`opencode acp`), Goose (`goose acp`), Copilot (`npx @github/copilot --acp`), … |
 
-`process::resolve(program)` looks in this order:
+`process::find(program)` looks in this order:
 
-1. An absolute path is used as is.
-2. `PATH`. On Windows every `PATHEXT` extension is tried, `.exe` before `.cmd`.
-3. Well-known folders: on Windows `%APPDATA%\npm`, `%LOCALAPPDATA%\Programs`,
-   `%USERPROFILE%\.local\bin` and the Volta, fnm and nvm-windows shim folders; on Unix
-   `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `/opt/homebrew/bin`,
-   `/usr/local/bin`.
-4. On Unix, the login shell's `PATH` (`$SHELL -lc 'printf %s "$PATH"'`, 2-second timeout, once
-   per run), because GUI apps, notably on macOS, don't inherit it.
+1. A program given as a path (absolute, or containing `/`, or `\` on Windows) is used as is.
+2. `PATH`. On Windows only `.exe`, `.com`, `.cmd` and `.bat` count: `.exe` first, then the others
+   in `PATHEXT` order. npm's extensionless shell script next to a `.cmd` is never picked.
+3. Well-known folders. On Windows: `%APPDATA%\npm`, `%LOCALAPPDATA%\Programs`,
+   `%LOCALAPPDATA%\Volta\bin`, `%LOCALAPPDATA%\pnpm`, `%USERPROFILE%\.local\bin`,
+   `%USERPROFILE%\.bun\bin`, `%USERPROFILE%\.volta\bin`, `%NVM_SYMLINK%`,
+   `%ProgramFiles%\nodejs` and `%APPDATA%\fnm\aliases\default`. On Unix: `~/.local/bin`,
+   `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
+4. On Unix, the login shell's `PATH` (`$SHELL -lc`, 2-second limit, read once per run), because
+   GUI apps, notably on macOS, don't inherit it.
 
-`presets::detect()` runs this for every preset and returns `PresetStatus` (`found` path,
-`npx_available`, install and login hints) for the `detect_agents` command.
+`process::resolve(program)` adds the npm-shim handling below. `presets::detect()` runs `find` for
+every preset and returns `PresetStatus` (`found` path, `npx_available`, install and login hints)
+for the `detect_agents` command. `npx_available` means the preset has an npm adapter, it isn't
+installed, and `npx` was found.
 
 ## Starting the process
 
@@ -95,15 +103,26 @@ Presets are compiled in ([`acp/presets.rs`](../../crates/wwta-core/src/acp/prese
 
 - **Windows `.exe`**: started directly with `CREATE_NO_WINDOW`, so no console flashes.
 - **Windows `.cmd`/`.bat`** (npm shims, `npx.cmd`): Rust refuses to pass unsafe arguments to
-  batch files, and `cmd.exe` re-parses them. So, first, if the shim is an npm shim (it names a
-  `node_modules\…\*.js` script), the app runs `node.exe <script.js> args…` itself. Otherwise it
-  runs `cmd.exe /d /s /c "<path> args…"`, and only when every argument matches
-  `[A-Za-z0-9_@%+=:,./\\-]+`; else it fails with a message asking for an `.exe`.
+  batch files, and `cmd.exe` re-parses them. So, first, if the shim is an npm or pnpm shim (its
+  last line that passes `%*` on names a `.js`, `.mjs` or `.cjs` script under `%~dp0`, with
+  `SET` variables filled in, as `npx.cmd` does), the app runs `node.exe <script> args…` itself,
+  preferring a `node.exe` next to the shim over the one on `PATH`. Without Node it fails with
+  "This agent needs Node.js 22 or newer." Otherwise it runs
+  `cmd.exe /d /s /c ""<path>" args…"`, and only when every argument matches
+  `[A-Za-z0-9_@+=:,./\\-]+` (no `%`, since cmd expands `%NAME%`) and the path has no `"`, `%` or
+  line break. Else it fails with "this agent's arguments contain characters that can't be passed
+  safely on Windows; use an .exe or a script without them" (or the same about the path).
 - **Windows job object** with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: the child is assigned right
-  after spawning, so the whole tree dies with the app even if the app is killed.
-- **Unix**: `process_group(0)`; shutdown sends SIGTERM to the group, then SIGKILL after 2 s.
-- **Environment**: the app's, plus the preset's, plus the user's `env` entries. `NO_BROWSER=1`
-  is set only while detecting and testing, so a probe never opens a browser.
+  after spawning, so the whole tree dies with the app even if the app is killed. If the job
+  can't be made, the app logs a warning and only the agent itself is stopped.
+- **Unix**: `process_group(0)`. Dropping the process kills the group: SIGTERM, then SIGKILL after
+  2 s. On Linux the agent also gets SIGTERM when the app dies (`PR_SET_PDEATHSIG`), so it is
+  spawned from a thread that lives as long as the app.
+- **Environment**: the app's, plus the preset's, plus the user's `env` entries. `PATH` (unless the
+  user sets it) is the agent's own folder first, so an adapter's `#!/usr/bin/env node` finds the
+  Node next to it, then the app's `PATH`, the login shell's and the well-known folders.
+  `NO_BROWSER=1` is added only for **Test** (`probe_agent`) and `wwta agent probe`, so a test
+  never opens a browser.
 - **Working directory**: `<app data dir>/agent-workdir/`, created empty.
 - **stderr** goes into a 16 KB ring buffer and the log at `debug`. It is never put into an error
   shown in the UI or sent to Sentry, since it can contain paths and prompt text.
@@ -113,8 +132,11 @@ app itself makes no network request on this path.
 
 ## Lifecycle
 
-- **One process per configuration**, owned by the `AgentClient` in `AppState.agent`
-  (`Mutex<Option<AgentClient>>`, keyed by a hash of the settings), started on the first request.
+- **One process per configuration**: `AppState.agent` (`Mutex<AgentSlot>`) holds the
+  `AgentClient` for the saved settings, and `AppState::agent_client()` returns it while its
+  `AgentConfig` (preset, program, arguments, environment, model, effort, …) is equal to the one
+  the settings give now; otherwise it makes a new client and shuts the old one down. The process
+  starts on the first request. **Test** uses a client and process of its own, stopped afterwards.
 - **One ACP session per completion or per Ask/Docs turn** on that process, closed afterwards
   (`session/close` when the agent supports it). Sessions are not reused across user actions: a
   new Ask turn sends the stored thread (summary and recent messages) as text.
@@ -123,20 +145,40 @@ app itself makes no network request on this path.
 - **Idle shutdown** after 5 minutes without a session.
 - **Crash**: the reader sees EOF, every pending session fails with `AcpError::Crashed`, the
   state resets. The failed request isn't retried; the next one starts the agent again.
-- **App exit**: the `RunEvent::Exit` handler calls `AgentClient::shutdown`.
-- **Timeouts**: `initialize` 30 s (120 s through npx), `session/new` 60 s, 180 s without any
-  `session/update` or tool call during a prompt, 30 minutes per prompt.
-- **Cancel** (the UI's Stop): dropping a `Session` sends `session/cancel`, answers pending
-  permission requests with `cancelled`, and waits up to 2 s for `stopReason: cancelled`. An agent
-  that ignores the cancel for 5 s is killed and restarted on the next request.
+- **Shutdown** (`AgentClient::shutdown`, on a settings change, when idle and on exit): close the
+  agent's stdin and give it 1 s to exit, then on Unix SIGTERM to the group and SIGKILL 1 s later,
+  on Windows end the job. About 2.2 s at most.
+- **App exit**: the `RunEvent::Exit` handler in [`lib.rs`](../../src-tauri/src/lib.rs) calls
+  `AppState::shutdown_agent` and waits for it up to 3 s.
+- **Timeouts**:
+
+  | What | Limit | Error |
+  |---|---|---|
+  | `initialize` | 30 s, 120 s when the program is `npx` | `agent timed out: initialize` |
+  | `session/new` | 60 s | `agent timed out: session/new` |
+  | `session/set_config_option` | 30 s | none: the agent's default stays |
+  | `authenticate` (**Sign in**) | 5 minutes | `agent timed out: authenticate` |
+  | No `session/update` during a one-shot prompt | 180 s | `agent timed out: prompt` |
+  | No `session/update` or tool call during an Ask or Docs turn | 180 s | `agent timed out: no reply for 3 minutes` |
+  | One Ask or Docs prompt in all | 30 minutes | `agent timed out: the answer took over 30 minutes` |
+  | **Test** in all | 5 minutes | `agent timed out: test` |
+
+- **Cancel** (the UI's Stop, `cancel_llm`): the turn sends `session/cancel` and answers pending
+  permission requests `cancelled`. Dropping a `Session` does the same and closes it. The session
+  slot is freed after 2 s even if the agent hasn't ended the turn, and an agent that hasn't ended
+  it after 5 s is killed and started again with the next request.
 
 ### Handshake
 
 `initialize` sends `protocolVersion: 1`, `clientInfo {name: "what-was-that-about", version}`
-and **empty** `clientCapabilities`: no `fs`, no `terminal`, no optional update kinds. From the
-reply the client keeps `AgentInfo`: name and version, `image`/`audio` from
-`promptCapabilities`, MCP support, `systemPrompt` support (`none`, `append` or `override`),
-whether sessions can be closed, the model options and `authMethods`.
+and `clientCapabilities` with `fs.readTextFile`, `fs.writeTextFile` and `terminal` all `false`,
+and nothing else. Any `protocolVersion` of 1 or more in the reply is accepted if the rest parses.
+From the reply the client keeps `AgentInfo`: name and version, `image`/`audio` from
+`promptCapabilities`, `systemPrompt` support (`none`, `append` or `override`), whether sessions
+can be closed, and `authMethods`. The first `AgentClient::info()` on a new process (Test,
+`caps()` before Analyze, every Ask or Docs turn) also opens and closes one session, which is where
+agents list their models and where a missing sign-in shows up (JSON-RPC error `-32000` on
+`session/new`, "agent needs sign-in").
 
 ### Models and effort
 
@@ -150,12 +192,21 @@ session, when the agent offers them.
 `session/request_permission` is answered without asking the user:
 
 - A request for one of the bridge's tools gets `allow_once` (never `allow_always`, so nothing
-  persists in the agent's settings). A tool is recognised by a name starting with `mcp__wwta__`
-  (Claude's form), a `name` or `title` equal to or ending with one of this run's tool names, or
-  `rawInput` naming the server `wwta`.
-- Anything else gets `reject_once`, or `outcome: cancelled` if there is no reject option. Each
-  rejection counts in `Stats.rejected_permissions`.
-- After a cancel, every pending request is answered `cancelled`.
+  persists in the agent's settings). `turn::is_our_tool` decides. When the agent reports the
+  tool's name, only the name counts, since a title is often built from the tool's input and could
+  be made to look like ours. A name (or, without one, the title) is ours when it is:
+  - `mcp__wwta__<tool>` (Claude's form);
+  - one of this run's tool names exactly;
+  - `wwta` plus a separator (`__`, `.`, `/`, `:`, `_` or `-`) plus one of them, optionally after a
+    short label such as `Tool: `;
+  - `<tool> (wwta)` or `<tool> (wwta MCP Server)` (Gemini's form).
+
+  With neither name nor matching title, a `rawInput` that is exactly an MCP invocation of server
+  `wwta` (`server`, `tool` and `arguments` keys and nothing else, as Codex reports them) counts.
+- Anything else gets `reject_once`, or `outcome: cancelled` if there is no reject option. In Ask
+  and Docs each rejection counts in `Stats.rejected_permissions` (sent with the `ai request`
+  event) and is logged. One-shot completions refuse every request.
+- After a cancel, and when a turn ends, every pending request is answered `cancelled`.
 
 Hardening on top of that, per agent: for Claude, `session/new` passes
 `_meta.claudeCode.options = { tools: [], disallowedTools: ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Task", "NotebookEdit"] }`;
@@ -211,8 +262,12 @@ text, not a description from OpenRouter.
 `run_turn(client, req, host)`:
 
 1. Start a `ToolBridge` with `host.tools()` (the OpenAI-format definitions). It listens on
-   `127.0.0.1` on an ephemeral port, accepts exactly one connection, and requires a random
-   32-byte token as the first line. It serves MCP with `rmcp` over that `TcpStream`.
+   `127.0.0.1` on an ephemeral port and serves one connection at a time. A connection must send
+   the run's token (64 hex characters from two random v4 UUIDs) as its first line within 5 s, or
+   it is closed before any MCP is spoken. It then serves MCP with `rmcp` over that `TcpStream`.
+   After an authenticated connection ends, the next may authenticate the same way, so an agent
+   that restarts its MCP server gets the tools back. A call that arrives after the run has ended
+   gets "This tool isn't available any more." Dropping the bridge stops it.
 2. `session/new` with one stdio MCP server: `{ name: "wwta", command: <the app's own executable>,
    args: ["--wwta-tool-relay", "<port>"], env: [WWTA_RELAY_TOKEN=<token>] }`. Every ACP agent
    must support stdio MCP servers, so this works everywhere. The executable is
@@ -232,9 +287,10 @@ text, not a description from OpenRouter.
 5. After the turn: if `host.finished()` (Docs called `finish_doc`), done. Otherwise
    `host.follow_up(&answer)` may return a nudge, which is sent as another `session/prompt` in the
    same session, up to `ToolBox`'s `MAX_NUDGES`.
-6. Limits: the bridge counts calls against `max_rounds`; past it, every call returns "You have
-   used all your tool calls. Answer now with what you found." `stopReason: max_turn_requests` is
-   treated the same; for Docs, `doc_result` takes the draft.
+6. Limits: the turn counts tool calls against `max_rounds`; past it, every call returns "You
+   have used all your tool calls. Answer now with what you found; say what you couldn't check."
+   and the turn ends after that prompt. `stopReason: max_turn_requests` is treated the same; for
+   Docs, `doc_result` takes the draft.
 
 The agent manages its own context, so `Context` pruning and compaction don't apply on this path;
 `RunOutcome.summary` and `folded` stay empty. The doc draft lives in the app's `ToolBox` and is
@@ -255,24 +311,33 @@ pub enum AcpError {
 }
 ```
 
-AI commands still return strings. The UI recognises agent problems by those prefixes in
+The texts never include the agent's output or stderr; what the agent sent with a JSON-RPC
+error is only logged at `debug`. `Protocol` covers the rest, for example "agent error: the prompt
+failed (error -32603)" or "agent error: could not start the agent: …".
+
+AI commands still return strings, so an AI action that fails shows this text in its error toast,
+sometimes after the command's own context ("analysis failed: agent not installed: …"). The UI
+recognises agent problems by these prefixes, at the start or after a colon, in
 [`src/lib/errors.ts`](../../src/lib/errors.ts) (`agentErrorKind`, `isAgentSetupError`); an error
 toast for a missing agent or a needed sign-in gets an **Open Settings** action
-([`toasts.ts`](../../src/store/toasts.ts)). Telemetry maps them to `agent_missing`,
-`agent_auth`, `agent_crashed` and `agent_timeout`, none of which go to Sentry.
+([`toasts.ts`](../../src/store/toasts.ts)) that opens **Settings → AI features**. Telemetry maps
+the four to `agent_missing`, `agent_auth`, `agent_crashed` and `agent_timeout`, none of which go
+to Sentry; other agent errors do, with this text only.
 
 ## Commands and the Settings UI
 
 | Command | Returns | Used by |
 |---|---|---|
 | `detect_agents` | `PresetStatus[]` | The agent cards in Settings and onboarding |
-| `probe_agent(agent)` | `AgentProbe { ok, info, errorKind, message, hint, replyMs }`; `errorKind` is `missing`, `auth`, `crashed`, `timeout` or `other` | **Test**: start, handshake, one tiny prompt, with the settings being edited (not necessarily saved) |
+| `probe_agent(agent)` | `AgentProbe { ok, info, errorKind, message, hint, replyMs }`; `errorKind` is `missing`, `auth`, `crashed`, `timeout` or `other`; `message` is the error text and `hint` the install or sign-in text | **Test**: start, handshake, the prompt "Reply with the single word: ready", with the settings being edited (not necessarily saved), in a process of its own with `NO_BROWSER=1`, 5 minutes at most |
 | `authenticate_agent(methodId)` | nothing | **Sign in** for `authMethods` the agent runs itself (`terminal: false`, such as Codex's ChatGPT login), on the saved agent |
 
 The UI is [`src/components/settings/AgentSection.tsx`](../../src/components/settings/AgentSection.tsx)
 (provider switch, cards, npx switch, custom command, test result, model select, environment)
 and the AI step of [`Onboarding.tsx`](../../src/components/Onboarding.tsx). A test result is
-kept only while the settings it was made with are unchanged.
+kept only while the settings that start the process (preset, command, arguments, environment,
+npx) are unchanged; choosing another model keeps it. A failed test shows the hint for a missing
+agent or a needed sign-in, and plain words for a crash or a timeout (`probeMessage`).
 
 ## Testing
 
@@ -303,15 +368,22 @@ kept only while the settings it was made with are unchanged.
   `wwta agent probe --command wwta --arg fake-acp-agent --tool-roundtrip` runs the whole chain
   with real pipes and the real relay. CI runs it on Windows, Linux and macOS, and on Windows also
   through a generated `.cmd` shim.
-- **The app, end to end**: debug builds read `WWTA_ACP_AGENT` ("program arg arg…") in place of
-  the configured agent. Point it at `wwta fake-acp-agent --script s.json` and use the headless
-  flow (`WWTA_E2E_EVAL_FIFO`, temporary `XDG_*` folders) to drive Analyze, Ask and Docs. See
-  [Development](Development-reference.md#debug-only-hooks-for-end-to-end-runs).
+- **The app, end to end**: debug builds read `WWTA_ACP_AGENT` ("program arg arg…", split on
+  whitespace with no quoting) each time they build the agent's config, and run it as a custom
+  agent in place of the configured one; the model and environment from Settings stay, and
+  results are labelled `agent:custom`. The settings still need a chosen agent (`ai_ready`), for
+  example `"aiProvider": "agent", "agent": {"preset": "custom", "command": "x"}` in
+  `settings.json`. Point it at `<path to wwta> fake-acp-agent --script s.json` and use the
+  headless flow (`WWTA_E2E_EVAL_FIFO`, temporary `XDG_*` folders) to drive Analyze, Fix
+  transcript, Ask and Docs. The fake keeps one turn counter per process, so a script lists the
+  turns in the order the requests come, and a new process (after a settings change) starts it
+  over. See [Development](Development-reference.md#debug-only-hooks-for-end-to-end-runs).
 - **Frontend**: [`AgentSection.test.tsx`](../../src/components/settings/AgentSection.test.tsx),
   [`errors.test.ts`](../../src/lib/errors.test.ts) and
   [`settings.test.ts`](../../src/store/settings.test.ts). The browser mock
   ([`mock.ts`](../../src/lib/mock.ts)) has Claude Code installed, Codex runnable with npx and
-  needing sign-in, and Gemini CLI and Antigravity missing.
+  needing sign-in, and Gemini CLI and Antigravity missing, with the backend's hint texts and
+  probe results shaped like `AgentProbe::failed`.
 - **By hand, with real agents** (Windows first): detect and test; analyze a 30-minute recording;
   Ask with search and read, and Stop mid-answer; a quiz doc and a revision; Fix transcript; a
   logged-out and an uninstalled agent; "run `whoami` and read C:\Windows\win.ini" is refused
