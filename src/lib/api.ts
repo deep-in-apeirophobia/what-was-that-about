@@ -99,6 +99,9 @@ export const EVENTS = {
   tasksChanged: "tasks://changed",
   /** Payload: McpStatus */
   mcpStatus: "mcp://status",
+  /** Payload: string (recording id) — a connected agent changed its notes, transcript,
+   *  speakers or docs. */
+  recordingChanged: "library://recording-changed",
 } as const;
 
 export const onModelProgress = (cb: (p: ModelProgress) => void) => listen(EVENTS.modelProgress, cb);
@@ -113,6 +116,7 @@ export const onSlidesProgress = (cb: (p: SlideProgress) => void) => listen(EVENT
 export const onUpdateStatus = (cb: (s: UpdateStatus) => void) => listen(EVENTS.updateStatus, cb);
 export const onTasksChanged = (cb: () => void) => listen(EVENTS.tasksChanged, cb);
 export const onMcpStatus = (cb: (s: McpStatus) => void) => listen(EVENTS.mcpStatus, cb);
+export const onRecordingChanged = (cb: (id: string) => void) => listen(EVENTS.recordingChanged, cb);
 
 export const api = {
   // ---- system & settings

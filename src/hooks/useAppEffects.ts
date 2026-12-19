@@ -5,6 +5,7 @@ import {
   onFixProgress,
   onLlmStream,
   onModelProgress,
+  onRecordingChanged,
   onRecordingDeleted,
   onRecordingUpdated,
   onSpeakerProgress,
@@ -91,6 +92,10 @@ export function useBackendEvents(): void {
     onUpdateStatus((s) => useUpdates.getState().apply(s)),
     onSlidesProgress((p) => useSlides.getState().applyProgress(p)),
     onTasksChanged(() => void useTasks.getState().load()),
+    // an agent changed notes, the transcript, speakers or docs of this recording
+    onRecordingChanged((id) => {
+      if (useRecording.getState().id === id) void useRecording.getState().reload();
+    }),
   ]);
 }
 
