@@ -22,6 +22,7 @@ flowchart LR
 | PostHog | During use | Anonymous usage counts | **Settings → Share anonymous usage statistics** |
 | Sentry | After a crash or an unexpected error | The error. Tokens and paths in common places, such as your home folder, are removed, but part of an unusual path can remain | **Settings → Send crash reports** |
 | Your Adobe Connect server | You import a recording by link | The link you pasted | Import the ZIP instead |
+| Your Moodle site | You connect it, open a course or import from it | Your username and password once, then the sign-in token Moodle gave the app | Remove the site in **Moodle course…** |
 
 Builds you compile yourself send nothing to PostHog or Sentry unless you add keys at build time. They don't update themselves either.
 
@@ -51,4 +52,4 @@ Everything is in one folder:
 | Linux | `~/.local/share/com.whatwasthatabout.desktop` |
 | macOS | `~/Library/Application Support/com.whatwasthatabout.desktop` |
 
-It isn't encrypted, and the OpenRouter key is in `settings.json` as plain text. On Linux and macOS only your user account can read that file. To back up your library, close the app and copy the folder. [How storage works](How-storage-works.md) describes what's inside.
+It isn't encrypted. The OpenRouter key is in `settings.json` and Moodle sign-in tokens are in `moodle-sites.json`, both as plain text. On Linux and macOS only your user account can read those files. Your Moodle password is not stored. To back up your library, close the app and copy the folder. [How storage works](How-storage-works.md) describes what's inside.

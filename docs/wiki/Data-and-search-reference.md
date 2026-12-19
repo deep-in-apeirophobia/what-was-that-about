@@ -149,6 +149,7 @@ the full definitions are in `SCHEMA`.
 | `embeddings` | Semantic-search vectors per chunk of segments (see [Embeddings](#embeddings-and-semantic-search)). |
 | `transcript_digests` | Cached condensed notes of long transcripts for Analyze, per section and level, keyed by a fingerprint of their input (see [AI and the agent](AI-and-agent-reference.md#long-transcripts-in-analyze-condensing)). |
 | `docs` | Generated HTML docs (see [Docs sandbox](Docs-sandbox-reference.md)). |
+| `moodle_items` | Which Moodle item a recording was imported from: site address and item id → recording id, plus the course id. Rows go when the recording is deleted (see [Moodle](Moodle-reference.md#what-is-already-imported)). |
 
 ### Chat, speakers and slides
 
