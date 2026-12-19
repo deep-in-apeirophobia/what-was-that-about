@@ -161,15 +161,24 @@ pub fn run() {
                     }
                 });
             }
-            // Debug builds only: evaluate JS lines written to the FIFO named by
-            // WWTA_E2E_EVAL_FIFO in the main webview (headless end-to-end runs).
+            // Debug builds only: evaluate JS written to the FIFO named by WWTA_E2E_EVAL_FIFO
+            // (headless end-to-end runs). It runs in the main webview, or in the webview named
+            // on a first line `@<label>` (such as `@browser-site`); the result is logged as
+            // `e2e eval <label>: <json>`.
             #[cfg(debug_assertions)]
             if let Ok(fifo) = std::env::var("WWTA_E2E_EVAL_FIFO") {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     while let Ok(text) = std::fs::read_to_string(&fifo) {
-                        if let Some(w) = handle.get_webview_window("main") {
-                            let _ = w.eval(text);
+                        let (label, js) = match text.strip_prefix('@') {
+                            Some(rest) => rest.split_once('\n').unwrap_or((rest, "")),
+                            None => ("main", text.as_str()),
+                        };
+                        let label = label.trim().to_string();
+                        if let Some(w) = handle.get_webview(&label) {
+                            let _ = w.eval_with_callback(js, move |r| {
+                                log::info!("e2e eval {label}: {r}");
+                            });
                         }
                     }
                 });
