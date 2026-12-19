@@ -1,6 +1,7 @@
-//! AI features on top of OpenRouter: analysis, transcript fixes, embeddings, and the
-//! tool-using agent behind Ask threads (with image and voice attachments and history
-//! compaction) and interactive docs.
+//! AI features: analysis, transcript fixes, embeddings, and the tool-using agent behind Ask
+//! threads (with image and voice attachments and history compaction) and interactive docs.
+//! Chat-model requests go to OpenRouter or to a local coding agent (`llm::Backend`, chosen by
+//! `Settings::ai_provider`); embeddings always go to OpenRouter.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -12,7 +13,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 use wwta_core::agent::draft::Draft;
 use wwta_core::agent::tools::{DocOutput, DocStats, Scope, SpeakerFilter, ToolBox};
-use wwta_core::agent::{self, add_usage, Agent, Context, Host, RecordingFacts, Stats};
+use wwta_core::agent::{self, add_usage, Context, Host, RecordingFacts, RunRequest, Stats};
 use wwta_core::context::{self, MsgCost};
 use wwta_core::db::thread_title;
 use wwta_core::llm::{
@@ -22,7 +23,8 @@ use wwta_core::llm::{
 use wwta_core::search;
 use wwta_core::types::{
     now_iso, Analysis, AskResult, ChatAttachment, ChatMessage, ChatThread, Doc, FixProgress,
-    FixSummary, LlmModelInfo, LlmStreamEvent, Recording, SearchHit, Segment, SpeakerScope,
+    FixSummary, LlmModelInfo, LlmStreamEvent, Recording, SearchHit, Segment, Settings,
+    SpeakerScope,
 };
 
 use crate::events;
@@ -55,8 +57,9 @@ const MAX_ATTACHMENTS: usize = 8;
 /// Parallel requests while condensing a long transcript.
 const CONDENSE_CONCURRENCY: usize = 4;
 
-/// Record one OpenRouter request for analytics (kind, model, latency, tokens, cost — never
-/// prompts or answers) and report unexpected failures to Sentry.
+/// Record one AI request for analytics (kind, model, provider, latency, tokens, cost — never
+/// prompts or answers) and report unexpected failures to Sentry. `model` is an OpenRouter id
+/// or a local agent's label ([`model_label`]).
 fn track_ai<T>(
     app: &AppHandle,
     kind: &str,
@@ -69,6 +72,7 @@ fn track_ai<T>(
     let mut props = serde_json::json!({
         "kind": kind,
         "model": model,
+        "provider": provider_of(model),
         "success": result.is_ok(),
         "latency_ms": started.elapsed().as_millis() as u64,
     });
@@ -84,9 +88,18 @@ fn track_ai<T>(
         log::warn!("AI request ({kind}, {model}) failed: {msg}");
         let ek = telemetry::error_kind(&msg);
         props["error_kind"] = ek.into();
+        // the user's setup or connection, not a bug
         if !matches!(
             ek,
-            "cancelled" | "auth" | "credits" | "rate_limited" | "network"
+            "cancelled"
+                | "auth"
+                | "credits"
+                | "rate_limited"
+                | "network"
+                | "agent_missing"
+                | "agent_auth"
+                | "agent_crashed"
+                | "agent_timeout"
         ) {
             telemetry::report_error("ai_request", &msg, &[("ai_kind", kind), ("model", model)]);
         }
@@ -97,6 +110,57 @@ fn track_ai<T>(
     app.state::<AppState>()
         .analytics
         .capture("ai request", props);
+}
+
+/// "agent" for a local agent's label, else "openrouter".
+fn provider_of(model: &str) -> &'static str {
+    if model.starts_with("agent:") {
+        "agent"
+    } else {
+        "openrouter"
+    }
+}
+
+/// The chat model as stored with results and sent in telemetry, from the settings:
+/// the OpenRouter model id, or `agent:<preset>` / `agent:<preset>/<model>` like
+/// `llm::Backend::model_label` (preset ids only, so never a program name or path).
+pub fn model_label(s: &Settings) -> String {
+    if provider_id(s) != "agent" {
+        return s.llm_model.clone();
+    }
+    let preset = preset_id(&s.agent.preset);
+    match s.agent.model.trim() {
+        m if m.is_empty() || matches!(preset, "custom" | "none" | "other") => {
+            format!("agent:{preset}")
+        }
+        m => format!("agent:{preset}/{m}"),
+    }
+}
+
+/// `Settings::ai_provider` for telemetry: "agent" or "openrouter".
+pub fn provider_id(s: &Settings) -> &'static str {
+    if s.ai_provider == "agent" {
+        "agent"
+    } else {
+        "openrouter"
+    }
+}
+
+/// An agent preset id for telemetry: a known id, "none" or "other" (never free text).
+pub fn preset_id(preset: &str) -> &'static str {
+    match preset {
+        "claude" => "claude",
+        "codex" => "codex",
+        "gemini" => "gemini",
+        "antigravity" => "antigravity",
+        "custom" => "custom",
+        "" => "none",
+        _ => "other",
+    }
+}
+
+fn settings_label(app: &AppHandle) -> String {
+    model_label(&app.state::<AppState>().settings())
 }
 
 struct LlmJob {
@@ -216,9 +280,10 @@ impl Drop for LlmJob {
 }
 
 /// A completion that must be one JSON object. Retries without `response_format` for
-/// providers that reject it, and asks the model once to repair invalid JSON.
+/// providers that reject it (never a local agent: it has none), and asks the model once to
+/// repair invalid JSON.
 async fn complete_json(
-    client: &llm::Client,
+    client: &llm::Backend,
     model: &str,
     messages: &[Msg],
     max_tokens: u32,
@@ -248,11 +313,13 @@ async fn complete_json(
     }
 }
 
-/// One user-visible AI request: the client and chat model, the job to report progress to
+/// One user-visible AI request: the backend and chat model, the job to report progress to
 /// (when the UI watches a stream) and the token usage of every call made along the way.
 struct Ai<'a> {
     app: &'a AppHandle,
-    client: llm::Client,
+    backend: llm::Backend,
+    /// The OpenRouter model id, or the agent's label (`agent:claude/…`), which the agent
+    /// backend ignores in requests. Stored with results.
     model: String,
     job: Option<&'a LlmJob>,
     usage: Mutex<Option<llm::Usage>>,
@@ -260,11 +327,18 @@ struct Ai<'a> {
 
 impl<'a> Ai<'a> {
     fn new(app: &'a AppHandle, job: Option<&'a LlmJob>) -> Result<Self> {
-        let s = app.state::<AppState>().settings();
+        let state = app.state::<AppState>();
+        let s = state.settings();
+        let backend = match s.ai_provider.as_str() {
+            "agent" => llm::Backend::Agent(state.agent_client()?),
+            _ => llm::Backend::OpenRouter(
+                llm::Client::new(&s.openrouter_api_key)?.with_effort(&s.llm_effort),
+            ),
+        };
         Ok(Self {
             app,
-            client: llm::Client::new(&s.openrouter_api_key)?.with_effort(&s.llm_effort),
-            model: s.llm_model,
+            model: backend.model_label(&s.llm_model),
+            backend,
             job,
             usage: Mutex::new(None),
         })
@@ -298,7 +372,8 @@ impl<'a> Ai<'a> {
         max_tokens: u32,
     ) -> Result<String> {
         self.check_cancel()?;
-        let call = self.client.complete(model, messages, false, max_tokens);
+        // a local agent uses its own model whatever `model` says
+        let call = self.backend.complete(model, messages, false, max_tokens);
         let (text, u) = match self.job {
             // Stop must not wait for a slow request to come back
             Some(job) => until_stopped(job, call).await?,
@@ -334,19 +409,32 @@ struct Caps {
     context: Option<u64>,
     image: bool,
     audio: bool,
-    /// Describes images when the chat model can't see them.
-    luna: String,
+    /// The model that puts images into words (for history the chat model doesn't get as
+    /// files): the latest Luna on OpenRouter, the agent itself when it sees images, None
+    /// when there's no such model (an agent without images: they go as stand-ins).
+    describer: Option<String>,
 }
 
-async fn caps(app: &AppHandle, model: &str) -> Caps {
-    let list = model_list(app).await.unwrap_or_default();
-    let info = list.iter().find(|m| m.id == model);
-    Caps {
+/// The chat model's [`Caps`]: OpenRouter's model list, or what the local agent reported
+/// (which starts it; its errors, like a missing install, end the request here).
+async fn caps(ai: &Ai<'_>) -> Result<Caps> {
+    if let llm::Backend::Agent(agent) = &ai.backend {
+        let info = agent.info().await?;
+        return Ok(Caps {
+            context: Some(info.context_size.unwrap_or(context::DEFAULT_CONTEXT_TOKENS)),
+            image: info.image,
+            audio: info.audio,
+            describer: info.image.then(|| ai.model.clone()),
+        });
+    }
+    let list = model_list(ai.app).await.unwrap_or_default();
+    let info = list.iter().find(|m| m.id == ai.model);
+    Ok(Caps {
         context: info.and_then(|m| m.context_length),
         image: info.is_some_and(|m| m.accepts("image")),
         audio: info.is_some_and(|m| m.accepts("audio")),
-        luna: llm::latest_luna(&list),
-    }
+        describer: Some(llm::latest_luna(&list)),
+    })
 }
 
 fn prompt_tokens(messages: &[Msg]) -> usize {
@@ -563,28 +651,37 @@ async fn transcribe_attachment(ai: &Ai<'_>, a: &mut ChatAttachment) -> Result<()
     Ok(())
 }
 
-/// Fill in an image's description using the latest Luna model.
+/// Fill in an image's description using the latest Luna model (or the local agent, when
+/// it sees images). Without a model that can, the image stays without one: a local agent
+/// that can't see images never causes an OpenRouter request.
 async fn describe_attachment(
     ai: &Ai<'_>,
     caps: &Caps,
     a: &mut ChatAttachment,
     question: &str,
 ) -> Result<()> {
-    ai.status(format!("Describing the image with {}…", caps.luna));
+    let Some(by) = caps.describer.as_deref() else {
+        return Ok(());
+    };
+    if ai.backend.is_agent() {
+        ai.status("Describing the image…");
+    } else {
+        ai.status(format!("Describing the image with {by}…"));
+    }
     let bytes = read_attachment(a).await?;
     let messages = llm::describe_image_messages(Part::image(&a.mime, &bytes), question);
-    let text = ai.complete_with(&caps.luna, &messages, 1_500).await?;
+    let text = ai.complete_with(by, &messages, 1_500).await?;
     if text.is_empty() {
-        bail!("{} returned an empty image description", caps.luna);
+        bail!("{by} returned an empty image description");
     }
     ai.app
         .state::<AppState>()
         .db
         .lock()
         .unwrap()
-        .set_attachment_text(&a.id, &text, &caps.luna)?;
+        .set_attachment_text(&a.id, &text, by)?;
     a.text = Some(text);
-    a.text_model = Some(caps.luna.clone());
+    a.text_model = Some(by.to_string());
     Ok(())
 }
 
@@ -668,7 +765,8 @@ fn message_cost(m: &ChatMessage, files: &[bool]) -> usize {
 }
 
 /// Prompt parts for one attachment: the file itself when `as_file`, otherwise its text
-/// stand-in, created on first use (voice: local speech model; image: latest Luna).
+/// stand-in, created on first use (voice: local speech model; image: `caps.describer`, if
+/// any).
 async fn attachment_parts(
     ai: &Ai<'_>,
     caps: &Caps,
@@ -792,7 +890,7 @@ async fn compact_history(
 
 pub async fn analyze(app: &AppHandle, id: &str) -> Result<Analysis> {
     let started = std::time::Instant::now();
-    let model = app.state::<AppState>().settings().llm_model;
+    let model = settings_label(app);
     let (r, usage) = match Ai::new(app, None) {
         Ok(ai) => {
             let r = analyze_inner(&ai, id).await;
@@ -831,7 +929,7 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
         bail!("transcribe the recording before analyzing it");
     }
     let labels: Vec<String> = nameable.iter().map(|(_, l)| l.clone()).collect();
-    let caps = caps(app, &ai.model).await;
+    let caps = caps(ai).await?;
     let empty = TranscriptText {
         text: String::new(),
         condensed: true,
@@ -862,7 +960,7 @@ async fn analyze_inner(ai: &Ai<'_>, id: &str) -> Result<Analysis> {
     let model = ai.model.clone();
     let mut usage = None;
     let value = complete_json(
-        &ai.client,
+        &ai.backend,
         &model,
         &messages,
         ANALYSIS_TOKENS as u32,
@@ -916,7 +1014,7 @@ fn nameable_speakers(
 /// how many got a name.
 pub async fn name_speakers(app: &AppHandle, id: &str) -> Result<usize> {
     let started = std::time::Instant::now();
-    let model = app.state::<AppState>().settings().llm_model;
+    let model = settings_label(app);
     let (r, usage) = match Ai::new(app, None) {
         Ok(ai) => {
             let r = name_speakers_inner(&ai, id).await;
@@ -953,7 +1051,7 @@ async fn name_speakers_inner(ai: &Ai<'_>, id: &str) -> Result<usize> {
         return Ok(0);
     }
     let labels: Vec<String> = nameable.iter().map(|(_, l)| l.clone()).collect();
-    let caps = caps(app, &ai.model).await;
+    let caps = caps(ai).await?;
     let empty = TranscriptText {
         text: String::new(),
         condensed: true,
@@ -978,7 +1076,7 @@ async fn name_speakers_inner(ai: &Ai<'_>, id: &str) -> Result<usize> {
     );
     let mut usage = None;
     let value = complete_json(
-        &ai.client,
+        &ai.backend,
         &ai.model,
         &messages,
         NAMING_TOKENS as u32,
@@ -1008,7 +1106,7 @@ pub async fn fix_transcript(app: &AppHandle, id: &str) -> Result<FixSummary> {
     let job = LlmJob::try_start(app, &fix_job_id(id))
         .ok_or_else(|| anyhow!("this transcript is already being fixed"))?;
     let started = std::time::Instant::now();
-    let model = app.state::<AppState>().settings().llm_model;
+    let model = settings_label(app);
     let (r, usage) = match Ai::new(app, None) {
         Ok(ai) => {
             let r = fix_transcript_inner(&ai, id, &job).await;
@@ -1051,7 +1149,7 @@ async fn fix_transcript_inner(ai: &Ai<'_>, id: &str, job: &LlmJob) -> Result<Fix
     let mut running = tokio::task::JoinSet::new();
     let mut spawn_next = |running: &mut tokio::task::JoinSet<_>| {
         if let Some((range, messages)) = pending.next() {
-            let (client, model) = (ai.client.clone(), ai.model.clone());
+            let (client, model) = (ai.backend.clone(), ai.model.clone());
             running.spawn(async move {
                 let mut usage = None;
                 let r = complete_json(&client, &model, &messages, llm::FIX_MAX_TOKENS, &mut usage)
@@ -1376,6 +1474,7 @@ fn stats_props(stats: Stats) -> serde_json::Value {
         "compactions": stats.compactions,
         "nudges": stats.nudges,
         "pruned": stats.pruned,
+        "rejected_permissions": stats.rejected_permissions,
     })
 }
 
@@ -1428,7 +1527,7 @@ pub async fn ask(
 ) -> Result<AskResult> {
     let job = LlmJob::start(app, &request_id);
     let started = std::time::Instant::now();
-    let model = app.state::<AppState>().settings().llm_model;
+    let model = settings_label(app);
     let kind = if recording_id.is_some() {
         "ask"
     } else {
@@ -1543,7 +1642,7 @@ async fn ask_inner(
         };
         (system, about, filter)
     };
-    let caps = caps(app, &ai.model).await;
+    let caps = caps(ai).await?;
     let speech = speech_model_installed(app);
 
     // the new message: files the model takes, text stand-ins for the rest
@@ -1605,21 +1704,23 @@ async fn ask_inner(
     let mut ctx = Context::new(system, summary, history, Msg::user_parts(parts));
     ctx.budget = budget;
     ai.check_cancel()?;
-    let mut agent = Agent::new(
-        &ai.client,
-        &ai.model,
-        ANSWER_TOKENS as u32,
-        &job.cancel,
+    let req = RunRequest {
+        model: &ai.model,
+        max_tokens: ANSWER_TOKENS as u32,
+        max_rounds: None,
+        cancel: &job.cancel,
         ctx,
-    );
-    let result = agent.run(&mut host).await;
-    ai.add_usage(agent.usage);
-    stats.agent = agent.stats;
+    };
+    let run = agent::run_with(&ai.backend, req, &mut host).await;
+    ai.add_usage(run.usage);
+    stats.agent = run.stats;
+    let result = run.answer;
     // the agent folded more of the history: remember it so later questions don't redo it
-    if let (Some(t), Some(summary)) = (&thread, &agent.ctx.summary) {
-        if agent.ctx.folded > 0 {
+    // (OpenRouter only; a local agent keeps its own context)
+    if let (Some(t), Some(summary)) = (&thread, &run.summary) {
+        if run.folded > 0 {
             let summary = rewrite_citations(summary, host.tools.recording_ids());
-            let count = (kept_from + agent.ctx.folded) as u32;
+            let count = (kept_from + run.folded) as u32;
             state
                 .db
                 .lock()
@@ -1721,7 +1822,7 @@ async fn write_doc(
             None => (system, filter),
         }
     };
-    let caps = caps(ai.app, &ai.model).await;
+    let caps = caps(ai).await?;
     let mut ctx = Context::new(system, None, vec![], Msg::user(request));
     ctx.budget = agent_budget(&caps, DOC_TOKENS);
     ctx.keep_rounds = Some(agent::DOC_KEEP_ROUNDS);
@@ -1730,13 +1831,18 @@ async fn write_doc(
     if let Some(html) = draft {
         host.tools.set_draft(html);
     }
-    let mut agent = Agent::new(&ai.client, &ai.model, DOC_TOKENS as u32, &job.cancel, ctx);
-    agent.max_rounds = DOC_ROUNDS;
-    let answer = agent.run(&mut host).await;
-    ai.add_usage(agent.usage);
-    stats.agent = agent.stats;
+    let req = RunRequest {
+        model: &ai.model,
+        max_tokens: DOC_TOKENS as u32,
+        max_rounds: Some(DOC_ROUNDS),
+        cancel: &job.cancel,
+        ctx,
+    };
+    let run = agent::run_with(&ai.backend, req, &mut host).await;
+    ai.add_usage(run.usage);
+    stats.agent = run.stats;
     stats.draft = host.tools.doc_stats();
-    let answer = answer?;
+    let answer = run.answer?;
     host.tools.doc_result(&answer)
 }
 
@@ -1750,7 +1856,7 @@ pub async fn generate_doc(
 ) -> Result<Doc> {
     let job = LlmJob::start(app, &request_id);
     let started = std::time::Instant::now();
-    let model = app.state::<AppState>().settings().llm_model;
+    let model = settings_label(app);
     let mut stats = DocRunStats {
         // only the built-in template names, never free text
         skill: skill
@@ -1829,7 +1935,7 @@ pub async fn revise_doc(
 ) -> Result<Doc> {
     let job = LlmJob::start(app, &request_id);
     let started = std::time::Instant::now();
-    let model = app.state::<AppState>().settings().llm_model;
+    let model = settings_label(app);
     let mut stats = DocRunStats::default();
     let (r, usage) = match Ai::new(app, Some(&job)) {
         Ok(ai) => {
@@ -1894,4 +2000,88 @@ async fn revise_doc_inner(
         .save_doc(&updated)?;
     stats.source = Some(source);
     Ok(updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wwta_core::types::AgentSettings;
+
+    fn agent_settings(preset: &str, model: &str) -> Settings {
+        let mut s = Settings {
+            ai_provider: "agent".into(),
+            ..Default::default()
+        };
+        s.agent.preset = preset.into();
+        s.agent.model = model.into();
+        s
+    }
+
+    #[test]
+    fn labels_name_presets_and_models_only() {
+        let s = Settings {
+            llm_model: "openai/gpt-x".into(),
+            ..Default::default()
+        };
+        assert_eq!(model_label(&s), "openai/gpt-x");
+        assert_eq!(provider_of(&model_label(&s)), "openrouter");
+        assert_eq!(model_label(&agent_settings("claude", "")), "agent:claude");
+        assert_eq!(
+            model_label(&agent_settings("codex", " gpt-5 ")),
+            "agent:codex/gpt-5"
+        );
+        let mut custom = agent_settings("custom", "m");
+        custom.agent.command = "/home/someone/bin/agent".into();
+        assert_eq!(model_label(&custom), "agent:custom");
+        assert_eq!(model_label(&agent_settings("", "")), "agent:none");
+        assert_eq!(model_label(&agent_settings("my agent", "m")), "agent:other");
+        assert_eq!(provider_of("agent:claude"), "agent");
+        // the label matches what the backend reports for the same agent
+        let a = agent_settings("custom", "");
+        let cfg = wwta_core::acp::AgentConfig::from_settings(
+            &AgentSettings {
+                command: "x".into(),
+                ..a.agent.clone()
+            },
+            "",
+            "/w".into(),
+            ("/app".into(), vec![]),
+        )
+        .unwrap();
+        let backend = llm::Backend::Agent(wwta_core::acp::AgentClient::new(cfg));
+        assert!(backend.is_agent());
+        assert_eq!(backend.model_label("ignored"), model_label(&a));
+    }
+
+    fn attachment(kind: &str, text: Option<&str>) -> ChatAttachment {
+        ChatAttachment {
+            id: "a".into(),
+            kind: kind.into(),
+            name: "photo.png".into(),
+            mime: "image/png".into(),
+            size_bytes: 0,
+            duration_sec: Some(10.0),
+            path: String::new(),
+            text: text.map(String::from),
+            text_model: None,
+        }
+    }
+
+    #[test]
+    fn agents_without_images_get_stand_ins() {
+        let caps = Caps {
+            context: Some(128_000),
+            image: false,
+            audio: true,
+            describer: None,
+        };
+        let image = attachment("image", None);
+        assert!(!send_file_now(&caps, &image, true));
+        assert_eq!(
+            stand_in(&image),
+            "[Attached image \"photo.png\" (not available to you)]"
+        );
+        // an agent that takes audio gets short clips as files
+        assert!(send_file_now(&caps, &attachment("audio", None), true));
+    }
 }

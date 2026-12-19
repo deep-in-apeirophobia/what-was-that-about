@@ -136,6 +136,7 @@ pub fn run() {
                 slide_jobs: Mutex::default(),
                 llm_models: tokio::sync::Mutex::new(None),
                 analytics,
+                agent: Mutex::default(),
             });
             telemetry_app_opened(app.handle().clone());
             worker::spawn(app.handle().clone(), rx);
@@ -283,8 +284,25 @@ pub fn run() {
             commands::probe_agent,
             commands::authenticate_agent,
         ])
-        .run(context)
-        .expect("error while running the application");
+        .build(context)
+        .expect("error while building the application")
+        .run(|app, event| {
+            // Stop a local agent's process (and what it started) before the app goes; the
+            // Windows job object and Unix process group cover a crash.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    tauri::async_runtime::block_on(async {
+                        let stop = state.shutdown_agent();
+                        if tokio::time::timeout(std::time::Duration::from_secs(3), stop)
+                            .await
+                            .is_err()
+                        {
+                            log::warn!("the local agent didn't stop in time");
+                        }
+                    });
+                }
+            }
+        });
 }
 
 /// Detect the GPU off the main thread, then record the launch with coarse machine facts.
@@ -330,8 +348,8 @@ fn telemetry_app_opened(app: tauri::AppHandle) {
                 "ram_gb": (sysinfo::total_memory() as f64 / 1e9).round(),
                 "default_model": s.default_model_id,
                 "transcription_language": s.transcription_language,
-                "llm_model": if s.openrouter_api_key.trim().is_empty() { None } else { Some(s.llm_model) },
-                "ai_enabled": !s.openrouter_api_key.trim().is_empty(),
+                "llm_model": s.ai_ready().then(|| ai::model_label(&s)),
+                "ai_enabled": s.ai_ready(),
                 "ai_language": s.ai_language,
                 "theme": s.theme,
             }),

@@ -906,10 +906,7 @@ fn run_job(
         let result = detect_speakers(app, id, Some(samples), cancel);
         speakers_finished(app, id, cancel, result);
     }
-    if settings.auto_analyze
-        && !settings.openrouter_api_key.trim().is_empty()
-        && !segments.is_empty()
-    {
+    if settings.auto_analyze && settings.ai_ready() && !segments.is_empty() {
         let app3 = app.clone();
         let id3 = id.to_string();
         tauri::async_runtime::spawn(async move {
