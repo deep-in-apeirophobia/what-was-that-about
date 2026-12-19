@@ -20,15 +20,16 @@ use wwta_core::types::{
 };
 use wwta_mcp::types::{
     AskIn, AskOut, DocIn, ExportIn, ExportOut, ImageOut, JobKey, JobKind, JobOut, ListRecordings,
-    NoteIn, Page, RecordingDetailOut, RecordingOut, SearchIn, SlideExportIn, SpeakersOut, StatusOut, TaskIn,
+    NoteIn, Page, RecordingDetailOut, RecordingOut, SearchIn, SlideExportIn, SpeakersOut,
+    StatusOut, TaskIn,
 };
 use wwta_mcp::{Access, BResult, Backend, CancellationToken, McpFail};
 
 use super::jobs::{self, JobTracker};
-use wwta_mcp::db_backend as reads;
 use crate::commands;
 use crate::events;
 use crate::state::AppState;
+use wwta_mcp::db_backend as reads;
 
 /// An agent changed a recording's notes, transcript, speakers or docs (payload: its id).
 pub const RECORDING_CHANGED: &str = "library://recording-changed";
