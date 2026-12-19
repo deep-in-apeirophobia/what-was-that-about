@@ -49,7 +49,7 @@ pub fn app_version(build: Option<u64>) -> String {
 pub fn scrub(s: &str) -> String {
     static FILE: OnceLock<regex::Regex> = OnceLock::new();
     static CURLY: OnceLock<regex::Regex> = OnceLock::new();
-    let curly = CURLY.get_or_init(|| regex::Regex::new("“([^”\n]*)”").unwrap());
+    let curly = CURLY.get_or_init(|| regex::Regex::new("“([^\n]*)”").unwrap());
     static RES: OnceLock<Vec<(regex::Regex, &'static str)>> = OnceLock::new();
     // a quoted name without its folder: the attached file "Notes.pdf" is missing
     let file = FILE.get_or_init(|| {
@@ -78,7 +78,8 @@ pub fn scrub(s: &str) -> String {
         })
         .into_owned();
     // The app's own messages put names and user text in curly quotes (a file name, a recording's
-    // title, a search), so whatever they enclose goes.
+    // title, a search), so whatever they enclose goes. A name can contain `”` itself, so the
+    // match runs to the last one on the line.
     out = curly
         .replace_all(&out, |c: &regex::Captures| match &c[1] {
             "<path>" | "…" => c[0].to_string(),
@@ -1053,6 +1054,10 @@ mod tests {
             // the app's own messages quote names in curly quotes, also without an extension
             (
                 "the attached file “Therapy notes with Dr Karimi about the move and the kids and wh” is missing (No such file or directory (os error 2))",
+                "the attached file “…” is missing (No such file or directory (os error 2))",
+            ),
+            (
+                "the attached file “notes”private.mp3” is missing (No such file or directory (os error 2))",
                 "the attached file “…” is missing (No such file or directory (os error 2))",
             ),
             (

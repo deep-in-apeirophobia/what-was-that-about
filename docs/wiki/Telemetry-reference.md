@@ -276,7 +276,7 @@ envelopes, it applies the same scrubbing to each event as JSON and leaves stack 
 | Windows paths: drive letters (`C:\Users\…`, `D:/…`), network shares (`\\server\share\…`) and `\\?\…` | `<path>` |
 | Any absolute Unix path with a folder in it (`/home/…`, `/Volumes/…`, `/data/…`), `~/folder/…` and `file://…` | `<path>` |
 | The path in the app's own file URLs (`asset://localhost/…`, `http://asset.localhost/…`, `http://127.0.0.1:<port>/…`) | `asset://localhost/<path>` etc. |
-| Text in curly quotes, which the app's own messages use for names and user text (`the attached file “Notes”`, a recording's title) | `“…”` |
+| Text in curly quotes, which the app's own messages use for names and user text (`the attached file “Notes”`, a recording's title), up to the last `”` on the line | `“…”` |
 | A double-quoted file name with an extension of up to 10 characters, at least one a letter, without its folder (`"Notes.pdf"`) | `"<file>"` |
 | `session=…`, `token=…`, `key=…` in URLs (case-insensitive) | `session=<redacted>` etc. |
 | Strings that look like API keys (`sk-…`, `phc-…`, 8+ characters) | `<redacted>` |
