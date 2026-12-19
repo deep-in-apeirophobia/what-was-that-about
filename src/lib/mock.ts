@@ -1435,7 +1435,7 @@ export const handlers: Record<string, Handler> = {
   },
   track_ui: () => undefined,
 
-  import_link: async (args) => {
+  import_url: async (args) => {
     const url = String(args.url ?? "");
     const m = /^https?:\/\/[^/]+\/([^/?#]+)/i.exec(url);
     if (!m) throw new Error("not a valid link");

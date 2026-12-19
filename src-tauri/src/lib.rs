@@ -9,6 +9,7 @@ mod events;
 mod linux_dpi;
 #[cfg(target_os = "linux")]
 mod media_server;
+mod remote_import;
 mod slides;
 mod state;
 mod sysinfo;
@@ -199,6 +200,7 @@ pub fn run() {
             commands::get_recording,
             commands::import_files,
             commands::import_link,
+            remote_import::import_url,
             commands::submit_decoded_audio,
             commands::rename_recording,
             commands::delete_recording,

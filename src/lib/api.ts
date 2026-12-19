@@ -110,6 +110,13 @@ export const onSlidesProgress = (cb: (p: SlideProgress) => void) => listen(EVENT
 export const onUpdateStatus = (cb: (s: UpdateStatus) => void) => listen(EVENTS.updateStatus, cb);
 export const onTasksChanged = (cb: () => void) => listen(EVENTS.tasksChanged, cb);
 
+/** Options for `api.importUrl`. */
+export interface ImportUrlOptions {
+  title?: string;
+  cookie?: string;
+  mediaExt?: string;
+}
+
 export const api = {
   // ---- system & settings
   getSystemInfo: () => invoke<SystemInfo>("get_system_info"),
@@ -149,9 +156,12 @@ export const api = {
   getRecording: (id: string) => invoke<RecordingDetail>("get_recording", { id }),
   /** Import audio/video files. Returns the new recordings. */
   importFiles: (paths: string[]) => invoke<Recording[]>("import_files", { paths }),
-  /** Import an Adobe Connect recording from its link; the source archive downloads in the
-   *  background (progress via `transcription://progress`, stage "decoding"). */
-  importLink: (url: string) => invoke<Recording>("import_link", { url }),
+  /** Import a recording from a link (a media file or an Adobe Connect recording). It downloads
+   *  in the background (progress via `transcription://progress`, stage "decoding"). `cookie` is
+   *  a Cookie header for sites the user signed in to; `mediaExt` forces a direct media download
+   *  for links that hide the file type. */
+  importUrl: (url: string, options?: ImportUrlOptions) =>
+    invoke<Recording>("import_url", { url, options: options ?? null }),
   /** For recordings in status "needsDecode": the UI decoded the file with Web Audio
    *  and sends mono float32 PCM. Body is sent as raw bytes for speed. */
   submitDecodedAudio: (id: string, samples: Float32Array, sampleRate: number) =>
