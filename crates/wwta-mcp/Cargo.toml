@@ -32,6 +32,15 @@ log.workspace = true
 tokio-util = "0.7"
 base64 = "0.22"
 dirs = "7"
+# The proxy's own client to the app: no proxy settings, no redirects (rmcp's default client
+# would honour HTTP_PROXY and send the token there).
+reqwest = { version = "0.13", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 wwta-core = { path = "../wwta-core", features = ["schemars", "test-util"] }
