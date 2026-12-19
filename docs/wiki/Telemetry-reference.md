@@ -159,8 +159,8 @@ properties are counts, flags, ids of models or settings, buckets, timings or err
 
 | Event | Where | Main properties |
 |---|---|---|
-| `app opened` | `lib.rs` | Installed model ids; counts of recordings, notes and open tasks; CPU cores; RAM (GB); default model; transcription language; AI model (only if an OpenRouter key is set); `ai_enabled`; AI language; theme |
-| `settings changed` | `commands.rs` | Names of the changed settings, plus the model choices, languages, GPU and quantization choices, theme, and whether an OpenRouter key is set (never the key) |
+| `app opened` | `lib.rs` | Installed model ids; counts of recordings, notes and open tasks; CPU cores; RAM (GB); default model; transcription language; AI model (only if an OpenRouter key is set); `ai_enabled`; AI language; theme; `mcp_enabled` |
+| `settings changed` | `commands.rs` | Names of the changed settings, plus the model choices, languages, GPU and quantization choices, theme, whether an OpenRouter key is set (never the key), and whether MCP is on (`mcp_enabled`; never the port or token) |
 | `hardware profile` | `commands.rs` (`send_hardware_profile`) | CPU threads, RAM, GPUs (name, memory, discrete), Whisper runtime, GPU use, language, estimated speed and fit of each model |
 | `recording imported` | `commands.rs` | Source kind, file format, duration (rounded seconds and bucket), size bucket, whether the web view had to decode it |
 | `recording needs webview decode`, `recording import failed` | `commands.rs` | Format or error kind, source kind; for a Connect link, whether it hit a login page |
@@ -179,6 +179,7 @@ properties are counts, flags, ids of models or settings, buckets, timings or err
 | `doc viewed` | `docproto.rs` | Size of the doc in characters |
 | `slides scanned`, `slide added`, `slides exported` | `slides.rs` | Outcome, slide count, whether cropped, seconds, format, layout |
 | `update downloaded` | `updater.rs` | From and to build, which components, bytes, channel |
+| `mcp request` | `mcp/` (`AppBackend`) | Tool name, transport (`http` or `stdio`), success, latency, the client's name as it reports it (for example `claude-code`). Never arguments, results, ids, paths or query text. Tool errors aren't sent to Sentry. A `--mcp` process with the app closed sends nothing. |
 
 ### Events from the UI
 
@@ -293,6 +294,7 @@ import events only the file extension; the settings event only whether a key is 
 | [`src-tauri/src/sysinfo.rs`](../../src-tauri/src/sysinfo.rs) | Hardware summary, CPU benchmark caching, `hardware_key`, GPU probe |
 | [`src-tauri/src/ai.rs`](../../src-tauri/src/ai.rs) | `track_ai`: the `ai request` event and AI error reports |
 | [`src-tauri/src/worker.rs`](../../src-tauri/src/worker.rs) | Transcription and speaker detection events |
+| [`src-tauri/src/mcp/`](../../src-tauri/src/mcp) | The `mcp request` event |
 | [`src-tauri/build.rs`](../../src-tauri/build.rs) | Forwards `POSTHOG_KEY`, `POSTHOG_HOST`, `SENTRY_DSN` from `.env` |
 | [`src/lib/api.ts`](../../src/lib/api.ts) | `trackUi`, `sendHardwareProfile` |
 | [`src/hooks/useAppEffects.ts`](../../src/hooks/useAppEffects.ts) | `useHardwareProfile` consent logic |
