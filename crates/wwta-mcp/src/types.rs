@@ -337,3 +337,22 @@ pub struct DocIn {
     #[serde(default)]
     pub template: Option<String>,
 }
+
+/// What `export_slides` writes (M1; append-only addition to the M0 contract).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideExportIn {
+    pub recording_id: String,
+    /// Absolute path of the file to write.
+    pub path: String,
+    /// "pdf" (default) | "images" (a ZIP of the images with a CSV index) | "md" (a ZIP with a
+    /// Markdown file that puts each slide next to what was said).
+    #[serde(default)]
+    pub format: Option<String>,
+    /// "unique" (default: each slide once) | "timeline" (every time a slide was shown).
+    #[serde(default)]
+    pub layout: Option<String>,
+    /// Replace an existing file at `path`.
+    #[serde(default)]
+    pub overwrite: bool,
+}

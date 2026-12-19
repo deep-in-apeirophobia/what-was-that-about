@@ -36,8 +36,10 @@ async fn get_status_over_duplex() {
 
     let tools = client.list_all_tools().await.unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
-    assert_eq!(names, ["get_status"]);
-    let status_tool = &tools[0];
+    assert!(names.contains(&"get_status"), "{names:?}");
+    // allowWrite is off in this library's settings: no write tools listed
+    assert!(!names.contains(&"transcribe"), "{names:?}");
+    let status_tool = tools.iter().find(|t| t.name == "get_status").unwrap();
     assert_eq!(
         status_tool
             .annotations

@@ -14,7 +14,8 @@ use wwta_core::types::{
 pub use crate::error::{BResult, McpFail};
 use crate::types::{
     AskIn, AskOut, DocIn, ExportIn, ExportOut, ImageOut, JobKey, JobOut, ListRecordings, NoteIn,
-    Page, RecordingDetailOut, RecordingOut, SearchIn, SpeakersOut, StatusOut, TaskIn,
+    Page, RecordingDetailOut, RecordingOut, SearchIn, SlideExportIn, SpeakersOut, StatusOut,
+    TaskIn,
 };
 
 /// What the connected agent may do right now.
@@ -169,4 +170,13 @@ pub trait Backend: Send + Sync + 'static {
     ) -> impl Future<Output = BResult<Doc>> + Send;
     fn name_speakers(&self, id: &str) -> impl Future<Output = BResult<SpeakersOut>> + Send;
     fn index_embeddings(&self, id: &str) -> impl Future<Output = BResult<()>> + Send;
+
+    // ---- appended by M1 (defaults keep other backends compiling)
+
+    /// Writes a recording's slides to `x.path` (app only). `x.format`/`x.layout` are already
+    /// checked, and the path is absolute with an existing parent; `overwrite` is checked too.
+    fn export_slides(&self, x: SlideExportIn) -> impl Future<Output = BResult<ExportOut>> + Send {
+        let _ = x;
+        async { Err(McpFail::NeedsApp("export slides")) }
+    }
 }

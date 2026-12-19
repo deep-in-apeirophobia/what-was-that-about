@@ -7703,6 +7703,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "wwta-core",
+ "wwta-mcp",
 ]
 
 [[package]]
