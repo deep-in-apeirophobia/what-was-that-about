@@ -83,8 +83,9 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 pub fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,
-    settings: Settings,
+    mut settings: Settings,
 ) -> CmdResult<Settings> {
+    crate::mcp::before_save(&mut settings);
     store_settings(&state.paths.settings, &settings).map_err(anyhow_err)?;
     let old = std::mem::replace(&mut *state.settings.write().unwrap(), settings.clone());
     // A new default model takes effect for the next transcription (queued ones included) and
@@ -102,8 +103,9 @@ pub fn save_settings(
     crate::telemetry::set_crash_reports(settings.crash_reports_enabled);
     // With automatic updates off, nothing downloads until the user checks.
     if settings.auto_update && (old.update_channel != settings.update_channel || !old.auto_update) {
-        crate::updater::check_soon(app);
+        crate::updater::check_soon(app.clone());
     }
+    crate::mcp::settings_changed(&app, &old, &settings);
     let (o, n) = (
         serde_json::to_value(&old).unwrap_or_default(),
         serde_json::to_value(&settings).unwrap_or_default(),
@@ -134,6 +136,7 @@ pub fn save_settings(
                 "auto_add_tasks": settings.auto_add_tasks,
                 "theme": settings.theme,
                 "openrouter_key_set": !settings.openrouter_api_key.trim().is_empty(),
+                "mcp_enabled": settings.mcp.enabled,
             }),
         );
     }

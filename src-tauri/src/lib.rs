@@ -7,6 +7,7 @@ mod docproto;
 mod events;
 #[cfg(target_os = "linux")]
 mod linux_dpi;
+mod mcp;
 #[cfg(target_os = "linux")]
 mod media_server;
 mod slides;
@@ -28,6 +29,11 @@ const IDENTIFIER: &str = "com.whatwasthatabout.desktop";
 pub fn run() {
     // The GPU probe child process (see `sysinfo::gpu_devices_cached`) does nothing else.
     if let Some(code) = sysinfo::gpu_probe_main() {
+        std::process::exit(code);
+    }
+    // `--mcp`: an MCP client started this executable as its stdio server. No window, no
+    // updater hand-over, no log plugin or crash reporting (stdout is the protocol).
+    if let Some(code) = mcp::stdio_main(IDENTIFIER) {
         std::process::exit(code);
     }
     // WebKitGTK polls the system's memory use every second or two for as long as the app runs
@@ -133,6 +139,7 @@ pub fn run() {
             worker::spawn(app.handle().clone(), rx);
             attachments::sweep(app.handle());
             updater::spawn_checks(app.handle().clone());
+            mcp::start(app.handle().clone());
             // Voice messages record through getUserMedia; WebKitGTK ships with media
             // streams off.
             #[cfg(target_os = "linux")]
@@ -271,6 +278,8 @@ pub fn run() {
             commands::check_for_updates,
             commands::apply_update,
             commands::mark_update_healthy,
+            mcp::mcp_status,
+            mcp::mcp_regenerate_token,
         ])
         .run(context)
         .expect("error while running the application");
@@ -323,6 +332,7 @@ fn telemetry_app_opened(app: tauri::AppHandle) {
                 "ai_enabled": !s.openrouter_api_key.trim().is_empty(),
                 "ai_language": s.ai_language,
                 "theme": s.theme,
+                "mcp_enabled": s.mcp.enabled,
             }),
         );
     });

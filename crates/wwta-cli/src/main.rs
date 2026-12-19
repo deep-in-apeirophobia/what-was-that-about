@@ -8,6 +8,7 @@
 //! wwta install <model-id> --models-dir <dir> [--f16]
 //! wwta speakers <audio> --speaker-model <onnx> (--segments <json> | --model <id> --model-file <path>)
 //!      [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]
+//! wwta mcp [--data-dir <dir>]  MCP server on stdin/stdout for agents (the app's library)
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -46,7 +47,8 @@ fn usage() -> ! {
          wwta bench\n  \
          wwta install <model-id> --models-dir <dir> [--f16]\n  \
          wwta speakers <audio> --speaker-model <onnx> (--segments <json> | --model <id> --model-file <path>) \
-         [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]"
+         [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]\n  \
+         wwta mcp [--data-dir <dir>]"
     );
     std::process::exit(2)
 }
@@ -125,6 +127,12 @@ async fn main() -> Result<()> {
         Some("transcribe") => transcribe(&args).await,
         #[cfg(feature = "asr")]
         Some("speakers") => speakers(&args),
+        Some("mcp") => {
+            let data_dir = arg_value(&args, "--data-dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(wwta_mcp::discovery::default_data_dir);
+            wwta_mcp::stdio::run(data_dir).await
+        }
         _ => usage(),
     }
 }

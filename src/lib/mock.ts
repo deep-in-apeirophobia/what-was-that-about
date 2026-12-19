@@ -27,6 +27,7 @@ import type {
   RecordingDetail,
   SearchHit,
   Segment,
+  McpStatus,
   Settings,
   Slide,
   SlideScan,
@@ -237,6 +238,7 @@ let settings: Settings = {
   autoUpdate: true,
   updateChannel: "",
   ffmpegPath: "",
+  mcp: { enabled: false, port: 47821, token: "", allowWrite: true, allowAi: false },
 };
 
 const models: ModelInfo[] = initialModels(MOCK_SYSTEM.dataDir);
@@ -2209,5 +2211,18 @@ export const handlers: Record<string, Handler> = {
     const s = getRec(str(args, "id"));
     s.rec = { ...s.rec, sourcePath: str(args, "path") };
     return withAudio(s);
+  },
+
+  // ---- MCP server
+  mcp_status: async (): Promise<McpStatus> => ({
+    state: "off",
+    message: null,
+    url: null,
+    exePath: "/usr/bin/what-was-that-about",
+    recentRequests: 0,
+  }),
+  mcp_regenerate_token: async () => {
+    settings = { ...settings, mcp: { ...settings.mcp, token: "mock-token" } };
+    return { ...settings };
   },
 };

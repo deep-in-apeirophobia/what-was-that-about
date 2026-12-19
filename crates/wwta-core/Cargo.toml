@@ -11,6 +11,10 @@ default = []
 asr = ["dep:sherpa-onnx", "dep:whisper-rs"]
 vulkan = ["asr", "whisper-rs/vulkan"]
 metal = ["asr", "whisper-rs/metal"]
+# Test fixtures for other crates' tests (db::test_util).
+test-util = []
+# JSON schemas for the wire types the MCP server returns (wwta-mcp).
+schemars = ["dep:schemars"]
 
 [dependencies]
 anyhow.workspace = true
@@ -44,6 +48,7 @@ oxideav-speex = "0.0.12"
 nellymoser-rs = { git = "https://github.com/ruffle-rs/nellymoser", rev = "d933486153d362d1bea58541ed8aacfa8575b4c3" }
 sherpa-onnx = { workspace = true, optional = true }
 whisper-rs = { workspace = true, optional = true, features = ["log_backend", "raw-api"] }
+schemars = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = "3"

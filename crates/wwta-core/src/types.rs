@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::tasks::ActionItem;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum EngineKind {
     /// whisper.cpp (GPU through Vulkan/Metal, or CPU)
@@ -17,6 +18,7 @@ pub enum EngineKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ModelStatus {
     NotInstalled,
@@ -27,6 +29,7 @@ pub enum ModelStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ManualFile {
     pub name: String,
@@ -36,6 +39,7 @@ pub struct ManualFile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ModelInfo {
     pub id: String,
@@ -63,6 +67,7 @@ pub struct ModelInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ModelLanguage {
     /// ISO 639-1 code ("yue" for Cantonese).
@@ -96,6 +101,7 @@ pub struct ModelProgress {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum RecordingStatus {
     New,
@@ -154,6 +160,7 @@ pub struct Recording {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Word {
     pub start: f64,
@@ -162,6 +169,7 @@ pub struct Word {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Segment {
     pub id: u32,
@@ -181,6 +189,7 @@ pub struct Segment {
 /// A voice in one recording. Ids are stable per recording ("Speaker 3" stays 3 when others
 /// are merged away or the count changes).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Speaker {
     pub id: u32,
@@ -217,6 +226,7 @@ pub fn speaker_label(id: u32, name: &str) -> String {
 
 /// Who speaks when, in time order (finer than segments: a segment can hold a change).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SpeakerTurn {
     pub start: f64,
@@ -226,6 +236,7 @@ pub struct SpeakerTurn {
 
 /// A voice the user named, recognized again in other recordings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SpeakerProfile {
     pub id: String,
@@ -254,6 +265,7 @@ impl SpeakerScope {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Chapter {
     pub title: String,
@@ -270,6 +282,7 @@ pub struct Chapter {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Tag {
     pub name: String,
@@ -280,6 +293,7 @@ pub struct Tag {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Analysis {
     pub title: Option<String>,
@@ -321,6 +335,7 @@ impl Analysis {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
     pub id: String,
@@ -341,6 +356,7 @@ pub struct ChatMessage {
 
 /// An image or voice clip attached to a chat message. Files live in the app's data dir.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatAttachment {
     pub id: String,
@@ -375,6 +391,7 @@ pub enum AttachmentUpload {
 
 /// One conversation in the Ask panel (per recording) or Ask your library (`recording_id` None).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatThread {
     pub id: String,
@@ -398,6 +415,7 @@ pub struct AskResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Doc {
     pub id: String,
@@ -416,6 +434,7 @@ pub struct Doc {
 /// A user note/comment on a stretch of a recording, anchored by time so it survives
 /// re-transcription and transcript edits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
     pub id: String,
@@ -435,6 +454,7 @@ pub const NOTE_COLORS: &[&str] = &["yellow", "green", "blue", "purple", "red"];
 /// An entry of the library-wide task list: added from a recording's action items or
 /// written by the user.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     pub id: String,
@@ -466,6 +486,7 @@ pub struct Task {
 
 /// The fields of a task the user writes or edits.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskFields {
     pub title: String,
@@ -477,6 +498,7 @@ pub struct TaskFields {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct NoteWithRecording {
     #[serde(flatten)]
@@ -569,6 +591,7 @@ pub struct FixProgress {
 
 /// Outcome of an AI transcript fix.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FixSummary {
     /// Sentences whose text changed.
@@ -581,6 +604,7 @@ pub struct FixSummary {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum HitKind {
     Lexical,
@@ -590,6 +614,7 @@ pub enum HitKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SearchHit {
     pub recording_id: String,
@@ -608,11 +633,39 @@ pub struct SearchHit {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TagSummary {
     pub name: String,
     pub recording_count: u32,
     pub segment_count: u32,
+}
+
+/// The MCP server agents on this computer connect to (off by default).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct McpSettings {
+    /// Listen on 127.0.0.1 and let the stdio entry serve requests.
+    pub enabled: bool,
+    pub port: u16,
+    /// Bearer token for the HTTP transport; empty until MCP is first enabled.
+    pub token: String,
+    /// Expose tools that change the library.
+    pub allow_write: bool,
+    /// Expose tools that run the app's AI features (they may cost money).
+    pub allow_ai: bool,
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 47821,
+            token: String::new(),
+            allow_write: true,
+            allow_ai: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -657,6 +710,7 @@ pub struct Settings {
     /// ffmpeg executable for finding slides in videos; empty = look on PATH and in common
     /// install folders.
     pub ffmpeg_path: String,
+    pub mcp: McpSettings,
 }
 
 impl Default for Settings {
@@ -686,6 +740,7 @@ impl Default for Settings {
             auto_update: true,
             update_channel: String::new(),
             ffmpeg_path: String::new(),
+            mcp: McpSettings::default(),
         }
     }
 }

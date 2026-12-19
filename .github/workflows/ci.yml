@@ -103,6 +103,8 @@ jobs:
       - run: cargo test --locked -p wwta-core
       - run: cargo clippy --locked -p wwta-update --all-features --all-targets -- -D warnings
       - run: cargo test --locked -p wwta-update --all-features
+      - run: cargo clippy --locked -p wwta-mcp --all-features --all-targets -- -D warnings
+      - run: cargo test --locked -p wwta-mcp --all-features
 
   # The native jobs start right away (the core, frontend and CLI jobs gate only the release):
   # the CLI build and smoke test give per-platform signal even while the app fails, and the
@@ -153,7 +155,7 @@ jobs:
           # One entry for every OS instead of a second 400 MB copy for Windows.
           enableCrossOsArchive: true
 
-      - name: Smoke test — install model with the app's downloader, transcribe a Persian clip
+      - name: Smoke test — install model with the app's downloader, transcribe a Persian clip, list MCP tools
         shell: bash
         run: |
           set -euo pipefail
@@ -164,6 +166,13 @@ jobs:
           "$cli" transcribe tests/fixtures/radio-geek-002-excerpt.mp3 --model shenava-koochik --model-file "$model" | tee transcript.txt
           # expect Persian text ("اخبار" = news) in the transcript
           grep -q "اخبار" transcript.txt
+          # MCP over stdio: initialize, then list the tools (stdin closes after the last line)
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | "$cli" mcp --data-dir ci-mcp | tee mcp.txt
+          grep -q '"get_status"' mcp.txt
 
       - name: Collect the CLI
         shell: bash
