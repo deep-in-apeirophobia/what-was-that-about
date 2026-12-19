@@ -4,21 +4,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'" />
     <title>Sign in to a site</title>
-    <style>
-      :root { color-scheme: light dark; --fg: #1d1d1b; --muted: #65645f; --bg: #f7f7f5; --card: #fff; --line: #e6e5e1; }
-      @media (prefers-color-scheme: dark) {
-        :root { --fg: #ececea; --muted: #a3a29c; --bg: #18181a; --card: #212124; --line: #333337; }
-      }
-      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg);
-        font: 14px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
-      main { max-width: 34rem; margin: 2rem 1rem; padding: 1.75rem 2rem; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
-      h1 { font-size: 1.15rem; margin: 0 0 .75rem; }
-      ol { padding-left: 1.25rem; margin: 0 0 1rem; }
-      li { margin: .35rem 0; }
-      p { color: var(--muted); margin: 0; font-size: 13px; }
-    </style>
+    <link rel="stylesheet" href="/src/browser/start.css" />
   </head>
   <body>
     <main>
