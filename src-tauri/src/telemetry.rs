@@ -624,12 +624,13 @@ fn scrub_breadcrumb(b: &mut sentry::Breadcrumb) {
     if let Some(m) = b.message.as_mut() {
         // The UI's click and input breadcrumbs name the element by a selector with its title,
         // aria-label and alt text, which can quote a task or a file name. The SDK doesn't escape
-        // quotes in them, so a value ends at the first `"]`.
+        // quotes in them, so nothing marks where such a value ends: everything from the first one
+        // is removed. It belongs to the clicked element, which comes last in the selector.
         if b.category.as_deref().is_some_and(|c| c.starts_with("ui.")) {
             let attr = ATTR.get_or_init(|| {
-                regex::Regex::new(r#"(?s)(\[(?:aria-label|title|alt|name)=)".*?"\]"#).unwrap()
+                regex::Regex::new(r#"(?s)\[(aria-label|title|alt|name)=".*"#).unwrap()
             });
-            *m = attr.replace_all(m, "$1\"…\"]").into_owned();
+            *m = attr.replace(m, "[$1=\"…\"]").into_owned();
         }
         *m = scrub(m);
     }
@@ -1137,7 +1138,14 @@ mod tests {
             ),
             ..Default::default()
         });
-        // the SDK doesn't escape quotes inside a value
+        // the SDK doesn't escape quotes inside a value, so `"]` doesn't end it either
+        event.breadcrumbs.values.push(sentry::Breadcrumb {
+            category: Some("ui.click".into()),
+            message: Some(
+                r#"button[aria-label="Mark “Read "] confidential plan” as done"]"#.into(),
+            ),
+            ..Default::default()
+        });
         event.breadcrumbs.values.push(sentry::Breadcrumb {
             category: Some("ui.click".into()),
             message: Some(
@@ -1163,7 +1171,11 @@ mod tests {
         );
         assert_eq!(
             event.breadcrumbs.values[1].message.as_deref(),
-            Some(r#"button[type="button"][aria-label="…"] > img[alt="…"][title="…"]"#)
+            Some(r#"button[aria-label="…"]"#)
+        );
+        assert_eq!(
+            event.breadcrumbs.values[2].message.as_deref(),
+            Some(r#"button[type="button"][aria-label="…"]"#)
         );
     }
 

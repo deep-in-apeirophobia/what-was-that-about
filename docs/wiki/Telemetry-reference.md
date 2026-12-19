@@ -82,8 +82,9 @@ sequenceDiagram
 When the user changes the switches later, `save_settings` in
 [`commands.rs`](../../src-tauri/src/commands.rs) calls `analytics.set_enabled` and
 `telemetry::set_crash_reports`. Turning statistics off clears the in-memory queue and deletes the
-queue file. Turning crash reports off makes `scrub_event` drop every event, `ScrubbingTransport` send nothing, and `report_error` send
-nothing. Sentry itself stays initialized until the next launch, which is why turning crash reports
+queue file. Turning crash reports off makes `scrub_event` drop every event, `ScrubbingTransport` hand nothing more to
+Sentry's HTTP transport, and `report_error` send nothing. A report captured just before, still
+waiting in that transport's queue, can still go out. Sentry itself stays initialized until the next launch, which is why turning crash reports
 *on* needs a restart (the Settings type in [`types.ts`](../../src/lib/types.ts) says so).
 
 The switches are shown in **Settings → Privacy** ([`SettingsView.tsx`](../../src/views/SettingsView.tsx))
@@ -250,9 +251,10 @@ flowchart LR
 server (machine) name, the user field and the device name, and runs `scrub` over the message,
 every exception value, breadcrumb messages, and all strings in breadcrumb data and extra data,
 including nested ones (the UI's console breadcrumbs keep their arguments in an array). In UI click
-and input breadcrumbs (`ui.*`), it also replaces the `aria-label`, `title`, `alt` and `name`
-values in the element's selector with `…`, since they can quote a task or a file name. The SDK
-doesn't escape quotes there, so a value ends at the first `"]`. Loaded libraries in
+and input breadcrumbs (`ui.*`), the element's selector can quote a task or a file name in an
+`aria-label`, `title`, `alt` or `name` value. The SDK doesn't escape quotes there, so nothing marks
+where such a value ends: everything from the first one is replaced with `[aria-label="…"]` (or the
+attribute it was). It belongs to the clicked element, which comes last in the selector. Loaded libraries in
 `debug_meta` keep only their file name: with a per-user install the full path holds the user name
 (`C:\Users\<name>\AppData\Local\…`), and Sentry finds debug files by their id. This covers
 panics and `report_error`, not native crashes (below).
@@ -260,7 +262,8 @@ panics and `report_error`, not native crashes (below).
 Not every event goes through `before_send`. `tauri-plugin-sentry` forwards UI events that
 Sentry's Rust types can't parse as raw bytes: those whose stack trace points into the app's own
 scripts, in builds with uploaded source maps. So the client sends through `ScrubbingTransport`, a
-wrapper around Sentry's own transport. It sends nothing while crash reports are off. In Sentry's
+wrapper around Sentry's own transport. While crash reports are off, it hands nothing to the HTTP
+transport. In Sentry's
 crash-reporter process, a second copy of the app that uploads native crashes, it reads the switch
 from `settings.json` again before each send, since that process doesn't see the switch change. In raw
 envelopes, it applies the same scrubbing to each event as JSON and leaves stack frames and
