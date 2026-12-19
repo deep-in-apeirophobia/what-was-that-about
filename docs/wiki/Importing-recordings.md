@@ -6,7 +6,7 @@ Drop files or folders onto the window, or use the **Import** section of the side
 
 ## Audio and video files
 
-The app reads mp3, m4a, aac, wav, flac, ogg, opus, webm, mp4, mkv, mov and flv. A few older formats, such as wma, amr and 3gp, depend on what your system can play. When the app's own decoder can't read a file, it asks the built-in web view to decode it.
+The app reads mp3, m4a, aac, wav, flac, ogg, opus, webm, mp4, mkv, mov and flv, BigBlueButton's Opus recordings included. A few older formats, such as wma, amr and 3gp, depend on what your system can play. When the app's own decoder can't read a file, it asks the built-in web view to decode it.
 
 By default the app copies each file into its library, so the recording keeps working if you move or delete the original. Turn off **Settings → Library → Copy imported files into the library** to save the disk space. Deleting a recording in the app never deletes the original file.
 

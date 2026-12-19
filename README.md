@@ -106,9 +106,11 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
 
 ## Features
 
-- Import audio or video by drag and drop (mp3, m4a/aac, wav, flac, ogg/vorbis, opus, webm, mp4,
-  mkv, flv…), or from a link: a media file, an Adobe Connect or a BigBlueButton recording (see
-  below). Formats the native decoder can't read (such as Opus) are decoded through the web view.
+- Import audio or video by drag and drop (mp3, m4a/aac, wav, flac, ogg (Vorbis or Opus), opus,
+  webm, mp4, mkv, flv…), or from a link: a media file, an Adobe Connect or a BigBlueButton
+  recording (see below). Everything here, Opus included, is decoded natively and streamed, so
+  long lectures don't need much memory. Rarer formats the native decoder can't read (wma, amr,
+  3gp) are decoded through the web view.
 - Local transcription with sentence-level segments and word timings (Silero VAD + DTW alignment
   for Whisper), Persian digits for spoken numbers, Chinese and Japanese transcripts without
   stray spaces, editable segments.
