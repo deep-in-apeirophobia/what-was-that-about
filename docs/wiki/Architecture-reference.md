@@ -74,6 +74,7 @@ The repository is a Cargo workspace ([`Cargo.toml`](../../Cargo.toml)) with four
 | [`crates/wwta-core`](../../crates/wwta-core) | library | Audio decode and resample (Symphonia), Silero VAD and the speech engines (sherpa-onnx, whisper.cpp), the safetensors→GGML converter, the model catalog and downloads, the SQLite library, search, the OpenRouter client, the Ask/Docs agent, exports, slide detection, speaker clustering, Adobe Connect and FLV parsing | `asr` turns on the native engines; `vulkan` / `metal` pick the whisper.cpp GPU backend. Without `asr` it builds and tests with no native engines. |
 | [`crates/wwta-cli`](../../crates/wwta-cli) | binary `wwta` | Headless command-line tool on the same engine: `info`, `decode`, `convert`, `transcribe`, `bench`, `install`, `speakers`. CI uses it as a smoke test. | `asr` on by default; Metal on macOS, Vulkan elsewhere |
 | [`crates/wwta-update`](../../crates/wwta-update) | library + binary `wwta-release` | Self-update format: release manifests, frontend packs, zstd binary deltas, signatures; the `wwta-release` publisher used by CI | `client` (download and stage, used by the app), `publish` (build releases, used by CI), `codec` (shared) |
+| [`crates/wwta-mcp`](../../crates/wwta-mcp) | library | The MCP server agents connect to: the tool catalogue (`WwtaServer`), the `Backend` trait, `DbBackend` (the library read-only, when the app is closed), the stdio entry and its forwarding proxy, the discovery file. See [MCP server](MCP-reference.md). | `http` adds the Streamable HTTP service (only the app turns it on); `test-util` exports a fake backend |
 | [`src-tauri`](../../src-tauri) | binary `what-was-that-about` (lib `wwta_app`) | The desktop app: Tauri setup, commands, events, the transcription queue, the `wwta-doc://` protocol, the updater, telemetry | Depends on `wwta-core` with `asr` plus `vulkan` or `metal`, and on `wwta-update` with `client` |
 
 Some build facts worth knowing early (all from the workspace config):
@@ -105,6 +106,7 @@ Rust side runs the following threads and tasks.
 | `transcriber` thread | The job queue: one transcription or speaker detection at a time | [`worker.rs`](../../src-tauri/src/worker.rs) |
 | One thread per slide scan | Finding slides in a video with ffmpeg | [`slides.rs`](../../src-tauri/src/slides.rs) |
 | `media-server` and `media-conn` threads (Linux only) | Loopback HTTP server that streams media to the player | [`media_server.rs`](../../src-tauri/src/media_server.rs) |
+| MCP listener task (only with **Let agents on this computer connect** on) | Accepts connections on `127.0.0.1:<port>`, checks them, and serves MCP over HTTP; tool calls run on the async runtime and call the same command functions as the UI | [`mcp/`](../../src-tauri/src/mcp) |
 | A one-off thread at startup | Detects the GPU and records the "app opened" analytics event | `telemetry_app_opened` in [`lib.rs`](../../src-tauri/src/lib.rs) |
 | A short-lived **child process** | GPU probe: the app re-runs its own executable with `--wwta-probe-gpus`. Listing GPUs loads the graphics drivers (often hundreds of MB) for the life of the process, so this happens in a child that exits right away. | `gpu_probe_main` / `probe_gpus_in_child` in [`sysinfo.rs`](../../src-tauri/src/sysinfo.rs) |
 
@@ -116,7 +118,9 @@ database is a single `Mutex<Db>`: lock it, do the query, drop the guard. Don't h
 
 `main.rs` calls `wwta_app::run()` in [`lib.rs`](../../src-tauri/src/lib.rs). In order, it:
 
-1. Exits early if this process is the GPU probe child (see above).
+1. Exits early if this process is the GPU probe child (see above), or if it was started with
+   `--mcp` by an MCP client: then it serves MCP on stdin/stdout without a window, the updater,
+   logging plugin or Sentry, and exits when stdin closes (see [MCP server](MCP-reference.md)).
 2. On Linux, sets `WEBKIT_DISABLE_MEMORY_PRESSURE_MONITOR=1` unless the user set it, because
    WebKitGTK's memory poller is most of what the app costs while idle.
 3. Runs `updater::early`, which may hand over to a newer downloaded executable before anything
@@ -133,8 +137,8 @@ database is a single `Mutex<Db>`: lock it, do the query, drop the guard. Don't h
    every recording's files in the asset scope, loads `settings.json`, starts analytics, creates
    the worker channel and puts `AppState` into Tauri's managed state.
 9. Starts background work: the transcriber thread (`worker::spawn`), the attachment sweep
-   (`attachments::sweep` deletes Ask attachment files no message refers to) and the update checks
-   (`updater::spawn_checks`).
+   (`attachments::sweep` deletes Ask attachment files no message refers to), the update checks
+   (`updater::spawn_checks`) and, when it is turned on, the MCP listener (`mcp::start`).
 10. Registers every command in `tauri::generate_handler![…]` and runs the app.
 
 Debug builds also read two environment variables for headless end-to-end runs:
@@ -216,6 +220,7 @@ The commands, grouped the way `api.ts` groups them:
 | Search and topics | `search`, `related_segments`, `list_tags`, `segments_for_tag` | `commands.rs` |
 | AI | `list_llm_models`, `test_api_key`, `analyze`, `fix_transcript`, `revert_transcript_fixes`, `index_embeddings`, `ask`, `list_chat_threads`, `list_chat_messages`, `rename_chat_thread`, `delete_chat_thread`, `add_chat_attachment_file`, `add_chat_attachment`, `discard_chat_attachment`, `generate_doc`, `revise_doc`, `delete_doc`, `cancel_llm` | `commands.rs` → `ai.rs`, `attachments.rs` |
 | Speakers | `detect_speakers`, `cancel_speakers`, `set_speaker_count`, `merge_speakers`, `split_speaker`, `set_segment_speaker`, `rename_speaker`, `name_speakers`, `clear_speakers`, `list_speaker_profiles`, `rename_speaker_profile`, `delete_speaker_profile` | `commands.rs` |
+| MCP server | `mcp_status`, `mcp_regenerate_token` (turning it on and off is `save_settings` with `mcp.enabled`) | `mcp/` |
 | Slides | `slides_tool_status`, `set_ffmpeg_path`, `get_slides`, `slide_preview_frame`, `scan_slides`, `cancel_slide_scan`, `add_slide_at`, `set_slide_hidden`, `delete_slide`, `export_slides`, `relink_source` | `slides.rs` |
 
 To add a command: write the function, add it to `generate_handler!`, add a wrapper to `api` in
@@ -244,6 +249,7 @@ mounts, and routes each event to a store.
 | `slides://progress` | `SLIDES_PROGRESS` | `SlideProgress`: recording id, stage (`running`, `done`, `error`, `cancelled`), fraction, message, slide count | A slide scan advances or ends | `useSlides.applyProgress` |
 | `tasks://changed` | `TASKS_CHANGED` | none | Action items were added to the Tasks list outside a task command (after an automatic analysis) | `useTasks.load` |
 | `update://status` | `updater::STATUS_EVENT` | `UpdateStatus` | The updater's state changes | `useUpdates.apply` |
+| `mcp://status` | `MCP_STATUS` | `McpStatus`: state (`off`, `listening`, `portInUse`, `error`), message, URL, the executable stdio clients start, requests in the last minute | The MCP listener starts, stops or fails, or its settings change | `useMcp.apply` |
 
 The helper `events::recording_updated(app, db, id)` reloads the row and emits
 `library://recording-updated`. Call it after any change to a recording, so every open view stays
@@ -414,6 +420,8 @@ Everything the app stores lives in Tauri's app data directory for the identifier
   hardware-profile.json     marks that the hardware profile was sent (once per version)
   telemetry.json            random install id for usage statistics
   telemetry-queue.jsonl     usage events waiting to be sent
+  mcp-endpoint.json         while the MCP listener runs: its port, the app's pid and version (no
+                            token), so `--mcp` processes can forward to it; mode 0600 on Unix
 ```
 
 Two more locations are separate from the data directory:
@@ -441,6 +449,11 @@ The SQLite schema is described in [Data and search](Data-and-search-reference.md
   that blocks all network access, in an iframe with `sandbox="allow-scripts"`. They reach the
   transcript and player only through a small `window.WWTA` bridge. See
   [Docs sandbox](Docs-sandbox-reference.md).
+- **MCP server.** Off by default. When on, it listens on IPv4 loopback only and checks every
+  request's path, `Host` and `Origin` (against DNS rebinding) and a bearer token from
+  `settings.json` before rmcp sees it. Tools can't read settings, keys, the token or the library's
+  file paths, and write and AI tools can be switched off. See
+  [MCP server](MCP-reference.md#security).
 - **Capabilities.** [`capabilities/default.json`](../../src-tauri/capabilities/default.json) grants
   the main window the core, dialog, opener, log and sentry plugin permissions.
 
@@ -481,6 +494,8 @@ The SQLite schema is described in [Data and search](Data-and-search-reference.md
 | [`src-tauri/src/sysinfo.rs`](../../src-tauri/src/sysinfo.rs) | GPU probe child process, memory, measured speeds |
 | [`src-tauri/src/updater.rs`](../../src-tauri/src/updater.rs) | Self-update, asset overlay, `update://status` |
 | [`src-tauri/src/telemetry.rs`](../../src-tauri/src/telemetry.rs) | PostHog analytics and Sentry |
+| [`src-tauri/src/mcp/`](../../src-tauri/src/mcp) | The MCP listener, its guard, `AppBackend`, the job tracker, `mcp_status` |
+| [`crates/wwta-mcp/src/lib.rs`](../../crates/wwta-mcp/src/lib.rs) | The MCP catalogue, backends and stdio entry |
 | [`src-tauri/tauri.conf.json`](../../src-tauri/tauri.conf.json) | Window, CSP, asset scope, bundle targets |
 | [`crates/wwta-core/src/lib.rs`](../../crates/wwta-core/src/lib.rs) | The core library's module list |
 | [`crates/wwta-core/src/types.rs`](../../crates/wwta-core/src/types.rs) | Types shared with the UI (`Recording`, `Segment`, progress payloads, `Settings`) |

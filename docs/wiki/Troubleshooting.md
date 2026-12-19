@@ -40,6 +40,16 @@
 
 **A doc comes out empty or broken.** Try again, or choose a stronger model. Very small models have trouble with long tasks.
 
+## Agents (MCP)
+
+**"Port 47821 is used by another program".** Pick another port in **Settings → Connect your agents (MCP)**, then copy the setup again for each agent.
+
+**An agent can't connect.** Check that the status line under **Let agents on this computer connect** says "Listening". If you changed the port or regenerated the token, copy the setup again. Agents that connect over HTTP need the app open.
+
+**"What Was That About isn't running".** The agent starts the app's command and the app is closed. Reading still works. Open the app to transcribe or change things.
+
+More in [Connecting agents](Connecting-agents.md#when-it-doesnt-work).
+
 ## Updates and installing
 
 **Windows warns about the installer.** The installers aren't code-signed yet. Choose **More info → Run anyway**.

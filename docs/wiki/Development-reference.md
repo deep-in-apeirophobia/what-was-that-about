@@ -157,10 +157,11 @@ Debug builds read two more variables at startup (see `setup` in
 |---|---|---|
 | Core library tests | `cargo test -p wwta-core` | Builds without the native engines (the `asr` feature is off), so it is quick and needs no GPU SDK |
 | Updater tests | `cargo test -p wwta-update --all-features` | Packs, deltas, signatures, manifests |
+| MCP server tests | `cargo test -p wwta-mcp --all-features` | The tool catalogue against a fake backend, the read-only database backend, stdio and forwarding. See [MCP server](MCP-reference.md#testing) |
 | UI tests | `pnpm test` | Vitest with jsdom, files `src/**/*.test.{ts,tsx}` |
 | UI type check | `pnpm typecheck` | `tsc --noEmit` |
 | Rust formatting | `cargo fmt --all --check` | |
-| Lints | `cargo clippy --locked -p wwta-core --all-targets -- -D warnings` and `cargo clippy --locked -p wwta-update --all-features --all-targets -- -D warnings` | CI fails on any warning |
+| Lints | `cargo clippy --locked -p wwta-core --all-targets -- -D warnings` and `cargo clippy --locked -p wwta-update --all-features --all-targets -- -D warnings` and `cargo clippy --locked -p wwta-mcp --all-features --all-targets -- -D warnings` | CI fails on any warning |
 
 Rust tests are unit tests next to the code (`#[cfg(test)] mod tests`) in the crates and in a few
 `src-tauri` modules (`docproto.rs`, `media_server.rs`, `linux_dpi.rs`, `telemetry.rs`,
@@ -198,6 +199,7 @@ cargo run --release -p wwta-cli -- <command> …
 | `bench` | CPU benchmark score and the speed estimates for this computer |
 | `convert <hf-model-dir> <out.bin> [--f16]` | Hugging Face safetensors → whisper.cpp GGML (Q8_0 by default) |
 | `decode <input> <out.wav>` | Decodes any supported input, including Adobe Connect archives, to a 16 kHz WAV |
+| `mcp [--data-dir <dir>]` | MCP server on stdin/stdout over the app's library (default: the app's data folder). Forwards to the app when it runs, else serves the library read-only. See [MCP server](MCP-reference.md) |
 | `speakers <audio> --speaker-model <onnx> (--segments <json> \| --model <id> --model-file <path>) [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]` | Speaker detection on a file |
 
 Examples from the README:
@@ -236,8 +238,8 @@ flowchart LR
 |---|---|
 | `meta` | Works out the channel (`stable` for `main`, `nightly` for `dev`, `ci` otherwise), the build number (the workflow's run number), the release tag, and `native_id`: a hash of everything compiled into the executable. Release runs fail here if the update signing secret or public key is missing. |
 | `frontend` | `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, `pnpm build` |
-| `core` | `cargo fmt --check`, clippy with `-D warnings`, and the tests for `wwta-core` and `wwta-update` |
-| `cli` | On Windows x64, Linux x64, macOS arm64 and macOS x64: builds `wwta`, installs Shenava Koochik with the app's downloader, transcribes the test fixture and checks that the Persian word for "news" appears. Uploads the CLI binaries. |
+| `core` | `cargo fmt --check`, clippy with `-D warnings`, and the tests for `wwta-core`, `wwta-update` and `wwta-mcp` |
+| `cli` | On Windows x64, Linux x64, macOS arm64 and macOS x64: builds `wwta`, installs Shenava Koochik with the app's downloader, transcribes the test fixture and checks that the Persian word for "news" appears. Then pipes `initialize`, `notifications/initialized` and `tools/list` into `wwta mcp` and checks that `get_status` is listed. Uploads the CLI binaries. |
 | `app` | On the same four platforms: `pnpm tauri build`, uploads the installers and Sentry debug symbols, and on release runs saves the inputs for the update packs |
 | `publish` | Only on `main` and `dev`: builds `wwta-release`, makes update packs and binary deltas against the channel's previous release, signs the manifest, creates the GitHub release and points the `channel-<name>` release at it |
 
@@ -283,6 +285,7 @@ crates/
     tasks.rs, types.rs    tasks; types shared with the UI
   wwta-cli/src/main.rs  the wwta command-line tool
   wwta-update/src/      self-update format, client and the wwta-release publisher
+  wwta-mcp/src/         MCP server: tool catalogue, backends, stdio entry and proxy
 src-tauri/              the desktop app (see Architecture)
   src/                  lib.rs, commands.rs, worker.rs, ai.rs, ...
   tauri.conf.json       window, CSP, asset scope, bundles
