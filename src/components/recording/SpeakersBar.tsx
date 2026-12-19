@@ -464,7 +464,7 @@ export function SpeakersPanel({ recordingId, speakers }: { recordingId: string; 
               {
                 key: "name",
                 label: "Name speakers with AI",
-                hint: aiReady ? undefined : "needs a key",
+                hint: aiReady ? undefined : "needs AI set up",
                 icon: <Sparkles />,
                 disabled: running || naming || !aiReady,
                 onSelect: () => void nameWithAi(),

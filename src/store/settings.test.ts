@@ -4,7 +4,7 @@ import type { Settings } from "../lib/types";
 const saveSettings = vi.fn<(s: Settings) => Promise<Settings>>();
 vi.mock("../lib/api", () => ({ api: { saveSettings: (s: Settings) => saveSettings(s) } }));
 
-const { useSettings } = await import("./settings");
+const { useSettings, hasApiKey, aiReady, hasOpenRouterKey } = await import("./settings");
 const { useToasts } = await import("./toasts");
 
 const base: Settings = {
@@ -72,5 +72,33 @@ describe("useSettings.patch", () => {
     useSettings.setState({ settings: null });
     expect(await useSettings.getState().patch({ theme: "dark" })).toBe(false);
     expect(saveSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe("hasApiKey / aiReady", () => {
+  const agent = (preset: Settings["agent"]["preset"]) => ({ ...base.agent, preset });
+
+  it("needs a key with OpenRouter", () => {
+    expect(hasApiKey(base)).toBe(false);
+    expect(hasApiKey({ ...base, openrouterApiKey: "  " })).toBe(false);
+    expect(hasApiKey({ ...base, openrouterApiKey: "sk-or-x" })).toBe(true);
+    // a chosen agent doesn't count while OpenRouter is the provider
+    expect(hasApiKey({ ...base, agent: agent("claude") })).toBe(false);
+  });
+
+  it("needs a chosen agent with a local agent, and no key", () => {
+    expect(hasApiKey({ ...base, aiProvider: "agent" })).toBe(false);
+    expect(hasApiKey({ ...base, aiProvider: "agent", agent: agent("codex") })).toBe(true);
+    expect(hasApiKey({ ...base, aiProvider: "agent", agent: agent("custom") })).toBe(true);
+    // a key alone doesn't make the agent provider ready
+    expect(hasApiKey({ ...base, aiProvider: "agent", openrouterApiKey: "sk-or-x" })).toBe(false);
+    expect(hasApiKey(null)).toBe(false);
+    expect(aiReady).toBe(hasApiKey);
+  });
+
+  it("semantic search needs the OpenRouter key whatever the provider", () => {
+    expect(hasOpenRouterKey({ ...base, aiProvider: "agent", agent: agent("claude") })).toBe(false);
+    expect(hasOpenRouterKey({ ...base, aiProvider: "agent", agent: agent("claude"), openrouterApiKey: "sk-or-x" })).toBe(true);
+    expect(hasOpenRouterKey(null)).toBe(false);
   });
 });

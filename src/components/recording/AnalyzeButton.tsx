@@ -68,7 +68,7 @@ export function AnalyzeButton({
         className="rounded-r-none"
         title={
           !keyOk
-            ? "Add an OpenRouter key in Settings first"
+            ? "Set up AI in Settings first: an OpenRouter key or a local agent"
             : fixOnRun
               ? "Correct speech recognition errors, then get a summary, chapters and topics"
               : "Summary, chapters and topics"

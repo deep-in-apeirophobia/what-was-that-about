@@ -64,3 +64,5 @@ export const useSettings = create<SettingsState>((set, get) => ({
 export const hasApiKey = (s: Settings | null) =>
   !!s && (s.aiProvider === "agent" ? !!s.agent.preset : !!s.openrouterApiKey.trim());
 export const aiReady = hasApiKey;
+/** Semantic search: embeddings come from OpenRouter whichever provider runs the chat features. */
+export const hasOpenRouterKey = (s: Settings | null) => !!s?.openrouterApiKey.trim();

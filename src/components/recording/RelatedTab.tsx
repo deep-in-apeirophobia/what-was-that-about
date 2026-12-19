@@ -4,7 +4,7 @@ import { formatTime } from "../../lib/format";
 import type { SearchHit } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { useRecording } from "../../store/recording";
-import { hasApiKey, useSettings } from "../../store/settings";
+import { hasOpenRouterKey, useSettings } from "../../store/settings";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/misc";
 import { PanelSection } from "./AiCta";
@@ -15,7 +15,7 @@ export function SemanticSearchOffer() {
   const settings = useSettings((s) => s.settings);
   const [busy, setBusy] = useState(false);
   if (detail.embeddingsIndexed || detail.recording.status !== "ready" || !detail.segments.length) return null;
-  const keyOk = hasApiKey(settings);
+  const keyOk = hasOpenRouterKey(settings);
   return (
     <div className="mx-4 my-3 flex items-start gap-3 rounded-lg border border-accent/20 bg-accent-soft/40 px-3 py-2.5">
       <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" />
