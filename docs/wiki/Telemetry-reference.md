@@ -298,7 +298,7 @@ is lost from the report.
 What can still get through:
 
 - part of a Unix name that contains `: `, when the message ends with the path and the name has no
-  extension;
+  extension, or one longer than 10 characters;
 - part of a quoted name that contains a quote followed by punctuation, or of a name with a line
   break;
 - a file directly in the root folder (`/file.mp3`) or in `~`, and a file name that is neither part of
