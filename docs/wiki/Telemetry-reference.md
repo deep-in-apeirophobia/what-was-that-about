@@ -35,7 +35,8 @@ flowchart LR
         AN --> Q["telemetry-queue.jsonl"]
         Q -->|"every 60 s, up to 500 events"| PH["PostHog /batch/"]
         PANIC["panics, minidumps, report_error"] --> SCRUB["scrub_event"]
-        SCRUB --> SE["Sentry"]
+        SCRUB --> TR["ScrubbingTransport"]
+        TR --> SE["Sentry"]
     end
     UI["React UI"] -->|"api.trackUi"| TRACK
 ```
@@ -81,7 +82,7 @@ sequenceDiagram
 When the user changes the switches later, `save_settings` in
 [`commands.rs`](../../src-tauri/src/commands.rs) calls `analytics.set_enabled` and
 `telemetry::set_crash_reports`. Turning statistics off clears the in-memory queue and deletes the
-queue file. Turning crash reports off makes `scrub_event` drop every event and `report_error` send
+queue file. Turning crash reports off makes `scrub_event` drop every event, `ScrubbingTransport` send nothing, and `report_error` send
 nothing. Sentry itself stays initialized until the next launch, which is why turning crash reports
 *on* needs a restart (the Settings type in [`types.ts`](../../src/lib/types.ts) says so).
 
@@ -240,13 +241,22 @@ flowchart LR
     ON -->|"no"| X["dropped"]
     ON -->|"yes"| CLR["remove server name, user, device name"]
     CLR --> MSG["scrub() message, exception values, breadcrumb text and data, extra data"]
-    MSG --> SEND["sent to Sentry"]
+    MSG --> TR["ScrubbingTransport"]
+    UIRAW["UI event Sentry can't parse"] --> TR
+    TR -->|"crash reports on"| SEND["sent to Sentry"]
 ```
 
 `scrub_event` drops the event entirely when crash reports are off. Otherwise it removes the
 server (machine) name, the user field and the device name, and runs `scrub` over the message,
 every exception value, breadcrumb messages, and all strings in breadcrumb data and extra data,
 including nested ones (the UI's console breadcrumbs keep their arguments in an array).
+
+Not every event goes through `before_send`. `tauri-plugin-sentry` forwards UI events that
+Sentry's Rust types can't parse as raw bytes: those whose stack trace points into the app's own
+scripts, in builds with uploaded source maps. So the client sends through `ScrubbingTransport`, a
+wrapper around Sentry's own transport. It sends nothing while crash reports are off. In raw
+envelopes, it applies the same scrubbing to each event as JSON and leaves stack frames and
+`debug_meta` alone, so source maps still work. It drops an envelope it can't parse.
 
 `scrub(text)` replaces:
 
@@ -285,10 +295,7 @@ What can still get through:
   break;
 - a file directly in the root folder (`/file.mp3`), and a file name that is neither quoted nor part
   of a path;
-- errors from the UI whose stack trace points into the app's own scripts, in builds with uploaded
-  source maps. `tauri-plugin-sentry` can't parse these events and forwards them unchanged, without
-  calling `before_send`. They are neither scrubbed nor dropped when crash reports are turned off,
-  until the app restarts.
+- minidumps of native crashes, which are a snapshot of the process's memory.
 
 The tests next to `scrub` cover each of these rules, with names in Persian and other scripts. CI
 doesn't run them: use `cargo test -p what-was-that-about`.

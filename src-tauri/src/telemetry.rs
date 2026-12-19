@@ -47,14 +47,14 @@ pub fn app_version(build: Option<u64>) -> String {
 /// put the reason after the path (`opening <path>: <reason>`), so see [`path_end`]: when it
 /// isn't clear, too much is removed rather than too little.
 pub fn scrub(s: &str) -> String {
+    static FILE: OnceLock<regex::Regex> = OnceLock::new();
     static RES: OnceLock<Vec<(regex::Regex, &'static str)>> = OnceLock::new();
+    // a quoted name without its folder: the attached file "Notes.pdf" is missing
+    let file = FILE.get_or_init(|| {
+        regex::Regex::new(r#""[^"\n]*\.[0-9]?[A-Za-z][A-Za-z0-9]{1,4}(\\?)""#).unwrap()
+    });
     let res = RES.get_or_init(|| {
         vec![
-            (
-                // a quoted name without its folder: the attached file "Notes.pdf" is missing
-                regex::Regex::new(r#""[^"\n]*\.[0-9]?[A-Za-z][A-Za-z0-9]{1,4}(\\?)""#).unwrap(),
-                "\"<file>$1\"",
-            ),
             (
                 regex::Regex::new(r"(?i)(session|token|key)=[^&\s'\x22]+").unwrap(),
                 "$1=<redacted>",
@@ -66,6 +66,12 @@ pub fn scrub(s: &str) -> String {
         ]
     });
     let mut out = scrub_paths(s);
+    out = file
+        .replace_all(&out, |c: &regex::Captures| match c[0].contains("://") {
+            true => c[0].to_string(), // a URL, which stays readable
+            false => format!("\"<file>{}\"", &c[1]),
+        })
+        .into_owned();
     for (re, rep) in res {
         out = re.replace_all(&out, *rep).into_owned();
     }
@@ -596,6 +602,134 @@ fn scrub_value(v: &mut Value) {
     }
 }
 
+/// The same scrubbing as [`scrub_event`], for an event in a raw envelope. Stack traces and
+/// `debug_meta` are left alone: they point into the app's own code.
+fn scrub_event_json(event: &mut Value) {
+    let Value::Object(e) = event else { return };
+    e.remove("user");
+    e.remove("server_name");
+    if let Some(Value::Object(d)) = e.get_mut("contexts").and_then(|c| c.get_mut("device")) {
+        d.remove("name");
+    }
+    for key in ["message", "logentry", "extra", "breadcrumbs"] {
+        if let Some(v) = e.get_mut(key) {
+            scrub_value(v);
+        }
+    }
+    // `{"values": [...]}`, or a plain list in older SDKs
+    let exceptions = match e.get_mut("exception") {
+        Some(Value::Object(o)) => o.get_mut("values"),
+        other => other,
+    };
+    if let Some(Value::Array(exceptions)) = exceptions {
+        for ex in exceptions {
+            if let Some(v) = ex.get_mut("value") {
+                scrub_value(v);
+            }
+        }
+    }
+}
+
+/// Scrub the events in an envelope that Sentry couldn't parse, as bytes in the envelope format
+/// (a header line, then items that each have a header line and a payload). `None` if it isn't
+/// a valid envelope.
+fn scrub_raw_envelope(raw: &[u8]) -> Option<Vec<u8>> {
+    fn line(b: &[u8]) -> (&[u8], &[u8]) {
+        match b.iter().position(|&c| c == b'\n') {
+            Some(i) => (&b[..i], &b[i + 1..]),
+            None => (b, &[]),
+        }
+    }
+    let (header, mut rest) = line(raw);
+    serde_json::from_slice::<Map<String, Value>>(header).ok()?;
+    let mut out = header.to_vec();
+    out.push(b'\n');
+    while !rest.is_empty() {
+        let (item_header, after) = line(rest);
+        if item_header.iter().all(u8::is_ascii_whitespace) {
+            rest = after;
+            continue;
+        }
+        let mut item: Map<String, Value> = serde_json::from_slice(item_header).ok()?;
+        let (payload, after) = match item.get("length") {
+            Some(len) => {
+                let len = usize::try_from(len.as_u64()?).ok()?;
+                let after_payload = after.get(len..)?;
+                (
+                    &after[..len],
+                    after_payload.strip_prefix(b"\n").unwrap_or(after_payload),
+                )
+            }
+            None => line(after),
+        };
+        let scrubbed;
+        let payload = if item.get("type").and_then(Value::as_str) == Some("event") {
+            let mut event: Value = serde_json::from_slice(payload).ok()?;
+            scrub_event_json(&mut event);
+            scrubbed = serde_json::to_vec(&event).ok()?;
+            item.insert("length".into(), json!(scrubbed.len()));
+            &scrubbed[..]
+        } else {
+            payload
+        };
+        out.extend(serde_json::to_vec(&item).ok()?);
+        out.push(b'\n');
+        out.extend(payload);
+        out.push(b'\n');
+        rest = after;
+    }
+    Some(out)
+}
+
+/// Sentry's own transport, behind a last check. `before_send` doesn't see everything:
+/// tauri-plugin-sentry forwards UI events that Sentry's types can't parse (those with source-map
+/// `debug_meta`) as raw bytes. Here those are scrubbed too, and nothing is sent at all while
+/// crash reports are off.
+struct ScrubbingTransport(Arc<dyn sentry::Transport>);
+
+impl sentry::Transport for ScrubbingTransport {
+    fn send_envelope(&self, envelope: sentry::Envelope) {
+        if !CRASH_REPORTS.load(Ordering::Relaxed) {
+            return;
+        }
+        // parsed envelopes are events that went through `scrub_event`, sessions or minidumps
+        if envelope.items().next().is_some() {
+            return self.0.send_envelope(envelope);
+        }
+        let mut raw = Vec::new();
+        let scrubbed = envelope
+            .to_writer(&mut raw)
+            .ok()
+            .and_then(|()| scrub_raw_envelope(&raw))
+            .and_then(|b| sentry::Envelope::from_bytes_raw(b).ok());
+        match scrubbed {
+            Some(e) => self.0.send_envelope(e),
+            None => log::warn!("dropped a crash report that couldn't be scrubbed"),
+        }
+    }
+
+    fn flush(&self, timeout: Duration) -> bool {
+        self.0.flush(timeout)
+    }
+
+    fn shutdown(&self, timeout: Duration) -> bool {
+        self.0.shutdown(timeout)
+    }
+}
+
+struct ScrubbingTransportFactory;
+
+impl sentry::TransportFactory for ScrubbingTransportFactory {
+    fn create_transport_with_options(
+        &self,
+        options: sentry::TransportOptions,
+    ) -> Arc<dyn sentry::Transport> {
+        let inner =
+            sentry::transports::DefaultTransportFactory.create_transport_with_options(options);
+        Arc::new(ScrubbingTransport(inner))
+    }
+}
+
 /// Initialise Sentry if a DSN was compiled in and crash reports are enabled. Must run before
 /// the Tauri builder. Returns the guard (keep it alive) and the plugin to register.
 pub fn init_sentry(
@@ -614,6 +748,7 @@ pub fn init_sentry(
         .maybe_release(sentry::release_name!())
         .environment(CHANNEL)
         .auto_session_tracking(true)
+        .transport(ScrubbingTransportFactory)
         .before_send(scrub_event)
         .before_breadcrumb(|mut b| {
             scrub_breadcrumb(&mut b);
@@ -815,6 +950,10 @@ mod tests {
                 r#"{"from":"/home/ali/a b.mp3","to":"/data/x/c d.mp3"}"#,
                 r#"{"from":"<path>","to":"<path>"}"#,
             ),
+            (
+                "OpenRouter error 500: failed to fetch \"https://example.com/model.bin\"",
+                "OpenRouter error 500: failed to fetch \"https://example.com/model.bin\"",
+            ),
             // a name without its folder (a chat attachment)
             (
                 "the attached file \"Therapy notes.pdf\" is missing (No such file or directory (os error 2))",
@@ -878,6 +1017,110 @@ mod tests {
         assert_eq!(
             event.breadcrumbs.values[0].data["arguments"],
             json!(["failed", "<path>", 3])
+        );
+    }
+
+    /// A UI event as the webview's Sentry SDK sends it: source-map `debug_meta` keeps Sentry
+    /// from parsing it, so tauri-plugin-sentry forwards the bytes without `before_send`.
+    fn ui_envelope() -> Vec<u8> {
+        let event = json!({
+            "event_id": "c0a8f0c000004000800000000000000a",
+            "platform": "javascript",
+            "server_name": "alis-laptop",
+            "user": { "ip_address": "{{auto}}" },
+            "message": "copying /Volumes/USB/My Recording.mp3: Permission denied",
+            "exception": { "values": [{
+                "type": "Error",
+                "value": "can't load /home/ali/جلسه اول.mp3: not found",
+                "stacktrace": { "frames": [{ "filename": "/assets/index-x.js", "lineno": 3 }] },
+            }] },
+            "breadcrumbs": [{ "category": "console", "message": "failed /home/ali/a b.mp3",
+                              "data": { "arguments": ["failed", "/home/ali/a b.mp3"] } }],
+            "contexts": { "device": { "name": "Ali's MacBook", "arch": "arm64" } },
+            "debug_meta": { "images": [{ "type": "sourcemap", "code_file": "/assets/index-x.js",
+                                         "debug_id": "c0a8f0c0-0000-4000-8000-000000000000" }] },
+        })
+        .to_string();
+        let attachment = "C:\\Users\\Ali\\x";
+        format!(
+            "{{\"event_id\":\"c0a8f0c000004000800000000000000a\"}}\n{{\"type\":\"event\"}}\n{event}\n\
+             {{\"type\":\"attachment\",\"length\":{}}}\n{attachment}\n",
+            attachment.len()
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn scrubs_events_that_skip_before_send() {
+        let raw = ui_envelope();
+        assert!(
+            sentry::Envelope::from_slice(&raw).is_err(),
+            "Sentry parses it now"
+        );
+        let out = String::from_utf8(scrub_raw_envelope(&raw).unwrap()).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        let item: Value = serde_json::from_str(lines[1]).unwrap();
+        assert_eq!(item["length"], json!(lines[2].len()));
+        let event: Value = serde_json::from_str(lines[2]).unwrap();
+        assert_eq!(
+            event["message"], "copying <path>: Permission denied",
+            "{event}"
+        );
+        assert_eq!(
+            event["exception"]["values"][0]["value"],
+            "can't load <path>: not found"
+        );
+        assert_eq!(
+            event["breadcrumbs"][0]["data"]["arguments"],
+            json!(["failed", "<path>"])
+        );
+        assert_eq!(event["breadcrumbs"][0]["message"], "failed <path>");
+        assert!(event.get("server_name").is_none() && event.get("user").is_none());
+        assert_eq!(event["contexts"]["device"], json!({ "arch": "arm64" }));
+        // what Sentry needs to read the stack trace is unchanged
+        let frames = &event["exception"]["values"][0]["stacktrace"]["frames"];
+        assert_eq!(frames[0]["filename"], "/assets/index-x.js");
+        assert_eq!(
+            event["debug_meta"]["images"][0]["code_file"],
+            "/assets/index-x.js"
+        );
+        // other items pass unchanged, with their length
+        assert_eq!(
+            lines[3],
+            format!(r#"{{"length":{},"type":"attachment"}}"#, lines[4].len())
+        );
+        assert_eq!(lines[4], "C:\\Users\\Ali\\x");
+        assert!(scrub_raw_envelope(b"not an envelope").is_none());
+    }
+
+    #[test]
+    fn transport_scrubs_raw_envelopes_and_respects_the_opt_out() {
+        #[derive(Default)]
+        struct Sent(Mutex<Vec<Vec<u8>>>);
+        impl sentry::Transport for Sent {
+            fn send_envelope(&self, envelope: sentry::Envelope) {
+                let mut b = Vec::new();
+                envelope.to_writer(&mut b).unwrap();
+                self.0.lock().unwrap().push(b);
+            }
+        }
+        let sent = Arc::new(Sent::default());
+        let transport = ScrubbingTransport(sent.clone());
+        let raw = || sentry::Envelope::from_bytes_raw(ui_envelope()).unwrap();
+        // the only test that changes this switch
+        set_crash_reports(true);
+        sentry::Transport::send_envelope(&transport, raw());
+        sentry::Transport::send_envelope(
+            &transport,
+            sentry::Envelope::from_bytes_raw(b"not an envelope".to_vec()).unwrap(),
+        );
+        set_crash_reports(false);
+        sentry::Transport::send_envelope(&transport, raw());
+        let sent = sent.0.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        let text = String::from_utf8_lossy(&sent[0]);
+        assert!(
+            !text.contains("My Recording") && !text.contains("جلسه") && !text.contains("Ali's")
         );
     }
 
