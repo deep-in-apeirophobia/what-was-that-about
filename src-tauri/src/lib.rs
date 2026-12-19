@@ -42,7 +42,7 @@ pub fn run() {
     let early_update = updater::early(IDENTIFIER);
     // Crash reporting starts before anything else (and re-runs in its crash-reporter process).
     let (analytics_on, crash_reports_on) = telemetry::early_settings(IDENTIFIER);
-    let sentry = telemetry::init_sentry(crash_reports_on);
+    let sentry = telemetry::init_sentry(IDENTIFIER, crash_reports_on);
     let (_sentry_guard, sentry_plugin) = match sentry {
         Some((g, p)) => (Some(g), Some(p)),
         None => (None, None),
