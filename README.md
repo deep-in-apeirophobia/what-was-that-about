@@ -107,8 +107,9 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
 ## Features
 
 - Import audio or video by drag and drop (mp3, m4a/aac, wav, flac, ogg/vorbis, opus, webm, mp4,
-  mkv, flv…), or from a link: a media file, an Adobe Connect or a BigBlueButton recording (see
-  below). Formats the native decoder can't read (such as Opus) are decoded through the web view.
+  mkv, flv…), or from a link: a media file, an Adobe Connect or a BigBlueButton recording.
+  A whole Moodle course's recordings can be imported at once (see below). Formats the native
+  decoder can't read (such as Opus) are decoded through the web view.
 - Recordings behind a login: **Sign in to a site…** opens a small browser window. Sign in to
   your portal, open the lecture's page, and the window lists the recordings on it (videos,
   audio, media links, Adobe Connect and BigBlueButton links) for import with that window's
@@ -182,6 +183,21 @@ The archive holds one Flash video (FLV) file per stream; the app reads `mainstre
 when each speaker's stream started, decodes the voice streams (Speex, Nellymoser, AAC, MP3)
 and mixes them onto one timeline, so transcript timestamps follow the meeting. Screen-share
 video isn't used for the transcript, but it can be scanned for slides.
+
+### Moodle courses
+
+**Import → Moodle course…** signs in to a Moodle site the way the Moodle app does (address, then
+username and password), lists a course's recordings by section and imports the ones you pick:
+audio and video files in files, folders and pages, links to media files, Adobe Connect
+recordings, and BigBlueButton recordings (these import once BigBlueButton links are supported).
+YouTube and Aparat links are listed but not imported. Recordings already in the library are
+marked, so the next visit offers only new lectures.
+
+The app stores the site's sign-in token in `moodle-sites.json` (readable only by you on Linux and
+macOS), never the password. Sites that sign in through single sign-on aren't supported yet.
+BigBlueButton and Adobe Connect recordings need a short web session from Moodle, which requires
+https, a non-administrator account, and at most one session per 6 minutes
+([details](docs/wiki/Moodle-reference.md)).
 
 ### AI features (optional, OpenRouter)
 
@@ -262,7 +278,7 @@ are on by default and can be turned off in **Settings → Privacy** (or on the f
   model would run on the computer (only after the statistics notice was shown in an earlier
   session, or after you set the switch in Settings yourself).
 - **Never sent:** audio, transcripts, notes, task text, chat, attachments, generated docs, recording titles,
-  file names or paths, search text, or API keys. Crash reports are scrubbed of paths and tokens.
+  file names or paths, search text, API keys, or Moodle site addresses, course names and tokens. Crash reports are scrubbed of paths and tokens.
 - Events queue on disk while offline and are sent later; turning statistics off deletes the queue.
 - Builds without `POSTHOG_KEY` / `SENTRY_DSN` (e.g. your own, see `.env.example`) contain no
   telemetry at all.

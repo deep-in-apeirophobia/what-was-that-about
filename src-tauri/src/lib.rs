@@ -10,6 +10,7 @@ mod events;
 mod linux_dpi;
 #[cfg(target_os = "linux")]
 mod media_server;
+mod moodle;
 mod remote_import;
 mod slides;
 mod state;
@@ -126,6 +127,7 @@ pub fn run() {
                 );
             }
             app.manage(browser::Browser::default());
+            app.manage(moodle::MoodleState::load(&paths.data));
             app.manage(AppState {
                 paths,
                 db: Mutex::new(db),
@@ -221,6 +223,13 @@ pub fn run() {
             commands::import_files,
             commands::import_link,
             remote_import::import_url,
+            moodle::moodle_check_site,
+            moodle::moodle_add_site,
+            moodle::moodle_list_sites,
+            moodle::moodle_remove_site,
+            moodle::moodle_list_courses,
+            moodle::moodle_list_recordings,
+            moodle::moodle_import,
             commands::submit_decoded_audio,
             commands::rename_recording,
             commands::delete_recording,

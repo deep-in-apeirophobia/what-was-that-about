@@ -219,6 +219,7 @@ The commands, grouped the way `api.ts` groups them:
 | Search and topics | `search`, `related_segments`, `list_tags`, `segments_for_tag` | `commands.rs` |
 | AI | `list_llm_models`, `test_api_key`, `analyze`, `fix_transcript`, `revert_transcript_fixes`, `index_embeddings`, `ask`, `list_chat_threads`, `list_chat_messages`, `rename_chat_thread`, `delete_chat_thread`, `add_chat_attachment_file`, `add_chat_attachment`, `discard_chat_attachment`, `generate_doc`, `revise_doc`, `delete_doc`, `cancel_llm` | `commands.rs` → `ai.rs`, `attachments.rs` |
 | Speakers | `detect_speakers`, `cancel_speakers`, `set_speaker_count`, `merge_speakers`, `split_speaker`, `set_segment_speaker`, `rename_speaker`, `name_speakers`, `clear_speakers`, `list_speaker_profiles`, `rename_speaker_profile`, `delete_speaker_profile` | `commands.rs` |
+| Moodle | `moodle_check_site`, `moodle_add_site`, `moodle_list_sites`, `moodle_remove_site`, `moodle_list_courses`, `moodle_list_recordings`, `moodle_import` | `moodle.rs` (see [Moodle](Moodle-reference.md)) |
 | Slides | `slides_tool_status`, `set_ffmpeg_path`, `get_slides`, `slide_preview_frame`, `scan_slides`, `cancel_slide_scan`, `add_slide_at`, `set_slide_hidden`, `delete_slide`, `export_slides`, `relink_source` | `slides.rs` |
 | Sign-in window | `browser_open` (main window); `browser_state`, `browser_navigate`, `browser_go`, `browser_set_bar`, `browser_clear`, `browser_import` (its toolbar only) | `browser.rs`, see [Sign-in window](Sign-in-window-reference.md) |
 
@@ -406,6 +407,7 @@ Everything the app stores lives in Tauri's app data directory for the identifier
   library.sqlite            the library: recordings, segments, notes, tasks, analyses, chats, docs,
                             embeddings, speakers, slides (wwta-core/src/db.rs)
   settings.json             Settings, written atomically (temp file + rename), mode 0600 on Unix
+  moodle-sites.json         Connected Moodle sites with their tokens, mode 0600 on Unix
   models/<model-id>/        one folder per installed speech or speaker model
     installed.json          manifest: which files make up the installed model
   library/<recording-id>/   one folder per recording
@@ -498,6 +500,7 @@ The SQLite schema is described in [Data and search](Data-and-search-reference.md
 | [`src-tauri/src/linux_dpi.rs`](../../src-tauri/src/linux_dpi.rs) | WebKitGTK font-DPI guard |
 | [`src-tauri/src/sysinfo.rs`](../../src-tauri/src/sysinfo.rs) | GPU probe child process, memory, measured speeds |
 | [`src-tauri/src/updater.rs`](../../src-tauri/src/updater.rs) | Self-update, asset overlay, `update://status` |
+| [`src-tauri/src/moodle.rs`](../../src-tauri/src/moodle.rs) | Moodle connector commands and the sites file |
 | [`src-tauri/src/telemetry.rs`](../../src-tauri/src/telemetry.rs) | PostHog analytics and Sentry |
 | [`src-tauri/tauri.conf.json`](../../src-tauri/tauri.conf.json) | Window, CSP, asset scope, bundle targets |
 | [`crates/wwta-core/src/lib.rs`](../../crates/wwta-core/src/lib.rs) | The core library's module list |

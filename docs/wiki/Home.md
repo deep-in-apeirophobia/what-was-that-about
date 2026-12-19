@@ -10,7 +10,7 @@ A desktop app for Windows, Linux and macOS that turns recordings into text you c
 |---|---|
 | [Getting started](Getting-started.md) | Install, pick a speech model, transcribe your first recording |
 | [Speech models](Speech-models.md) | Which model to use for your language, installing without internet |
-| [Importing recordings](Importing-recordings.md) | File formats, links, Adobe Connect and BigBlueButton meetings, and recordings behind a login |
+| [Importing recordings](Importing-recordings.md) | File formats, links, Adobe Connect and BigBlueButton meetings, Moodle courses, and recordings behind a login |
 | [Reading and playback](Reading-and-playback.md) | The transcript, the player, correcting text |
 | [Speakers](Speakers.md) | Who said what, naming people, saved voices |
 | [Notes and tasks](Notes-and-tasks.md) | Notes on a moment, and a to-do list across recordings |
@@ -59,6 +59,7 @@ For people who change the code. These pages go through the same parts in full, w
 | [Adobe Connect](Adobe-Connect-reference.md) | The archive, Flash codecs, one timeline |
 | [BigBlueButton](BigBlueButton-reference.md) | Links, the recording's files, protected servers, slides from `shapes.svg` |
 | [Sign-in window](Sign-in-window-reference.md) | The browser window for sites with a login: its two web views, how results reach the app, the threat model, cookies |
+| [Moodle](Moodle-reference.md) | Sign-in, the web service calls, finding recordings, BigBlueButton, web sessions |
 | [AI and agent](AI-and-agent-reference.md) | The agent loop, its tools, context limits, attachments |
 | [Docs sandbox](Docs-sandbox-reference.md) | The frame, its security policy and the `window.WWTA` bridge |
 | [Slides and exports](Slides-and-exports-reference.md) | The slide algorithm step by step, and each export format |

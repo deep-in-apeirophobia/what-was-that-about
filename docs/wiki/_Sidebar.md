@@ -44,6 +44,7 @@
 - [Adobe Connect](Adobe-Connect-reference.md)
 - [BigBlueButton](BigBlueButton-reference.md)
 - [Sign-in window](Sign-in-window-reference.md)
+- [Moodle](Moodle-reference.md)
 - [AI and agent](AI-and-agent-reference.md)
 - [Docs sandbox](Docs-sandbox-reference.md)
 - [Slides and exports](Slides-and-exports-reference.md)

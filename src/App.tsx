@@ -2,6 +2,7 @@ import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { DropOverlay } from "./components/DropOverlay";
 import { ImportLinkDialog } from "./components/ImportLinkDialog";
+import { MoodleDialog } from "./components/MoodleDialog";
 import { SearchPalette } from "./components/SearchPalette";
 import { ShortcutsHelp } from "./components/ShortcutsHelp";
 import { Onboarding } from "./components/Onboarding";
@@ -68,6 +69,7 @@ export default function App() {
       </main>
       <SearchPalette />
       <ImportLinkDialog />
+      <MoodleDialog />
       <ShortcutsHelp />
       <Onboarding />
       <DropOverlay />

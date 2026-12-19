@@ -13,6 +13,7 @@ pub mod hardware;
 pub mod llm;
 pub mod models;
 pub mod page_media;
+pub mod moodle;
 pub mod remote;
 pub mod search;
 pub mod slides;

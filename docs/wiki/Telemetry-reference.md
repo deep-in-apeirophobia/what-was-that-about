@@ -166,6 +166,8 @@ properties are counts, flags, ids of models or settings, buckets, timings or err
 | `recording needs webview decode`, `recording import failed` | `commands.rs`, `remote_import.rs` | Format or error kind, source kind; for a link, whether it hit a login page. A BigBlueButton link that fails before the recording exists (refused or not found) is reported too. Never the link, the server's name or the meeting name |
 | `recording deleted` | `commands.rs` | none |
 | `sign-in window opened`, `sign-in window closed` | `browser.rs` | On close, counts of items found per kind (`found_media`, `found_bbb`, `found_connect`, `found_stream`, `found_player`) and imported (`imported_media`, `imported_bbb`, `imported_connect`). Never links or hosts. See [Sign-in window](Sign-in-window-reference.md#telemetry). |
+| `moodle site checked`, `moodle sign-in failed`, `moodle site connected`, `moodle site removed` | `moodle.rs` | Login type, whether the app service is on, https, Moodle's error code, Moodle major version, whether a private token was sent and the BigBlueButton function exists, whether it was a repeat sign-in; never the address, name or token |
+| `moodle course listed`, `moodle items imported` | `moodle.rs` | Counts of sections, items, importable and already imported items, failures, and items per kind ([details](Moodle-reference.md#analytics)) |
 | `transcription completed` | `worker.rs` | Model, engine, CPU or GPU, GPU backend, audio length (rounded seconds and bucket), processing time, real-time factor, segment count, format, model load time, options, requested and detected language, the speed estimate and whether it was measured |
 | `transcription cancelled`, `transcription failed` | `worker.rs` | Model, format, error kind |
 | `speakers detected` | `worker.rs` | Model, number of speakers, audio length, processing time |
@@ -269,8 +271,8 @@ error category. When you add an event, keep it that way.
 ## What is never sent
 
 From the README and the code above: audio, transcripts, notes, task text, chat messages,
-attachments, generated docs, recording titles, file names or paths, search text, and API keys are
-never part of usage statistics. Crash reports can contain parts of a path that `scrub` misses. The search event sends only the query's length; the note event only its length; the
+attachments, generated docs, recording titles, file names or paths, search text, API keys, and
+Moodle site addresses, course names, usernames and tokens are never part of usage statistics. Crash reports can contain parts of a path that `scrub` misses. The search event sends only the query's length; the note event only its length; the
 import events only the file extension; the settings event only whether a key is set.
 
 ## Rules for adding telemetry

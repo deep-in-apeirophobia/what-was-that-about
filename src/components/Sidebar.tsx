@@ -1,10 +1,11 @@
 import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import clsx from "clsx";
-import { AudioLines, Import, RotateCw, CircleHelp, History, Library, Link2, ListTodo, LogIn, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
+import { AudioLines, GraduationCap, Import, RotateCw, CircleHelp, History, Library, Link2, ListTodo, LogIn, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDay, formatDuration } from "../lib/format";
 import { api, isTauri } from "../lib/api";
 import { shortcut } from "../lib/platform";
 import { selectSidebarCollapsed, useApp, type Route } from "../store/app";
+import { useMoodle } from "../store/moodle";
 import { useLibrary } from "../store/library";
 import { attempt } from "../store/toasts";
 import { hasReadyModel, useModels } from "../store/models";
@@ -168,10 +169,11 @@ function MainAction({
   );
 }
 
-/** Search everything, or import files, a recording from a link, or recordings from a site
- *  that needs a login (the sign-in window), from any page. */
+/** Search everything, or import files, a recording from a link, a Moodle course or recordings
+ *  from a site that needs a login (the sign-in window), from any page. */
 function QuickActions({ collapsed }: { collapsed: boolean }) {
   const openLink = () => useApp.getState().setLinkDialogOpen(true);
+  const openMoodle = () => void useMoodle.getState().openDialog();
   const openBrowser = () => void attempt("Couldn't open the sign-in window", () => api.openBrowser());
   const openSearch = () => useApp.getState().setSearchOpen(true);
   const item = clsx(
@@ -208,6 +210,7 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
             { heading: "Import" },
             { key: "files", label: "Audio or video files…", icon: <Plus />, onSelect: () => void importViaDialog() },
             { key: "link", label: "Import from link…", icon: <Link2 />, onSelect: openLink },
+            { key: "moodle", label: "Moodle course…", icon: <GraduationCap />, onSelect: openMoodle },
             { key: "browser", label: "Sign in to a site…", icon: <LogIn />, onSelect: openBrowser },
           ]}
           trigger={(p) => (
@@ -234,6 +237,10 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
           <button type="button" onClick={openBrowser} className={item}>
             <LogIn />
             Sign in to a site…
+          </button>
+          <button type="button" onClick={openMoodle} className={item}>
+            <GraduationCap />
+            Moodle course…
           </button>
         </div>
       )}
