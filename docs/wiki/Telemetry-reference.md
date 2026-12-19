@@ -251,10 +251,10 @@ flowchart LR
 server (machine) name, the user field and the device name, and runs `scrub` over the message,
 every exception value, breadcrumb messages, and all strings in breadcrumb data and extra data,
 including nested ones (the UI's console breadcrumbs keep their arguments in an array). In UI click
-and input breadcrumbs (`ui.*`), the element's selector can quote a task or a file name in an
-`aria-label`, `title`, `alt` or `name` value. The SDK doesn't escape quotes there, so nothing marks
-where such a value ends: everything from the first one is replaced with `[aria-label="…"]` (or the
-attribute it was). It belongs to the clicked element, which comes last in the selector. Loaded libraries in
+and input breadcrumbs (`ui.*`), the selector of the element and its parents can quote a task or a
+file name in an `aria-label`, `title`, `alt` or `name` value. The SDK doesn't escape quotes there,
+so nothing marks where such a value ends: everything from the first one to the end of the selector
+is replaced with `[aria-label="…"]` (or the attribute it was). Loaded libraries in
 `debug_meta` keep only their file name: with a per-user install the full path holds the user name
 (`C:\Users\<name>\AppData\Local\…`), and Sentry finds debug files by their id. This covers
 panics and `report_error`, not native crashes (below).
@@ -276,7 +276,7 @@ envelopes, it applies the same scrubbing to each event as JSON and leaves stack 
 | Windows paths: drive letters (`C:\Users\…`, `D:/…`), network shares (`\\server\share\…`) and `\\?\…` | `<path>` |
 | Any absolute Unix path with a folder in it (`/home/…`, `/Volumes/…`, `/data/…`), `~/folder/…` and `file://…` | `<path>` |
 | The path in the app's own file URLs (`asset://localhost/…`, `http://asset.localhost/…`, `http://127.0.0.1:<port>/…`) | `asset://localhost/<path>` etc. |
-| Text in curly quotes, which the app's own messages use for names and user text (`the attached file “Notes”`, a recording's title), up to the last `”` on the line | `“…”` |
+| Text in curly quotes, which the app's own messages use for names and user text (`the attached file “Notes”`, a recording's title), up to the last `”` on the line. This runs before the path rules | `“…”` |
 | A double-quoted file name with an extension of up to 10 characters, at least one a letter, without its folder (`"Notes.pdf"`) | `"<file>"` |
 | `session=…`, `token=…`, `key=…` in URLs (case-insensitive) | `session=<redacted>` etc. |
 | Strings that look like API keys (`sk-…`, `phc-…`, 8+ characters) | `<redacted>` |
@@ -302,9 +302,9 @@ is lost from the report.
 What can still get through:
 
 - part of a Unix name that contains `: `, when the message ends with the path and the name has no
-  extension;
-- part of a quoted name that contains a quote followed by punctuation, or of a name with a line
-  break;
+  extension with a letter in it (`Lecture: Karimi.001`);
+- part of a path in straight quotes whose name contains a quote followed by punctuation, or of a
+  name with a line break;
 - a file directly in the root folder (`/file.mp3`) or in `~`, and a file name that is neither part of
   a path nor quoted (in curly quotes, or in straight quotes with an extension). Messages that name a
   file without its folder put it in curly quotes (`“{name}” is too large…`);

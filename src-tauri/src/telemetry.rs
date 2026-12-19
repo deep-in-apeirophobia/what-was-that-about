@@ -67,7 +67,14 @@ pub fn scrub(s: &str) -> String {
             ),
         ]
     });
-    let mut out = scrub_paths(s);
+    // The app's own messages put names and user text in curly quotes (a file name, a recording's
+    // title, a search), so whatever they enclose goes, before a `/` in it can be taken for a
+    // path. A name can contain `”` itself, so the match runs to the last one on the line.
+    let out = curly.replace_all(s, |c: &regex::Captures| match &c[1] {
+        "…" => c[0].to_string(),
+        _ => "“…”".to_string(),
+    });
+    let mut out = scrub_paths(&out);
     out = file
         .replace_all(&out, |c: &regex::Captures| {
             // a URL stays readable; an extension is at most 10 characters
@@ -75,15 +82,6 @@ pub fn scrub(s: &str) -> String {
                 true => c[0].to_string(),
                 false => format!("\"<file>{}\"", &c[2]),
             }
-        })
-        .into_owned();
-    // The app's own messages put names and user text in curly quotes (a file name, a recording's
-    // title, a search), so whatever they enclose goes. A name can contain `”` itself, so the
-    // match runs to the last one on the line.
-    out = curly
-        .replace_all(&out, |c: &regex::Captures| match &c[1] {
-            "<path>" | "…" => c[0].to_string(),
-            _ => "“…”".to_string(),
         })
         .into_owned();
     for (re, rep) in res {
@@ -177,6 +175,10 @@ fn next_path(s: &str, from: usize, separate: bool) -> Option<(usize, usize, Foun
             // links in wwta-core's adobe_connect.rs
             ok = last.is_none_or(|l| l.is_whitespace() || is_opener(l) || ":,;|".contains(l))
                 && !s[m.start()..].starts_with("/output/download.zip");
+            // its first folder ran into a URL (`GET /models failed, see https://…`)
+            if c.name("other").is_some() {
+                ok &= !(m.as_str().ends_with(":/") && s[m.end()..].starts_with('/'));
+            }
         }
         if separate {
             let outside = before.strip_suffix(is_opener).unwrap_or(before);
@@ -210,15 +212,18 @@ fn path_end(text: &str, start: usize, body: usize, kind: Found, more: bool) -> u
     }
     // A Unix name can contain anything, also ": ", so only what follows the last one is taken
     // for the reason, and only if it doesn't look like the rest of a name. Before another path,
-    // a reason ends in a colon (`<path>: can't open: <path>`, but not `<path> to <path>`).
+    // a reason ends in a colon (`<path>: can't open: <path>`, but not `<path> to <path>`). The
+    // search starts with the path, whose first folder can hold the `: ` (`/notes.mp3: reason/…`).
     let rest = rest.trim_end();
     let (rest, colon) = match rest.strip_suffix(':') {
         Some(r) => (r, true),
         None => (rest, false),
     };
-    match rest.rfind(": ").filter(|_| colon || !more) {
-        Some(i) if !looks_like_name(&rest[i + 2..]) => body + i,
-        _ => body + rest.len(),
+    let end = body + rest.len();
+    let whole = &text[start..end];
+    match whole.rfind(": ").filter(|_| colon || !more) {
+        Some(i) if !looks_like_name(&whole[i + 2..]) => start + i,
+        _ => end,
     }
 }
 
@@ -632,10 +637,10 @@ fn scrub_event_text(event: &mut sentry::protocol::Event<'static>) {
 fn scrub_breadcrumb(b: &mut sentry::Breadcrumb) {
     static ATTR: OnceLock<regex::Regex> = OnceLock::new();
     if let Some(m) = b.message.as_mut() {
-        // The UI's click and input breadcrumbs name the element by a selector with its title,
-        // aria-label and alt text, which can quote a task or a file name. The SDK doesn't escape
-        // quotes in them, so nothing marks where such a value ends: everything from the first one
-        // is removed. It belongs to the clicked element, which comes last in the selector.
+        // The UI's click and input breadcrumbs name the element by a selector with the title,
+        // aria-label and alt text of it and its parents, which can quote a task or a file name.
+        // The SDK doesn't escape quotes in them, so nothing marks where such a value ends:
+        // everything from the first one is removed.
         if b.category.as_deref().is_some_and(|c| c.starts_with("ui.")) {
             let attr = ATTR.get_or_init(|| {
                 regex::Regex::new(r#"(?s)\[(aria-label|title|alt|name)=".*"#).unwrap()
@@ -953,6 +958,10 @@ mod tests {
                 "missing: <path>",
             ),
             (
+                "opening /notes.mp3: Input/output error (os error 5)",
+                "opening <path>: Input/output error (os error 5)",
+            ),
+            (
                 "opening /case: private/notes.mp3: Permission denied (os error 13)",
                 "opening <path>: Permission denied (os error 13)",
             ),
@@ -1020,7 +1029,7 @@ mod tests {
             ),
             (
                 "can't open “/home/ali/جلسه اول.mp3”: not found",
-                "can't open “<path>”: not found",
+                "can't open “…”: not found",
             ),
             (
                 "moved '/home/ali/a b.mp3' to '/home/ali/c d.mp3'",
@@ -1061,6 +1070,10 @@ mod tests {
                 "the attached file “…” is missing (No such file or directory (os error 2))",
             ),
             (
+                "No matches for “TCP / IP / UDP” in what Speaker 2 said",
+                "No matches for “…” in what Speaker 2 said",
+            ),
+            (
                 "“Notes”: attach images (PNG, JPEG, WebP, GIF) or audio files",
                 "“…”: attach images (PNG, JPEG, WebP, GIF) or audio files",
             ),
@@ -1087,6 +1100,8 @@ mod tests {
             "GET https://example.com/home/page/file.html?a=1: 404",
             "unsupported type image/png; use and/or audio/mp4 at 3/4",
             "tauri://localhost/index.html",
+            "GET /models failed, see https://openrouter.ai/docs",
+            "downloaded 3 / 10 MB from https://huggingface.co/x/ggml-small.bin",
             "cancelled",
         ] {
             assert_eq!(scrub(s), s);
