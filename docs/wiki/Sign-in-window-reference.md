@@ -174,6 +174,6 @@ The end-to-end check used a Python portal on `127.0.0.1`. Its login form set an 
 | [`src-tauri/src/browser_finder.js`](../../src-tauri/src/browser_finder.js) | The script in the site's pages |
 | [`crates/wwta-core/src/page_media.rs`](../../crates/wwta-core/src/page_media.rs) | Classifying and checking found items, navigation rules, Cookie headers. Tested. |
 | [`src-tauri/src/lib.rs`](../../src-tauri/src/lib.rs) | `guard_commands`, the `wwta-doc` check |
-| [`src/browser/`](../../src/browser) | The toolbar page |
-| [`browser-start.html`](../../browser-start.html) | The site view's start page, no scripts |
+| [`src/browser/`](../../src/browser) | The toolbar page, and `start.css` for the start page |
+| [`browser-start.html`](../../browser-start.html) | The site view's start page: no scripts, and no inline styles (updates can't serve them) |
 | [`src-tauri/capabilities/browser.json`](../../src-tauri/capabilities/browser.json) | The toolbar's permissions |
