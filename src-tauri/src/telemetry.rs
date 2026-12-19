@@ -416,6 +416,12 @@ pub fn init_sentry(
         .auto_session_tracking(true)
         .before_send(scrub_event)
         .before_breadcrumb(|mut b| {
+            // The Tauri plugin records every web view's navigations with the full URL and the
+            // window title. The sign-in window ("browser", "browser-ui", "browser-site") shows
+            // the user's own sites, which never leave the machine: drop its crumbs entirely.
+            if breadcrumb_from_sign_in_window(&b) {
+                return None;
+            }
             if let Some(m) = b.message.as_mut() {
                 *m = scrub(m);
             }
@@ -445,9 +451,38 @@ pub fn report_error(what: &str, msg: &str, tags: &[(&str, &str)]) {
     );
 }
 
+/// Whether a breadcrumb was recorded for the sign-in window or one of its web views.
+fn breadcrumb_from_sign_in_window(b: &sentry::Breadcrumb) -> bool {
+    use crate::browser::{SITE, UI, WINDOW};
+    b.data
+        .get("label")
+        .and_then(|v| v.as_str())
+        .is_some_and(|l| l == WINDOW || l == UI || l == SITE)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drops_sign_in_window_breadcrumbs() {
+        let crumb = |label: &str| {
+            let mut b = sentry::Breadcrumb::default();
+            b.data.insert("label".into(), label.into());
+            b.data.insert(
+                "url".into(),
+                "https://moodle.example.edu/course/view.php?id=1".into(),
+            );
+            b
+        };
+        assert!(breadcrumb_from_sign_in_window(&crumb("browser-site")));
+        assert!(breadcrumb_from_sign_in_window(&crumb("browser-ui")));
+        assert!(breadcrumb_from_sign_in_window(&crumb("browser")));
+        assert!(!breadcrumb_from_sign_in_window(&crumb("main")));
+        assert!(!breadcrumb_from_sign_in_window(
+            &sentry::Breadcrumb::default()
+        ));
+    }
 
     #[test]
     fn scrubs_paths_and_tokens() {

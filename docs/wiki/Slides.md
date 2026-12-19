@@ -22,7 +22,7 @@ If the video also shows webcams or a chat, turn on **Only part of the screen** a
 
 You can hide or delete slides you don't want, and add the current picture by hand with **Add** and the time.
 
-Screen shares in Adobe Connect recordings work too.
+Screen shares in Adobe Connect and BigBlueButton recordings work too. A BigBlueButton recording brings its slides with it, so you don't need to find them; see [Importing recordings](Importing-recordings.md#bigbluebutton-recordings).
 
 ## Exporting slides
 

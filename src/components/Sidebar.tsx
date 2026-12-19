@@ -1,11 +1,13 @@
 import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import clsx from "clsx";
-import { AudioLines, Import, RotateCw, CircleHelp, History, Library, Link2, ListTodo, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
+import { AudioLines, GraduationCap, Import, RotateCw, CircleHelp, History, Library, Link2, ListTodo, LogIn, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDay, formatDuration } from "../lib/format";
-import { isTauri } from "../lib/api";
+import { api, isTauri } from "../lib/api";
 import { shortcut } from "../lib/platform";
 import { selectSidebarCollapsed, useApp, type Route } from "../store/app";
+import { useMoodle } from "../store/moodle";
 import { useLibrary } from "../store/library";
+import { attempt } from "../store/toasts";
 import { hasReadyModel, useModels } from "../store/models";
 import { useUpdates } from "../store/updates";
 import { useTasks } from "../store/tasks";
@@ -167,9 +169,12 @@ function MainAction({
   );
 }
 
-/** Search everything, or import files or an Adobe Connect recording, from any page. */
+/** Search everything, or import files, a recording from a link, a Moodle course or recordings
+ *  from a site that needs a login (the sign-in window), from any page. */
 function QuickActions({ collapsed }: { collapsed: boolean }) {
   const openLink = () => useApp.getState().setLinkDialogOpen(true);
+  const openMoodle = () => void useMoodle.getState().openDialog();
+  const openBrowser = () => void attempt("Couldn't open the sign-in window", () => api.openBrowser());
   const openSearch = () => useApp.getState().setSearchOpen(true);
   const item = clsx(
     "flex h-8 items-center gap-2 rounded-lg text-[13px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg [&_svg]:size-4 [&_svg]:shrink-0",
@@ -204,7 +209,9 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
           items={[
             { heading: "Import" },
             { key: "files", label: "Audio or video files…", icon: <Plus />, onSelect: () => void importViaDialog() },
-            { key: "connect", label: "Adobe Connect link…", icon: <Link2 />, onSelect: openLink },
+            { key: "link", label: "Import from link…", icon: <Link2 />, onSelect: openLink },
+            { key: "moodle", label: "Moodle course…", icon: <GraduationCap />, onSelect: openMoodle },
+            { key: "browser", label: "Sign in to a site…", icon: <LogIn />, onSelect: openBrowser },
           ]}
           trigger={(p) => (
             <IconButton {...p} label="Import" size="md">
@@ -225,7 +232,15 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
           </button>
           <button type="button" onClick={openLink} className={item}>
             <Link2 />
-            Adobe Connect link…
+            Import from link…
+          </button>
+          <button type="button" onClick={openBrowser} className={item}>
+            <LogIn />
+            Sign in to a site…
+          </button>
+          <button type="button" onClick={openMoodle} className={item}>
+            <GraduationCap />
+            Moodle course…
           </button>
         </div>
       )}

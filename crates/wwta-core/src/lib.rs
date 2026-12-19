@@ -3,6 +3,7 @@
 pub mod adobe_connect;
 pub mod agent;
 pub mod audio;
+pub mod bbb;
 pub mod context;
 pub mod db;
 pub mod export;
@@ -11,6 +12,10 @@ pub mod ggml;
 pub mod hardware;
 pub mod llm;
 pub mod models;
+pub mod moodle;
+pub mod opus;
+pub mod page_media;
+pub mod remote;
 pub mod search;
 pub mod slides;
 pub mod speakers;

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "browser-toolbar",
+  "description": "The sign-in window's toolbar (browser.html): listens for its state. Never the site view (browser-site), which gets no permissions at all.",
+  "webviews": ["browser-ui"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

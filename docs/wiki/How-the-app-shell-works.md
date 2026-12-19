@@ -97,6 +97,7 @@ There is no browser-style address bar or router. The `app` store holds which pag
 - The page's Content Security Policy allows no remote scripts and no direct connections to the internet. All network requests come from the Rust side.
 - The page can read files only in the app's library and attachments folders, plus the recordings you imported.
 - Generated docs run in [a locked frame](How-interactive-docs-work.md#running-a-doc-safely).
+- The sign-in window shows outside sites in a web view that can't send the app any command. The app asks it once a second what recordings it shows and checks the answer. [Sign-in window](Sign-in-window-reference.md) has the details.
 - Of the browser's permissions, the app grants only the microphone, for voice messages.
 
 ## Telemetry

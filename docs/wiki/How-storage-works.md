@@ -12,6 +12,7 @@ Everything is in one folder on your computer. Text and structure are in a single
 com.whatwasthatabout.desktop/
 ├── library.sqlite          transcripts, notes, chats, everything that is text
 ├── settings.json           your settings, including the OpenRouter key
+├── moodle-sites.json       Moodle sites you connected, with their sign-in tokens
 ├── hardware.json           the CPU test result
 ├── library/
 │   └── <recording id>/

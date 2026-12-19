@@ -495,7 +495,7 @@ fn default_model_ready(state: &AppState) -> Option<String> {
     worker::default_model(state).map(String::from)
 }
 
-fn allow_asset(app: &AppHandle, path: &str) {
+pub(crate) fn allow_asset(app: &AppHandle, path: &str) {
     let _ = app.asset_protocol_scope().allow_file(path);
 }
 
@@ -612,7 +612,7 @@ fn track_import(app: &AppHandle, id: &str, source: &str, decoded_in_webview: boo
     );
 }
 
-fn prepare_and_queue(app: &AppHandle, id: String, source: &'static str) {
+pub(crate) fn prepare_and_queue(app: &AppHandle, id: String, source: &'static str) {
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
         let app3 = app2.clone();
@@ -636,6 +636,11 @@ fn prepare_and_queue(app: &AppHandle, id: String, source: &'static str) {
                 }
             }
             Ok(Ok(worker::Prepared::NeedsDecode)) => {
+                state
+                    .decode_sources
+                    .lock()
+                    .unwrap()
+                    .insert(id.clone(), source);
                 let format = state
                     .db
                     .lock()
@@ -672,108 +677,10 @@ fn prepare_and_queue(app: &AppHandle, id: String, source: &'static str) {
     });
 }
 
-/// Import an Adobe Connect recording from its link (downloads the source archive).
+/// Import a recording from a link. Kept for older frontends; see `remote_import::import_url`.
 #[tauri::command]
 pub async fn import_link(app: AppHandle, url: String) -> CmdResult<Recording> {
-    use wwta_core::adobe_connect;
-    let link = adobe_connect::parse_link(&url).map_err(anyhow_err)?;
-    let state = app.state::<AppState>();
-    let id = uuid::Uuid::new_v4().to_string();
-    let dir = state.paths.recording_dir(&id);
-    std::fs::create_dir_all(&dir).map_err(err)?;
-    let zip = dir.join("source.zip");
-    let now = now_iso();
-    let rec = Recording {
-        id: id.clone(),
-        title: link.id.clone(),
-        source_path: zip.to_string_lossy().into_owned(),
-        audio_path: state.paths.pcm_path(&id).to_string_lossy().into_owned(),
-        playback_wav_path: None,
-        duration_sec: None,
-        created_at: now.clone(),
-        updated_at: now,
-        status: RecordingStatus::Transcribing,
-        model_id: None,
-        language: None,
-        error: None,
-        segment_count: 0,
-        has_analysis: false,
-        tags: vec![],
-        blurb: None,
-    };
-    state
-        .db
-        .lock()
-        .unwrap()
-        .insert_recording(&rec)
-        .map_err(anyhow_err)?;
-    let app2 = app.clone();
-    let id2 = id.clone();
-    tauri::async_runtime::spawn(async move {
-        let msg = "Downloading from Adobe Connect…".to_string();
-        worker::progress(
-            &app2,
-            &id2,
-            TranscriptionStage::Decoding,
-            0.0,
-            Some(msg),
-            vec![],
-        );
-        let mut last = std::time::Instant::now();
-        let (app3, id3) = (app2.clone(), id2.clone());
-        let result =
-            adobe_connect::download(&link, &zip, &AtomicBool::new(false), &mut |done, total| {
-                if last.elapsed() < std::time::Duration::from_millis(250) {
-                    return;
-                }
-                last = std::time::Instant::now();
-                let p = if total > 0 {
-                    done as f32 / total as f32
-                } else {
-                    0.0
-                };
-                let msg = format!(
-                    "Downloading from Adobe Connect… {:.1} MB",
-                    done as f64 / 1e6
-                );
-                worker::progress(
-                    &app3,
-                    &id3,
-                    TranscriptionStage::Decoding,
-                    p,
-                    Some(msg),
-                    vec![],
-                );
-            })
-            .await;
-        match result {
-            Ok(()) => prepare_and_queue(&app2, id2, "adobe_connect_link"),
-            Err(e) => {
-                let msg = format!("{e:#}");
-                let state = app2.state::<AppState>();
-                state.analytics.capture(
-                    "recording import failed",
-                    serde_json::json!({
-                        "source": "adobe_connect_link",
-                        "error_kind": crate::telemetry::error_kind(&msg),
-                        "login_page": msg.contains("login"),
-                    }),
-                );
-                let db = state.db.lock().unwrap();
-                let _ = db.set_status(&id2, RecordingStatus::Error, Some(&msg));
-                events::recording_updated(&app2, &db, &id2);
-                worker::progress(
-                    &app2,
-                    &id2,
-                    TranscriptionStage::Error,
-                    0.0,
-                    Some(msg),
-                    vec![],
-                );
-            }
-        }
-    });
-    Ok(rec)
+    crate::remote_import::import_url(app, url, None).await
 }
 
 /// Queue a transcription. `model_id`/`language` None: the defaults when the job starts.
@@ -850,7 +757,8 @@ pub fn submit_decoded_audio(
             .map_err(anyhow_err)?;
     }
     allow_asset(&app, &pcm);
-    track_import(&app, &id, "file", true);
+    let source = state.decode_sources.lock().unwrap().remove(&id);
+    track_import(&app, &id, source.unwrap_or("file"), true);
     if default_model_ready(&state).is_some() {
         queue_transcription(&app, &id, None, None).map_err(anyhow_err)?;
     }
@@ -878,6 +786,7 @@ pub fn rename_recording(
 #[tauri::command]
 pub fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.worker.cancel(&id);
+    crate::remote_import::cancel_download(&id);
     if let Some(scan) = state.slide_jobs.lock().unwrap().get(&id) {
         scan.store(true, std::sync::atomic::Ordering::Relaxed);
     }
