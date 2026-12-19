@@ -22,7 +22,7 @@ use crate::text::fmt_time;
 /// Compact the context once it is estimated to be larger than this many tokens.
 pub const CONTEXT_BUDGET: usize = 256_000;
 /// Tool rounds per request; after that the model has to answer with what it found.
-const MAX_ROUNDS: u32 = 24;
+pub(crate) const MAX_ROUNDS: u32 = 24;
 /// Keep the two newest tool rounds during doc runs, so each read survives its next edit.
 pub const DOC_KEEP_ROUNDS: usize = 2;
 const PRUNE_MIN_CHARS: usize = 400;
@@ -31,7 +31,7 @@ const KEEP_ROUNDS_ON_FOLD: usize = 2;
 /// Earlier messages kept word for word when the rest of the conversation is summarized.
 const KEEP_RECENT: usize = 4;
 /// A single tool result is cut beyond this (the tools page long transcripts themselves).
-const MAX_TOOL_CHARS: usize = 200_000;
+pub(crate) const MAX_TOOL_CHARS: usize = 200_000;
 /// Tokens per character before the first reply tells us better (Persian runs ~2.5 chars/token).
 const DEFAULT_RATIO: f64 = 0.4;
 /// The budget never shrinks below this after context-length errors.
@@ -49,7 +49,8 @@ the summary only.";
 pub(crate) const CUT_NOTE: &str =
     "\n[…the rest was cut to fit the context; ask for a smaller part.]";
 
-const ANSWER_NOW: &str = "You have used all your tool calls. Answer now with what you found; \
+pub(crate) const ANSWER_NOW: &str =
+    "You have used all your tool calls. Answer now with what you found; \
 say what you couldn't check.";
 
 /// What the agent needs from the app: the tools it may call, and where streamed text goes.
@@ -859,7 +860,7 @@ pub async fn run_with(backend: &Backend, req: RunRequest<'_>, host: &mut impl Ho
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
@@ -872,7 +873,7 @@ mod tests {
     use crate::types::{now_iso, Recording, RecordingStatus, Segment};
 
     /// A canned HTTP response from the fake OpenRouter.
-    struct Canned {
+    pub(crate) struct Canned {
         status: u16,
         content_type: &'static str,
         body: String,
@@ -895,7 +896,7 @@ mod tests {
         ])
     }
 
-    fn calls(text: &str, calls: &[(&str, Value)]) -> Canned {
+    pub(crate) fn calls(text: &str, calls: &[(&str, Value)]) -> Canned {
         let mut chunks = vec![json!({ "choices": [{ "delta": { "content": text } }] })];
         for (i, (name, args)) in calls.iter().enumerate() {
             chunks.push(json!({ "choices": [{ "delta": { "tool_calls": [{
@@ -915,7 +916,7 @@ mod tests {
     }
 
     /// Serve `script` in order on a local port; returns the base URL and the request bodies.
-    fn fake_openrouter(script: Vec<Canned>) -> (String, Arc<Mutex<Vec<Value>>>) {
+    pub(crate) fn fake_openrouter(script: Vec<Canned>) -> (String, Arc<Mutex<Vec<Value>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(vec![]));
@@ -953,11 +954,11 @@ mod tests {
         (base, seen)
     }
 
-    struct TestHost {
-        db: Db,
-        tools: ToolBox,
-        text: String,
-        resets: usize,
+    pub(crate) struct TestHost {
+        pub(crate) db: Db,
+        pub(crate) tools: ToolBox,
+        pub(crate) text: String,
+        pub(crate) resets: usize,
     }
 
     impl Host for TestHost {
@@ -985,7 +986,7 @@ mod tests {
         }
     }
 
-    fn host(scope: Scope) -> TestHost {
+    pub(crate) fn host(scope: Scope) -> TestHost {
         let mut db = Db::open_in_memory().unwrap();
         db.insert_recording(&Recording {
             id: "uuid-a".into(),
@@ -1029,7 +1030,7 @@ mod tests {
         }
     }
 
-    const SKELETON: &str = concat!(
+    pub(crate) const SKELETON: &str = concat!(
         "<!doctype html>\n<html>\n<style>/* ",
         "padding padding padding padding padding padding padding padding padding padding ",
         "padding padding padding padding padding padding padding padding padding padding ",
@@ -1048,7 +1049,7 @@ mod tests {
         "*/</style>\n<script>const ITEMS = [\n  // end: items\n];\nconst segments = WWTA.segments;</script>\n</html>",
     );
 
-    fn doc_host() -> TestHost {
+    pub(crate) fn doc_host() -> TestHost {
         let mut h = host(Scope::Recording("uuid-a".into()));
         let mut segments = h.db.segments("uuid-a").unwrap();
         segments[1].text.push_str(&" حرف".repeat(120));
@@ -1058,7 +1059,7 @@ mod tests {
         h
     }
 
-    fn doc_context(request: &str) -> Context {
+    pub(crate) fn doc_context(request: &str) -> Context {
         let mut ctx = Context::new("system", None, vec![], Msg::user(request));
         ctx.keep_rounds = Some(DOC_KEEP_ROUNDS);
         ctx

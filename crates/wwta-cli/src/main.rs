@@ -121,12 +121,50 @@ async fn main() -> Result<()> {
             println!("{}", models::model_file(&dir, id).unwrap().display());
             Ok(())
         }
+        // Hidden: the stdio MCP server a local agent starts for the tool bridge (acp::relay).
+        Some("tool-relay") => tool_relay(&args).await,
         #[cfg(feature = "asr")]
         Some("transcribe") => transcribe(&args).await,
         #[cfg(feature = "asr")]
         Some("speakers") => speakers(&args),
         _ => usage(),
     }
+}
+
+/// `wwta tool-relay <port>`, token in `WWTA_RELAY_TOKEN`: pipe stdin/stdout to the tool
+/// bridge on 127.0.0.1:<port>.
+async fn tool_relay(args: &[String]) -> Result<()> {
+    let Some(port) = args.get(1).and_then(|p| p.parse::<u16>().ok()) else {
+        usage()
+    };
+    let token = std::env::var(wwta_core::acp::relay::TOKEN_ENV).unwrap_or_default();
+    tokio::task::spawn_blocking(move || wwta_core::acp::relay::run_relay(port, &token))
+        .await?
+        .context("tool relay")
+}
+
+/// How an agent started by `agent probe` reaches the tool bridge: this binary's
+/// `tool-relay` subcommand (the app uses its own `--wwta-tool-relay` flag instead). Goes in
+/// `AgentConfig::relay`.
+#[allow(dead_code)] // used by the `agent probe` arm (chunk A1)
+fn relay_command() -> Result<(PathBuf, Vec<String>)> {
+    Ok((std::env::current_exe()?, vec!["tool-relay".into()]))
+}
+
+/// `agent probe … --tool-roundtrip`: one tool-using turn through the bridge and the real
+/// relay process. Fails when the agent never calls the tool.
+#[allow(dead_code)] // used by the `agent probe` arm (chunk A1)
+async fn tool_roundtrip(client: &wwta_core::acp::AgentClient) -> Result<()> {
+    let t = std::time::Instant::now();
+    let probe = wwta_core::acp::turn::probe_tools(client).await?;
+    println!(
+        "tool roundtrip: ok · {} call(s) · answer {} the tool's word · {} permission request(s) refused · {} ms",
+        probe.calls,
+        if probe.echoed { "repeats" } else { "doesn't repeat" },
+        probe.rejected_permissions,
+        t.elapsed().as_millis()
+    );
+    Ok(())
 }
 
 fn info() -> Result<()> {
