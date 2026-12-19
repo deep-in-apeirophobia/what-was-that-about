@@ -237,12 +237,13 @@ fn closing_quote(rest: &str, quote: char, windows: bool) -> Option<usize> {
 /// Whether the text after a ": " is more likely the rest of a file name than an error reason.
 fn looks_like_name(s: &str) -> bool {
     static EXT: OnceLock<regex::Regex> = OnceLock::new();
-    let ext =
-        EXT.get_or_init(|| regex::Regex::new(r"\.[0-9]?[A-Za-z][A-Za-z0-9]{0,4}\W*$").unwrap());
+    let ext = EXT.get_or_init(|| regex::Regex::new(r"\.([0-9]*[A-Za-z][A-Za-z0-9]*)\W*$").unwrap());
     if s.contains("(os error ") {
         return false;
     }
-    s.replace("I/O", "").contains(['/', '\\']) || ext.is_match(s)
+    // an extension as long as the "<file>" rule allows
+    let has_ext = ext.captures(s).is_some_and(|c| c[1].len() <= 10);
+    s.replace("I/O", "").contains(['/', '\\']) || has_ext
 }
 
 /// URLs stay readable, except the app's own file URLs, which hold a local path or file name.
@@ -621,13 +622,16 @@ fn scrub_event_text(event: &mut sentry::protocol::Event<'static>) {
 fn scrub_breadcrumb(b: &mut sentry::Breadcrumb) {
     static ATTR: OnceLock<regex::Regex> = OnceLock::new();
     if let Some(m) = b.message.as_mut() {
-        *m = scrub(m);
         // The UI's click and input breadcrumbs name the element by a selector with its title,
-        // aria-label and alt text, which can quote a task or a file name.
+        // aria-label and alt text, which can quote a task or a file name. The SDK doesn't escape
+        // quotes in them, so a value ends at the first `"]`.
         if b.category.as_deref().is_some_and(|c| c.starts_with("ui.")) {
-            let attr = ATTR.get_or_init(|| regex::Regex::new(r#"(\[[\w-]+=)"[^"]*"\]"#).unwrap());
+            let attr = ATTR.get_or_init(|| {
+                regex::Regex::new(r#"(?s)(\[(?:aria-label|title|alt|name)=)".*?"\]"#).unwrap()
+            });
             *m = attr.replace_all(m, "$1\"…\"]").into_owned();
         }
+        *m = scrub(m);
     }
     b.data.values_mut().for_each(scrub_value);
 }
@@ -933,6 +937,10 @@ mod tests {
                 "the video file is missing: <path>",
             ),
             (
+                "the database is missing: /home/ali/Lecture 3: Intro.sqlite",
+                "the database is missing: <path>",
+            ),
+            (
                 "the folder is missing: /home/ali/Therapy: Dr. Karimi/May 4",
                 "the folder is missing: <path>",
             ),
@@ -1129,6 +1137,15 @@ mod tests {
             ),
             ..Default::default()
         });
+        // the SDK doesn't escape quotes inside a value
+        event.breadcrumbs.values.push(sentry::Breadcrumb {
+            category: Some("ui.click".into()),
+            message: Some(
+                r#"button[type="button"][aria-label="View task: Read "Deep Work" ch. 3"] > img[alt="My "final" notes.png"][title="جلسه "اول""]"#
+                    .into(),
+            ),
+            ..Default::default()
+        });
         clean_event(&mut event);
         assert!(event.server_name.is_none() && event.user.is_none());
         let Some(Context::Device(d)) = event.contexts.get("device") else {
@@ -1143,6 +1160,10 @@ mod tests {
         assert_eq!(
             event.breadcrumbs.values[0].message.as_deref(),
             Some(r#"div.task > button[aria-label="…"]"#)
+        );
+        assert_eq!(
+            event.breadcrumbs.values[1].message.as_deref(),
+            Some(r#"button[type="button"][aria-label="…"] > img[alt="…"][title="…"]"#)
         );
     }
 

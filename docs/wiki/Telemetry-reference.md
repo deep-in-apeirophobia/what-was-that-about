@@ -250,10 +250,12 @@ flowchart LR
 server (machine) name, the user field and the device name, and runs `scrub` over the message,
 every exception value, breadcrumb messages, and all strings in breadcrumb data and extra data,
 including nested ones (the UI's console breadcrumbs keep their arguments in an array). In UI click
-and input breadcrumbs (`ui.*`), it also replaces quoted attribute values in the element's selector
-with `…`, since a `title` or `aria-label` can quote a task or a file name. Loaded libraries in
+and input breadcrumbs (`ui.*`), it also replaces the `aria-label`, `title`, `alt` and `name`
+values in the element's selector with `…`, since they can quote a task or a file name. The SDK
+doesn't escape quotes there, so a value ends at the first `"]`. Loaded libraries in
 `debug_meta` keep only their file name: with a per-user install the full path holds the user name
-(`C:\Users\<name>\AppData\Local\…`), and Sentry finds debug files by their id.
+(`C:\Users\<name>\AppData\Local\…`), and Sentry finds debug files by their id. This covers
+panics and `report_error`, not native crashes (below).
 
 Not every event goes through `before_send`. `tauri-plugin-sentry` forwards UI events that
 Sentry's Rust types can't parse as raw bytes: those whose stack trace points into the app's own
@@ -302,7 +304,8 @@ What can still get through:
 - a file directly in the root folder (`/file.mp3`) or in `~`, and a file name that is neither part of
   a path nor double-quoted with an extension. Messages that name a file without its folder quote it
   (`"{name}" is too large…`);
-- minidumps of native crashes, which are a snapshot of the process's memory.
+- native crash reports. Their minidump is a snapshot of the process's memory and its list of
+  loaded libraries with full paths, so on a per-user Windows install it holds the user name.
 
 The tests next to `scrub` cover each of these rules, with names in Persian and other scripts. CI
 doesn't run them: use `cargo test -p what-was-that-about`.
