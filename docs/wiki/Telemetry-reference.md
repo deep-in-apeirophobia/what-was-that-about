@@ -240,7 +240,7 @@ flowchart LR
     EV["Sentry event or breadcrumb"] --> ON{"crash reports on?"}
     ON -->|"no"| X["dropped"]
     ON -->|"yes"| CLR["remove server name, user, device name"]
-    CLR --> MSG["scrub() message, exception values, breadcrumb text and data, extra data"]
+    CLR --> MSG["scrub() message, exception values, breadcrumb text and data, extra data; library paths to file names"]
     MSG --> TR["ScrubbingTransport"]
     UIRAW["UI event Sentry can't parse"] --> TR
     TR -->|"crash reports on"| SEND["sent to Sentry"]
@@ -249,7 +249,11 @@ flowchart LR
 `scrub_event` drops the event entirely when crash reports are off. Otherwise it removes the
 server (machine) name, the user field and the device name, and runs `scrub` over the message,
 every exception value, breadcrumb messages, and all strings in breadcrumb data and extra data,
-including nested ones (the UI's console breadcrumbs keep their arguments in an array).
+including nested ones (the UI's console breadcrumbs keep their arguments in an array). In UI click
+and input breadcrumbs (`ui.*`), it also replaces quoted attribute values in the element's selector
+with `…`, since a `title` or `aria-label` can quote a task or a file name. Loaded libraries in
+`debug_meta` keep only their file name: with a per-user install the full path holds the user name
+(`C:\Users\<name>\AppData\Local\…`), and Sentry finds debug files by their id.
 
 Not every event goes through `before_send`. `tauri-plugin-sentry` forwards UI events that
 Sentry's Rust types can't parse as raw bytes: those whose stack trace points into the app's own
@@ -267,7 +271,7 @@ envelopes, it applies the same scrubbing to each event as JSON and leaves stack 
 | Windows paths: drive letters (`C:\Users\…`, `D:/…`), network shares (`\\server\share\…`) and `\\?\…` | `<path>` |
 | Any absolute Unix path with a folder in it (`/home/…`, `/Volumes/…`, `/data/…`), `~/folder/…` and `file://…` | `<path>` |
 | The path in the app's own file URLs (`asset://localhost/…`, `http://asset.localhost/…`, `http://127.0.0.1:<port>/…`) | `asset://localhost/<path>` etc. |
-| A double-quoted file name with an extension of 2 to 5 characters, without its folder (`"Notes.pdf"`) | `"<file>"` |
+| A double-quoted file name with an extension of up to 10 characters, at least one a letter, without its folder (`"Notes.pdf"`) | `"<file>"` |
 | `session=…`, `token=…`, `key=…` in URLs (case-insensitive) | `session=<redacted>` etc. |
 | Strings that look like API keys (`sk-…`, `phc-…`, 8+ characters) | `<redacted>` |
 

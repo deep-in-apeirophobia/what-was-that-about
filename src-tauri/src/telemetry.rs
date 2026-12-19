@@ -51,7 +51,7 @@ pub fn scrub(s: &str) -> String {
     static RES: OnceLock<Vec<(regex::Regex, &'static str)>> = OnceLock::new();
     // a quoted name without its folder: the attached file "Notes.pdf" is missing
     let file = FILE.get_or_init(|| {
-        regex::Regex::new(r#""[^"\n]*\.[0-9]?[A-Za-z][A-Za-z0-9]{1,4}(\\?)""#).unwrap()
+        regex::Regex::new(r#""[^"\n]*\.([0-9]*[A-Za-z][A-Za-z0-9]*)(\\?)""#).unwrap()
     });
     let res = RES.get_or_init(|| {
         vec![
@@ -67,9 +67,12 @@ pub fn scrub(s: &str) -> String {
     });
     let mut out = scrub_paths(s);
     out = file
-        .replace_all(&out, |c: &regex::Captures| match c[0].contains("://") {
-            true => c[0].to_string(), // a URL, which stays readable
-            false => format!("\"<file>{}\"", &c[1]),
+        .replace_all(&out, |c: &regex::Captures| {
+            // a URL stays readable; an extension is at most 10 characters
+            match c[0].contains("://") || c[1].len() > 10 {
+                true => c[0].to_string(),
+                false => format!("\"<file>{}\"", &c[2]),
+            }
         })
         .into_owned();
     for (re, rep) in res {
@@ -561,13 +564,36 @@ fn scrub_event(
     if !CRASH_REPORTS.load(Ordering::Relaxed) {
         return None;
     }
+    clean_event(&mut event);
+    Some(event)
+}
+
+fn clean_event(event: &mut sentry::protocol::Event<'static>) {
+    use sentry::protocol::DebugImage;
     event.server_name = None;
     event.user = None;
     if let Some(sentry::protocol::Context::Device(d)) = event.contexts.get_mut("device") {
         d.name = None;
     }
-    scrub_event_text(&mut event);
-    Some(event)
+    // Loaded libraries come with their absolute path, which holds the user name when the app is
+    // installed per user (C:\Users\<name>\AppData\Local\…). Sentry finds debug files by their
+    // id, so the file name is enough.
+    let file_name = |p: &mut String| *p = p.rsplit(['/', '\\']).next().unwrap_or("").to_string();
+    for image in event.debug_meta.to_mut().images.iter_mut() {
+        match image {
+            DebugImage::Apple(i) => file_name(&mut i.name),
+            DebugImage::Symbolic(i) => {
+                file_name(&mut i.name);
+                i.debug_file.as_mut().map(file_name);
+            }
+            DebugImage::Wasm(i) => {
+                file_name(&mut i.name);
+                i.debug_file.as_mut().map(file_name);
+            }
+            _ => {}
+        }
+    }
+    scrub_event_text(event);
 }
 
 /// Scrub every free-text field of an event.
@@ -593,8 +619,15 @@ fn scrub_event_text(event: &mut sentry::protocol::Event<'static>) {
 }
 
 fn scrub_breadcrumb(b: &mut sentry::Breadcrumb) {
+    static ATTR: OnceLock<regex::Regex> = OnceLock::new();
     if let Some(m) = b.message.as_mut() {
         *m = scrub(m);
+        // The UI's click and input breadcrumbs name the element by a selector with its title,
+        // aria-label and alt text, which can quote a task or a file name.
+        if b.category.as_deref().is_some_and(|c| c.starts_with("ui.")) {
+            let attr = ATTR.get_or_init(|| regex::Regex::new(r#"(\[[\w-]+=)"[^"]*"\]"#).unwrap());
+            *m = attr.replace_all(m, "$1\"…\"]").into_owned();
+        }
     }
     b.data.values_mut().for_each(scrub_value);
 }
@@ -986,6 +1019,10 @@ mod tests {
                 "OpenRouter error 500: failed to fetch \"https://example.com/model.bin\"",
                 "OpenRouter error 500: failed to fetch \"https://example.com/model.bin\"",
             ),
+            (
+                "\"My archive.7z\" and \"report.crdownload\" are missing",
+                "\"<file>\" and \"<file>\" are missing",
+            ),
             // names without their folder (chat attachments, a model file the user picked)
             (
                 "\"My whisper model.bin\" isn't ggml-small.bin (wrong size); select the file from the link below",
@@ -1041,6 +1078,72 @@ mod tests {
                 "can't load http://127.0.0.1:4321/<path>",
             ),
         ]);
+    }
+
+    #[test]
+    fn keeps_quoted_text_that_is_not_a_file_name() {
+        for s in [
+            "model \"google/gemini-2.5\" returned \"v1.2\"",
+            "bad value \"a.verylongextension\"",
+            "OpenRouter: \"Therapy notes\" is not a model",
+        ] {
+            assert_eq!(scrub(s), s);
+        }
+    }
+
+    #[test]
+    fn removes_what_identifies_the_machine() {
+        use sentry::protocol::{Context, DebugImage, DeviceContext, SymbolicDebugImage, User};
+        let mut event = sentry::protocol::Event {
+            server_name: Some("alis-laptop".into()),
+            user: Some(User::default()),
+            ..Default::default()
+        };
+        event.contexts.insert(
+            "device".into(),
+            Context::Device(Box::new(DeviceContext {
+                name: Some("Ali's PC".into()),
+                arch: Some("x86_64".into()),
+                ..Default::default()
+            })),
+        );
+        let exe = r"C:\Users\Ali Rezaei\AppData\Local\What Was That About\app.exe";
+        event
+            .debug_meta
+            .to_mut()
+            .images
+            .push(DebugImage::Symbolic(SymbolicDebugImage {
+                name: exe.into(),
+                arch: None,
+                image_addr: 0.into(),
+                image_size: 1,
+                image_vmaddr: 0.into(),
+                id: Default::default(),
+                code_id: None,
+                debug_file: Some(exe.replace(".exe", ".pdb")),
+            }));
+        event.breadcrumbs.values.push(sentry::Breadcrumb {
+            category: Some("ui.click".into()),
+            message: Some(
+                r#"div.task > button[aria-label="Mark “Call Dr Karimi” as done"]"#.into(),
+            ),
+            ..Default::default()
+        });
+        clean_event(&mut event);
+        assert!(event.server_name.is_none() && event.user.is_none());
+        let Some(Context::Device(d)) = event.contexts.get("device") else {
+            panic!("device context removed")
+        };
+        assert!(d.name.is_none() && d.arch.as_deref() == Some("x86_64"));
+        let DebugImage::Symbolic(image) = &event.debug_meta.images[0] else {
+            unreachable!()
+        };
+        assert_eq!(image.name, "app.exe");
+        assert_eq!(image.debug_file.as_deref(), Some("app.pdb"));
+        assert_eq!(
+            event.breadcrumbs.values[0].message.as_deref(),
+            Some(r#"div.task > button[aria-label="…"]"#)
+        );
     }
 
     #[test]
