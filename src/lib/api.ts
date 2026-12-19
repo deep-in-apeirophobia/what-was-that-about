@@ -22,6 +22,11 @@ import type {
   LlmStreamEvent,
   McpStatus,
   ModelInfo,
+  MoodleCourse,
+  MoodleCourseRecordings,
+  MoodleImportResult,
+  MoodleSite,
+  MoodleSiteCheck,
   ModelProgress,
   Recording,
   RecordingDetail,
@@ -118,6 +123,13 @@ export const onTasksChanged = (cb: () => void) => listen(EVENTS.tasksChanged, cb
 export const onMcpStatus = (cb: (s: McpStatus) => void) => listen(EVENTS.mcpStatus, cb);
 export const onRecordingChanged = (cb: (id: string) => void) => listen(EVENTS.recordingChanged, cb);
 
+/** Options for `api.importUrl`. */
+export interface ImportUrlOptions {
+  title?: string;
+  cookie?: string;
+  mediaExt?: string;
+}
+
 export const api = {
   // ---- system & settings
   getSystemInfo: () => invoke<SystemInfo>("get_system_info"),
@@ -157,9 +169,36 @@ export const api = {
   getRecording: (id: string) => invoke<RecordingDetail>("get_recording", { id }),
   /** Import audio/video files. Returns the new recordings. */
   importFiles: (paths: string[]) => invoke<Recording[]>("import_files", { paths }),
-  /** Import an Adobe Connect recording from its link; the source archive downloads in the
-   *  background (progress via `transcription://progress`, stage "decoding"). */
-  importLink: (url: string) => invoke<Recording>("import_link", { url }),
+  /** Import a recording from a link (a media file or an Adobe Connect recording). It downloads
+   *  in the background (progress via `transcription://progress`, stage "decoding"). `cookie` is
+   *  a Cookie header for sites the user signed in to; `mediaExt` forces a direct media download
+   *  for links that hide the file type. */
+  importUrl: (url: string, options?: ImportUrlOptions) =>
+    invoke<Recording>("import_url", { url, options: options ?? null }),
+  /** Open the sign-in window (or bring it to the front): a browser for sites that need a
+   *  login, which lists the recordings on a page and imports them with its cookies. */
+  openBrowser: () => invoke<void>("browser_open"),
+
+  // ---- Moodle
+  /** Read a Moodle site's public config (no sign-in): is the app service on, how it signs in. */
+  moodleCheckSite: (address: string) => invoke<MoodleSiteCheck>("moodle_check_site", { address }),
+  /** Sign in and remember the site (the token, never the password). Signing in again to the
+   *  same site and user replaces its token. */
+  moodleAddSite: (address: string, username: string, password: string) =>
+    invoke<MoodleSite>("moodle_add_site", { address, username, password }),
+  moodleListSites: () => invoke<MoodleSite[]>("moodle_list_sites"),
+  /** Forget a site and its token; recordings imported from it stay. */
+  moodleRemoveSite: (siteId: string) => invoke<void>("moodle_remove_site", { siteId }),
+  /** Enrolled courses, most recently opened first. */
+  moodleListCourses: (siteId: string) => invoke<MoodleCourse[]>("moodle_list_courses", { siteId }),
+  /** A course's recordings by section, with what's already in the library marked. */
+  moodleListRecordings: (siteId: string, courseId: number) =>
+    invoke<MoodleCourseRecordings>("moodle_list_recordings", { siteId, courseId }),
+  /** Import items of the course last listed. Each downloads in the background like a link
+   *  import; results come back per item, in order. */
+  moodleImport: (siteId: string, courseId: number, itemIds: string[]) =>
+    invoke<MoodleImportResult[]>("moodle_import", { siteId, courseId, itemIds }),
+
   /** For recordings in status "needsDecode": the UI decoded the file with Web Audio
    *  and sends mono float32 PCM. Body is sent as raw bytes for speed. */
   submitDecodedAudio: (id: string, samples: Float32Array, sampleRate: number) =>

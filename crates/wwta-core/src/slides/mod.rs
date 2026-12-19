@@ -63,7 +63,7 @@ pub struct Slide {
     pub height: u32,
     /// 64-bit difference hash of the picture (hex).
     pub hash: String,
-    /// "detected" | "manual"
+    /// "detected" | "manual" | "imported" (came with the recording, e.g. BigBlueButton's slides)
     pub origin: String,
     pub hidden: bool,
     pub appearances: Vec<Appearance>,
@@ -76,7 +76,7 @@ pub struct Slide {
 pub struct SlideScan {
     pub recording_id: String,
     pub crop: Option<Crop>,
-    /// "video" | "connect-screenshare"
+    /// "video" | "connect-screenshare" | "bbb-deskshare"
     pub source: String,
     pub frames: u32,
     pub created_at: String,

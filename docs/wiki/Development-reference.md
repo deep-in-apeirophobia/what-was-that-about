@@ -141,7 +141,10 @@ Debug builds read two more variables at startup (see `setup` in
 - `WWTA_E2E_IMPORT`: a list of files (in the platform's `PATH` format) to import as soon as the
   app starts.
 - `WWTA_E2E_EVAL_FIFO`: the path of a FIFO. Every block of text written to it is evaluated as
-  JavaScript in the main web view. Useful for driving the UI headlessly.
+  JavaScript in the main web view. Useful for driving the UI headlessly. A first line
+  `@<label>` evaluates the rest in that web view instead, such as `@browser-ui` or
+  `@browser-site` in the [sign-in window](Sign-in-window-reference.md). The result is logged as
+  `e2e eval <label>: <json>`.
 
 ### Where to find logs and data
 
@@ -282,6 +285,7 @@ crates/
     slides/               slide detection, ffmpeg, slide store and export
     speakers.rs           speaker clustering
     adobe_connect.rs, flv.rs   Adobe Connect archives
+    remote.rs, bbb.rs     imports from links; BigBlueButton recordings
     tasks.rs, types.rs    tasks; types shared with the UI
   wwta-cli/src/main.rs  the wwta command-line tool
   wwta-update/src/      self-update format, client and the wwta-release publisher

@@ -499,7 +499,9 @@ pub async fn download(
         let resp = match req.send().await {
             Ok(r) => r,
             Err(e) => {
-                last_err = Some(anyhow::anyhow!("{e}"));
+                // `without_url`: the URL carries the session (`?session=`), and this error
+                // reaches the UI and the database.
+                last_err = Some(anyhow::anyhow!("{}", e.without_url()));
                 continue;
             }
         };
@@ -532,7 +534,7 @@ pub async fn download(
                 let _ = tokio::fs::remove_file(&tmp).await;
                 bail!("cancelled");
             }
-            let chunk = chunk?;
+            let chunk = chunk.map_err(|e| e.without_url())?;
             out.write_all(&chunk).await?;
             done += chunk.len() as u64;
             progress(done, total);

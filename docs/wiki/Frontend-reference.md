@@ -53,7 +53,7 @@ flowchart TD
 Walk-through:
 
 - [`App.tsx`](../../src/App.tsx) mounts the app-wide hooks, the sidebar, the current view and the
-  overlays (search palette, Adobe Connect link dialog, shortcut help, onboarding, the drop
+  overlays (search palette, the **Import from link…** dialog, shortcut help, onboarding, the drop
   overlay and toasts).
 - There is **no URL router**. The current page is a `Route` value in the `useApp` store
   ([`store/app.ts`](../../src/store/app.ts)): `library`, `recording` (with an id), `topics`,
@@ -163,8 +163,10 @@ recording that still needs decoding) plus some tasks, built from text banks in
 segments, analysis, streaming chat, docs, notes, search, tags, related segments, AI fixes,
 speakers and slide scans, and emits the same events as the backend through its own small event
 bus. Some file types (`amr`, `wma`, `3gp`) are marked undecodable so the `needsDecode` path can be
-tried. The MCP server is mocked by its status only: turning it on reports `listening`, and port
-8080 reports `portInUse`.
+tried. The Moodle connector's sites, courses and recordings come from
+[`mockMoodle.ts`](../../src/lib/mockMoodle.ts); [Moodle](Moodle-reference.md#testing) lists the
+addresses that pick each case. The MCP server is mocked by its status only: turning it on
+reports `listening`, and port 8080 reports `portInUse`.
 
 **Keep the mock in step.** A new command needs a handler with the same name in `mock.ts`, or
 `pnpm dev` throws `mock: no handler for <cmd>`. A few calls differ between the two on purpose:
