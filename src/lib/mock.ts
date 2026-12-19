@@ -1435,6 +1435,10 @@ export const handlers: Record<string, Handler> = {
   },
   track_ui: () => undefined,
 
+  browser_open: async () => {
+    throw new Error("The sign-in window needs the desktop app.");
+  },
+
   import_url: async (args) => {
     const url = String(args.url ?? "");
     const m = /^https?:\/\/[^/]+\/([^/?#]+)/i.exec(url);
