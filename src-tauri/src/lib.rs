@@ -30,6 +30,14 @@ pub fn run() {
     if let Some(code) = sysinfo::gpu_probe_main() {
         std::process::exit(code);
     }
+    // A local agent starts the app as the stdio MCP server of its tool bridge
+    // (`--wwta-tool-relay <port>`); that process only pipes bytes (wwta_core::acp::relay).
+    let args = std::env::args_os().skip(1);
+    if let Some(code) =
+        wwta_core::acp::relay::relay_main(args.map(|a| a.to_string_lossy().into_owned()))
+    {
+        std::process::exit(code);
+    }
     // WebKitGTK polls the system's memory use every second or two for as long as the app runs
     // (most of what the app costs while idle), to trim its caches under memory pressure. The
     // app is one small page with the smallest cache model, so that's little to gain. Set before
@@ -271,6 +279,9 @@ pub fn run() {
             commands::check_for_updates,
             commands::apply_update,
             commands::mark_update_healthy,
+            commands::detect_agents,
+            commands::probe_agent,
+            commands::authenticate_agent,
         ])
         .run(context)
         .expect("error while running the application");

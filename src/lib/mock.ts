@@ -4,6 +4,7 @@
 // interactive docs, notes, search, tags, related segments and AI transcript fixes.
 
 import type {
+  AgentProbe,
   Analysis,
   AskResult,
   AttachmentUpload,
@@ -23,6 +24,7 @@ import type {
   Note,
   NoteColor,
   NoteWithRecording,
+  PresetStatus,
   Recording,
   RecordingDetail,
   SearchHit,
@@ -237,6 +239,8 @@ let settings: Settings = {
   autoUpdate: true,
   updateChannel: "",
   ffmpegPath: "",
+  aiProvider: "openrouter",
+  agent: { preset: "", command: "", args: [], env: [], allowNpx: false, model: "" },
 };
 
 const models: ModelInfo[] = initialModels(MOCK_SYSTEM.dataDir);
@@ -2209,5 +2213,15 @@ export const handlers: Record<string, Handler> = {
     const s = getRec(str(args, "id"));
     s.rec = { ...s.rec, sourcePath: str(args, "path") };
     return withAudio(s);
+  },
+
+  // local agents (placeholders until the agent settings UI lands)
+  detect_agents: async (): Promise<PresetStatus[]> => [],
+  probe_agent: async (): Promise<AgentProbe> => {
+    await sleep(300);
+    return { ok: false, info: null, errorKind: "other", message: "Local agents aren't available yet.", hint: null, replyMs: null };
+  },
+  authenticate_agent: async () => {
+    throw new Error("Local agents aren't available yet.");
   },
 };

@@ -60,4 +60,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
   },
 }));
 
-export const hasApiKey = (s: Settings | null) => !!s?.openrouterApiKey.trim();
+/** Chat-model AI features can run: an OpenRouter key, or a chosen local agent. */
+export const hasApiKey = (s: Settings | null) =>
+  !!s && (s.aiProvider === "agent" ? !!s.agent.preset : !!s.openrouterApiKey.trim());
+export const aiReady = hasApiKey;

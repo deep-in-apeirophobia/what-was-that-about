@@ -32,6 +32,8 @@ const base: Settings = {
   autoUpdate: true,
   updateChannel: "",
   ffmpegPath: "",
+  aiProvider: "openrouter",
+  agent: { preset: "", command: "", args: [], env: [], allowNpx: false, model: "" },
 };
 
 describe("useSettings.patch", () => {

@@ -14,7 +14,9 @@ use anyhow::{anyhow, bail, Result};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::llm::{language_instruction, ChatRequest, Client, Content, Msg, Part, ToolCall, Usage};
+use crate::llm::{
+    language_instruction, Backend, ChatRequest, Client, Content, Msg, Part, ToolCall, Usage,
+};
 use crate::text::fmt_time;
 
 /// Compact the context once it is estimated to be larger than this many tokens.
@@ -149,6 +151,11 @@ impl Context {
             cut: vec![],
             ratio: DEFAULT_RATIO,
         }
+    }
+
+    /// The system prompt, without the summary that [`Context::messages`] adds to it.
+    pub fn system(&self) -> &str {
+        &self.system
     }
 
     pub fn messages(&self) -> Vec<Msg> {
@@ -357,6 +364,8 @@ pub struct Stats {
     pub compactions: u32,
     pub nudges: u32,
     pub pruned: u32,
+    /// Permission requests of a local agent that were refused (not for our own tools).
+    pub rejected_permissions: u32,
 }
 
 pub struct Agent<'a> {
@@ -804,6 +813,51 @@ new content from the recording, read the transcript part by part as usual."#
     )
 }
 
+/// One tool-using run (an Ask turn or a doc), for either backend.
+pub struct RunRequest<'a> {
+    /// OpenRouter model id; a local agent uses its own.
+    pub model: &'a str,
+    pub max_tokens: u32,
+    /// Tool rounds before the model has to answer; None: the default.
+    pub max_rounds: Option<u32>,
+    pub cancel: &'a AtomicBool,
+    pub ctx: Context,
+}
+
+/// What a run produced. `summary`/`folded` are the context's after the run: a summary that
+/// folded `folded` more history messages (OpenRouter only; a local agent leaves them
+/// None/0).
+pub struct RunOutcome {
+    pub answer: Result<String>,
+    /// Summed over every request, including summaries.
+    pub usage: Option<Usage>,
+    pub stats: Stats,
+    pub summary: Option<String>,
+    pub folded: usize,
+}
+
+/// Run the tool-using loop on `backend`: [`Agent::run`] for OpenRouter, the agent's own loop
+/// over the same [`Host`] for a local agent ([`crate::acp::turn::run_turn`]).
+pub async fn run_with(backend: &Backend, req: RunRequest<'_>, host: &mut impl Host) -> RunOutcome {
+    match backend {
+        Backend::OpenRouter(client) => {
+            let mut agent = Agent::new(client, req.model, req.max_tokens, req.cancel, req.ctx);
+            if let Some(rounds) = req.max_rounds {
+                agent.max_rounds = rounds;
+            }
+            let answer = agent.run(host).await;
+            RunOutcome {
+                answer,
+                usage: agent.usage,
+                stats: agent.stats,
+                summary: agent.ctx.summary,
+                folded: agent.ctx.folded,
+            }
+        }
+        Backend::Agent(client) => crate::acp::turn::run_turn(client, req, host).await,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
@@ -1165,6 +1219,36 @@ mod tests {
             ANSWER_NOW
         );
         assert_eq!(agent.stats.nudges, 0);
+    }
+
+    #[tokio::test]
+    async fn run_with_openrouter_is_the_agent_loop() {
+        let (base, seen) = fake_openrouter(vec![
+            calls("", &[("write_draft", json!({"html": SKELETON}))]),
+            answer("I'd continue…"),
+        ]);
+        let backend = Backend::OpenRouter(Client::with_base("key", &base).unwrap());
+        assert!(!backend.is_agent());
+        assert_eq!(backend.model_label("m"), "m");
+        let cancel = AtomicBool::new(false);
+        let mut h = doc_host();
+        let req = RunRequest {
+            model: "m",
+            max_tokens: 32_000,
+            max_rounds: Some(1),
+            cancel: &cancel,
+            ctx: doc_context("quiz"),
+        };
+        let out = run_with(&backend, req, &mut h).await;
+        let answer = out.answer.unwrap();
+        assert_eq!(h.tools.doc_result(&answer).unwrap().source, "draft");
+        assert_eq!(out.stats.requests, 2);
+        assert_eq!(out.stats.tool_calls, 1);
+        assert_eq!(out.usage.unwrap().prompt_tokens, 100);
+        assert_eq!((out.summary, out.folded), (None, 0));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0]["model"], "m");
+        assert_eq!(seen[1]["tool_choice"], "none");
     }
 
     #[tokio::test]

@@ -1904,3 +1904,40 @@ pub fn delete_speaker_profile(state: State<'_, AppState>, profile_id: String) ->
         .delete_profile(&profile_id)
         .map_err(anyhow_err)
 }
+
+// ------------------------------------------------------------------ local agents (ACP)
+
+/// The agent presets and what is installed of each.
+#[tauri::command]
+pub async fn detect_agents() -> Vec<wwta_core::acp::PresetStatus> {
+    tauri::async_runtime::spawn_blocking(wwta_core::acp::presets::detect)
+        .await
+        .unwrap_or_default()
+}
+
+/// Result of "Test" in Settings: start the agent, handshake, one tiny prompt.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentProbe {
+    pub ok: bool,
+    pub info: Option<wwta_core::acp::AgentInfo>,
+    /// "missing" | "auth" | "crashed" | "timeout" | "other"
+    pub error_kind: Option<String>,
+    pub message: Option<String>,
+    pub hint: Option<String>,
+    pub reply_ms: Option<u64>,
+}
+
+/// Try the agent `agent` describes (not necessarily the saved one).
+#[tauri::command]
+pub async fn probe_agent(app: AppHandle, agent: AgentSettings) -> CmdResult<AgentProbe> {
+    let _ = (&app, &agent);
+    Err("local agents aren't available yet".into())
+}
+
+/// Sign in to the configured agent with one of its own methods.
+#[tauri::command]
+pub async fn authenticate_agent(app: AppHandle, method_id: String) -> CmdResult<()> {
+    let _ = (&app, &method_id);
+    Err("local agents aren't available yet".into())
+}

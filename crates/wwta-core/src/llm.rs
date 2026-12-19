@@ -1436,6 +1436,55 @@ pub fn parse_fixes(v: &Value, batch: &[Segment]) -> Vec<(u32, String, String)> {
     out
 }
 
+/// Where chat-model requests go: OpenRouter, or a local coding agent over ACP. Cheap to
+/// clone; clones share the connection (or the agent process).
+#[derive(Clone)]
+pub enum Backend {
+    OpenRouter(Client),
+    Agent(crate::acp::AgentClient),
+}
+
+impl Backend {
+    /// Non-streaming completion, like [`Client::complete`]. A local agent uses its own model
+    /// and output limit, so it ignores `model` and `max_tokens`; it is never cancelled from
+    /// here (callers drop the future to stop it).
+    pub async fn complete(
+        &self,
+        model: &str,
+        messages: &[Msg],
+        json_mode: bool,
+        max_tokens: u32,
+    ) -> Result<(String, Option<Usage>)> {
+        match self {
+            Backend::OpenRouter(c) => c.complete(model, messages, json_mode, max_tokens).await,
+            Backend::Agent(a) => {
+                static NEVER: AtomicBool = AtomicBool::new(false);
+                a.complete(messages, json_mode, &NEVER).await
+            }
+        }
+    }
+
+    pub fn is_agent(&self) -> bool {
+        matches!(self, Backend::Agent(_))
+    }
+
+    /// The model as stored with results and sent in telemetry: the OpenRouter id, or
+    /// `agent:<preset>` / `agent:<preset>/<model>` (just `agent:custom` for a custom
+    /// command, so no program name or path is ever included).
+    pub fn model_label(&self, openrouter_model: &str) -> String {
+        match self {
+            Backend::OpenRouter(_) => openrouter_model.to_string(),
+            Backend::Agent(a) => {
+                let cfg = a.config();
+                match (cfg.preset.as_str(), cfg.model.as_deref()) {
+                    ("custom", _) | (_, None | Some("")) => format!("agent:{}", cfg.preset),
+                    (preset, Some(model)) => format!("agent:{preset}/{model}"),
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
