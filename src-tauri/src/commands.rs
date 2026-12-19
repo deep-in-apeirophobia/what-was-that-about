@@ -636,6 +636,11 @@ pub(crate) fn prepare_and_queue(app: &AppHandle, id: String, source: &'static st
                 }
             }
             Ok(Ok(worker::Prepared::NeedsDecode)) => {
+                state
+                    .decode_sources
+                    .lock()
+                    .unwrap()
+                    .insert(id.clone(), source);
                 let format = state
                     .db
                     .lock()
@@ -752,7 +757,8 @@ pub fn submit_decoded_audio(
             .map_err(anyhow_err)?;
     }
     allow_asset(&app, &pcm);
-    track_import(&app, &id, "file", true);
+    let source = state.decode_sources.lock().unwrap().remove(&id);
+    track_import(&app, &id, source.unwrap_or("file"), true);
     if default_model_ready(&state).is_some() {
         queue_transcription(&app, &id, None, None).map_err(anyhow_err)?;
     }

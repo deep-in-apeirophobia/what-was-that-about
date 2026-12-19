@@ -53,6 +53,7 @@ pub async fn import_url(
     match kind {
         LinkKind::Media { ext } => import_media(app, url, auth, ext, opts.title),
         LinkKind::AdobeConnect => import_connect(app, url, auth, opts.title),
+        LinkKind::Bbb => import_bbb(app, url, auth, opts.title).await,
     }
 }
 
@@ -89,9 +90,8 @@ pub fn start_download(
     Ok(rec)
 }
 
-fn fail(app: &AppHandle, id: &str, source: &str, msg: &str) {
-    let state = app.state::<AppState>();
-    state.analytics.capture(
+fn track_failure(app: &AppHandle, source: &str, msg: &str) {
+    app.state::<AppState>().analytics.capture(
         "recording import failed",
         serde_json::json!({
             "source": source,
@@ -99,6 +99,11 @@ fn fail(app: &AppHandle, id: &str, source: &str, msg: &str) {
             "login_page": msg.contains("login"),
         }),
     );
+}
+
+fn fail(app: &AppHandle, id: &str, source: &str, msg: &str) {
+    track_failure(app, source, msg);
+    let state = app.state::<AppState>();
     let db = state.db.lock().unwrap();
     let _ = db.set_status(id, RecordingStatus::Error, Some(msg));
     events::recording_updated(app, &db, id);
@@ -179,7 +184,11 @@ pub fn new_download_recording(
     Ok(Recording {
         id,
         title,
-        audio_path: if plays_from_source { source.clone() } else { pcm },
+        audio_path: if plays_from_source {
+            source.clone()
+        } else {
+            pcm
+        },
         source_path: source,
         playback_wav_path: None,
         duration_sec: None,
@@ -262,6 +271,89 @@ fn import_connect(
                 progress.bytes(label, done, total)
             })
             .await?;
+            Ok(())
+        })
+    })
+}
+
+/// A BigBlueButton recording. The server is asked first (metadata, which audio file exists),
+/// so a protected or missing recording fails here, in the dialog, before a recording exists.
+/// Then the audio downloads, the slides of `shapes.svg` go straight into the slide store, and
+/// a screen share is kept next to the audio for the slide scan.
+async fn import_bbb(
+    app: AppHandle,
+    url: String,
+    auth: Auth,
+    title: Option<String>,
+) -> CmdResult<Recording> {
+    use wwta_core::bbb;
+    const SOURCE: &str = "bbb_link";
+    let found = async {
+        let loc = bbb::parse_link(&url)?
+            .ok_or_else(|| anyhow::anyhow!("not a BigBlueButton recording link"))?;
+        bbb::find(&loc, &auth).await
+    }
+    .await
+    .map_err(|e| {
+        let msg = format!("{e:#}");
+        track_failure(&app, SOURCE, &msg);
+        msg
+    })?;
+    let state = app.state::<AppState>();
+    let title = title
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| found.metadata.name.clone())
+        .unwrap_or_else(|| found.location.id.clone());
+    let ext = found.audio_ext.clone();
+    let rec = new_download_recording(&state, title, |dir| dir.join(format!("source.{ext}")), true)?;
+    let dir = state.paths.recording_dir(&rec.id);
+    let id = rec.id.clone();
+    let app2 = app.clone();
+    start_download(&app, rec, SOURCE, move |mut progress| {
+        Box::pin(async move {
+            let cancel = AtomicBool::new(false);
+            let label = "Downloading from BigBlueButton…";
+            progress.start(label);
+            bbb::download_audio(
+                &found,
+                &auth,
+                &dir,
+                "source",
+                &cancel,
+                &mut |done, total| progress.bytes(label, done, total),
+            )
+            .await?;
+            // slides and the screen share are extras: a failure leaves the audio imported
+            progress.start("Downloading slides…");
+            match bbb::download_slides(&found.location, &auth, &id, &dir, &cancel, &mut |_, _| {})
+                .await
+            {
+                Ok(slides) if !slides.is_empty() => {
+                    let state = app2.state::<AppState>();
+                    let saved = state
+                        .db
+                        .lock()
+                        .unwrap()
+                        .replace_imported_slides(&id, &slides);
+                    if let Err(e) = saved {
+                        log::warn!("BBB slides not saved: {e:#}");
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => log::warn!("BBB slides not imported: {e:#}"),
+            }
+            let label = "Downloading the screen share…";
+            let share = bbb::download_deskshare(
+                &found.location,
+                &auth,
+                &dir,
+                &cancel,
+                &mut |done, total| progress.bytes(label, done, total),
+            )
+            .await;
+            if let Err(e) = share {
+                log::warn!("BBB screen share not downloaded: {e:#}");
+            }
             Ok(())
         })
     })

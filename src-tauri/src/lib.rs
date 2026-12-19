@@ -127,6 +127,7 @@ pub fn run() {
                 model_status: Mutex::default(),
                 llm_jobs: Mutex::default(),
                 slide_jobs: Mutex::default(),
+                decode_sources: Mutex::default(),
                 llm_models: tokio::sync::Mutex::new(None),
                 analytics,
             });

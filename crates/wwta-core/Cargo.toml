@@ -35,6 +35,9 @@ regex = "1"
 uuid = { version = "1", features = ["v4"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 quick-xml = "0.42"
+# BigBlueButton slides are PNGs; the slide store keeps JPEGs (the PDF export embeds them as they are).
+png = "0.18"
+jpeg-encoder = "0.7"
 # PDF export: krilla writes the file; rustybuzz shapes Persian text, unicode-bidi orders mixed lines.
 krilla = { version = "0.8", default-features = false, features = ["raster-images"] }
 rustybuzz = "0.20"

@@ -2,7 +2,7 @@
 //! can carry the cookies of a site the user signed in to.
 //!
 //! Every link import goes through here (the `import_url` command): pasted links, the Moodle
-//! connector and the sign-in window. Platform importers (Adobe Connect, BigBlueButton) add a
+//! connector and the sign-in window. Platform importers (Adobe Connect, [`crate::bbb`]) add a
 //! [`LinkKind`] and their own download; plain media files use [`download_media`].
 
 use std::path::Path;
@@ -21,6 +21,9 @@ pub const MEDIA_EXTS: &[&str] = &[
 pub enum LinkKind {
     /// A media file served directly (`.mp4`, `.mp3`, …). `ext` is lowercase, without the dot.
     Media { ext: String },
+    /// A BigBlueButton recording: a playback page, a file under `/presentation/<id>/`, or a
+    /// Moodle play link that carries one (see [`crate::bbb::parse_link`]).
+    Bbb,
     /// An Adobe Connect recording (`https://server/<id>/`). Also the fallback for links that
     /// match nothing else, as before link kinds existed.
     AdobeConnect,
@@ -70,6 +73,11 @@ pub fn media_ext(u: &reqwest::Url) -> Option<String> {
 /// Decide how to import a link from the URL alone (no network).
 pub fn classify(url: &str) -> Result<LinkKind> {
     let u = parse_url(url)?;
+    // before media: a BBB file link (`…/presentation/<id>/video/webcams.webm`) imports the
+    // whole recording, slides included
+    if crate::bbb::parse_link(url)?.is_some() {
+        return Ok(LinkKind::Bbb);
+    }
     if let Some(ext) = media_ext(&u) {
         return Ok(LinkKind::Media { ext });
     }
@@ -200,7 +208,10 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            if let Some(v) = s
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            {
                 out.push(v);
                 i += 3;
                 continue;
@@ -227,13 +238,27 @@ mod tests {
             classify("https://connect.example.edu/p1a2b3c4d5/?session=abc").unwrap(),
             LinkKind::AdobeConnect
         );
+        let id = "183f0bf3a0982a127bdb8161e0c44eb696b3e75c-1700000000000";
+        for bbb in [
+            format!("https://bbb.x.org/playback/presentation/2.3/{id}"),
+            format!("https://bbb.x.org/presentation/{id}/video/webcams.webm"),
+            format!("https://m.x.org/mod/bigbluebuttonbn/bbb_view.php?action=play&href=https%3A%2F%2Fbbb.x.org%2Fplayback%2Fpresentation%2F2.3%2F{id}"),
+        ] {
+            assert_eq!(classify(&bbb).unwrap(), LinkKind::Bbb, "{bbb}");
+        }
+        assert!(
+            classify("https://m.x.org/mod/bigbluebuttonbn/bbb_view.php?action=play&rid=3").is_err()
+        );
         assert!(classify("ftp://x.org/a.mp3").is_err());
         assert!(classify("not a link").is_err());
     }
 
     #[test]
     fn content_types() {
-        assert_eq!(ext_for_content_type("video/mp4; charset=binary"), Some("mp4"));
+        assert_eq!(
+            ext_for_content_type("video/mp4; charset=binary"),
+            Some("mp4")
+        );
         assert_eq!(ext_for_content_type("audio/webm"), Some("webm"));
         assert_eq!(ext_for_content_type("text/html"), None);
     }
