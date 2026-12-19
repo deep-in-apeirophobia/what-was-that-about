@@ -14,6 +14,7 @@ import { useHardware } from "../store/hardware";
 import { useModels } from "../store/models";
 import { useSettings } from "../store/settings";
 import { LanguageSelect } from "../components/LanguageSelect";
+import { McpSection } from "../components/settings/McpSection";
 import { attempt, toast } from "../store/toasts";
 import { formatBytes, useUpdates } from "../store/updates";
 import { Button, IconButton } from "../components/ui/Button";
@@ -708,6 +709,8 @@ export function SettingsView() {
               />
             </Row>
           </Section>
+
+          <McpSection settings={settings} update={update} />
 
           <Section
             title="Speakers"

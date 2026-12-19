@@ -1347,6 +1347,29 @@ type Handler = (args: Record<string, unknown>) => unknown | Promise<unknown>;
 const UNDECODABLE = new Set(["amr", "wma", "3gp"]);
 const SUPPORTED = new Set(["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "oga", "webm", "mp4", "mkv", "mov", "wma", "amr", "3gp"]);
 
+// ---- MCP server: no listener; the status follows the settings. Port 8080 plays "in use".
+const MOCK_MCP_BUSY_PORT = 8080;
+
+function mcpToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function mcpStatus(): McpStatus {
+  const { enabled, port } = settings.mcp;
+  const base = { exePath: "/usr/bin/what-was-that-about", recentRequests: 0, message: null, url: null };
+  if (!enabled) return { ...base, state: "off" };
+  if (port === MOCK_MCP_BUSY_PORT)
+    return { ...base, state: "portInUse", message: `Port ${port} is used by another program. Pick another port.` };
+  return { ...base, state: "listening", url: `http://127.0.0.1:${port}/mcp`, recentRequests: 2 };
+}
+
+/** As the backend does: the first enable creates the token; changes are announced. */
+function mcpSettingsSaved(before: Settings): void {
+  if (settings.mcp.enabled && !settings.mcp.token) settings = { ...settings, mcp: { ...settings.mcp, token: mcpToken() } };
+  if (JSON.stringify(before.mcp) !== JSON.stringify(settings.mcp)) emit("mcp://status", mcpStatus());
+}
+
 export const handlers: Record<string, Handler> = {
   // ---- system & settings
   get_system_info: async () => {
@@ -1362,7 +1385,9 @@ export const handlers: Record<string, Handler> = {
   save_settings: async (args) => {
     const next = args.settings as Settings;
     if (next.threads < 0 || next.threads > 256) throw new Error("Threads must be between 0 and 256.");
+    const before = settings;
     settings = { ...next };
+    mcpSettingsSaved(before);
     await sleep(120);
     return { ...settings };
   },
@@ -2214,15 +2239,10 @@ export const handlers: Record<string, Handler> = {
   },
 
   // ---- MCP server
-  mcp_status: async (): Promise<McpStatus> => ({
-    state: "off",
-    message: null,
-    url: null,
-    exePath: "/usr/bin/what-was-that-about",
-    recentRequests: 0,
-  }),
+  mcp_status: async (): Promise<McpStatus> => mcpStatus(),
   mcp_regenerate_token: async () => {
-    settings = { ...settings, mcp: { ...settings.mcp, token: "mock-token" } };
+    settings = { ...settings, mcp: { ...settings.mcp, token: mcpToken() } };
+    emit("mcp://status", mcpStatus());
     return { ...settings };
   },
 };
