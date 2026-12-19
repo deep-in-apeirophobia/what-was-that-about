@@ -252,6 +252,8 @@ struct FakeSession {
     cancel: watch::Sender<bool>,
     /// `mcpServers` from `session/new`.
     servers: Vec<Value>,
+    /// The connection to the first of `servers`, made on the first tool call.
+    bridge: tokio::sync::Mutex<Option<bridge_client::BridgeClient>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -317,6 +319,7 @@ impl Fake {
                 let s = FakeSession {
                     cancel: watch::channel(false).0,
                     servers,
+                    bridge: tokio::sync::Mutex::new(None),
                 };
                 lock(&self.sessions).insert(sid.clone(), Arc::new(s));
                 let mut result = json!({ "sessionId": sid });
@@ -435,11 +438,19 @@ impl Fake {
             .servers
             .first()
             .ok_or_else(|| anyhow::anyhow!("the session has no MCP server"))?;
-        // A2 hook: connect `bridge_client::BridgeClient` to `server` once per session (it
-        // accepts one connection per run; `self.direct_bridge`: straight to its TCP port),
-        // keep it in `FakeSession`, and return `client.call(name, args)` here.
-        let _ = (server, self.direct_bridge, name, args);
-        anyhow::bail!("the fake agent's tool calls are not wired up yet")
+        // one connection per session: the bridge serves one connection per run
+        let mut bridge = s.bridge.lock().await;
+        if bridge.is_none() {
+            let spec = bridge_client::BridgeClient::spec_from_acp(server)
+                .ok_or_else(|| anyhow::anyhow!("the session's MCP server is not stdio"))?;
+            *bridge = Some(bridge_client::BridgeClient::connect(&spec, self.direct_bridge).await?);
+        }
+        let client = bridge.as_ref().expect("connected above");
+        let (text, is_error) = client.call(name, args).await?;
+        if is_error {
+            anyhow::bail!(text);
+        }
+        Ok(text)
     }
 
     /// The turn for prompt number `n`: the script's, or without a script "ready".
@@ -448,11 +459,14 @@ impl Fake {
         if let Some(turn) = script.get(n).or(script.last()) {
             return turn.clone();
         }
-        // A2 hook: when the session has an MCP server (`!s.servers.is_empty()`), put
-        // `bridge_client::roundtrip_step()` before the reply.
-        let _ = &s.servers;
+        // with our tool bridge attached, prove a tool call works before answering
+        let mut steps = Vec::new();
+        if !s.servers.is_empty() {
+            steps.push(bridge_client::roundtrip_step());
+        }
+        steps.push(FakeStep::Text("ready".into()));
         FakeTurn {
-            steps: vec![FakeStep::Text("ready".into())],
+            steps,
             stop: StopReason::EndTurn,
         }
     }
@@ -550,8 +564,177 @@ impl Fake {
     }
 }
 
-/// The fake's MCP client to the tool bridge (rmcp `client` feature). Chunk A2.
-mod bridge_client {}
+// ---------------------------------------------------------------- A2: bridge_client
+/// The fake's MCP client to the tool bridge (rmcp `client` feature). Chunk A2 owns this
+/// module. The agent side uses it for [`FakeStep::Tool`]: connect once per session to the
+/// first entry of `session/new`'s `mcpServers` ([`BridgeClient::spec_from_acp`] +
+/// [`BridgeClient::connect`]), then [`BridgeClient::call`] per step.
+pub mod bridge_client {
+    use std::path::PathBuf;
+    use std::process::Stdio;
+
+    use anyhow::{bail, Context as _};
+    use rmcp::model::CallToolRequestParams;
+    use rmcp::service::{RoleClient, RunningService};
+    use rmcp::ServiceExt;
+    use serde_json::{json, Value};
+    use tokio::io::AsyncWriteExt;
+
+    use super::FakeStep;
+    use crate::acp::relay::TOKEN_ENV;
+    use crate::acp::turn::PROBE_TOOL;
+    use crate::acp::McpServerSpec;
+
+    /// The step a scriptless fake should play when its session has an MCP server (what
+    /// `agent probe --tool-roundtrip` needs, [`crate::acp::turn::probe_tools`]): one call of
+    /// [`PROBE_TOOL`], asking permission first like Claude does.
+    pub fn roundtrip_step() -> FakeStep {
+        FakeStep::Tool {
+            name: PROBE_TOOL.into(),
+            args: json!({ "text": "roundtrip" }),
+            ask_permission: true,
+        }
+    }
+
+    /// A connected MCP client.
+    pub struct BridgeClient {
+        service: RunningService<RoleClient, ()>,
+        /// The relay process when it was started rather than bypassed.
+        child: Option<tokio::process::Child>,
+    }
+
+    impl BridgeClient {
+        /// An `mcpServers` entry of an ACP `session/new` (stdio form: `{name, command,
+        /// args, env: [{name, value}]}`) as a spec. None for other transports.
+        pub fn spec_from_acp(v: &Value) -> Option<McpServerSpec> {
+            let command = v["command"].as_str()?;
+            let strings = |v: &Value| -> Vec<String> {
+                v.as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|a| a.as_str().map(String::from))
+                    .collect()
+            };
+            let env = v["env"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| Some((e["name"].as_str()?.into(), e["value"].as_str()?.into())))
+                .collect();
+            Some(McpServerSpec {
+                name: v["name"].as_str().unwrap_or_default().into(),
+                command: PathBuf::from(command),
+                args: strings(&v["args"]),
+                env,
+            })
+        }
+
+        /// `direct`: connect to the bridge's port (the spec's last argument) with the
+        /// spec's token, as the relay would; otherwise start the spec's command (the real
+        /// relay) and talk to it over its stdin/stdout.
+        pub async fn connect(spec: &McpServerSpec, direct: bool) -> anyhow::Result<Self> {
+            if direct {
+                let port: u16 = spec
+                    .args
+                    .last()
+                    .and_then(|p| p.parse().ok())
+                    .context("the MCP server's last argument is not a port")?;
+                let token = spec
+                    .env
+                    .iter()
+                    .find(|(k, _)| k == TOKEN_ENV)
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or_default();
+                let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+                stream.write_all(format!("{token}\n").as_bytes()).await?;
+                let service = ().serve(stream).await?;
+                return Ok(Self {
+                    service,
+                    child: None,
+                });
+            }
+            let mut child = tokio::process::Command::new(&spec.command)
+                .args(&spec.args)
+                .envs(spec.env.iter().map(|(k, v)| (k, v)))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .kill_on_drop(true)
+                .spawn()
+                .with_context(|| format!("starting {}", spec.command.display()))?;
+            let (Some(stdout), Some(stdin)) = (child.stdout.take(), child.stdin.take()) else {
+                bail!("the MCP server has no pipes");
+            };
+            let service = ().serve((stdout, stdin)).await?;
+            Ok(Self {
+                service,
+                child: Some(child),
+            })
+        }
+
+        pub async fn list_tools(&self) -> anyhow::Result<Vec<String>> {
+            let tools = self.service.list_all_tools().await?;
+            Ok(tools.into_iter().map(|t| t.name.to_string()).collect())
+        }
+
+        /// Call a tool; returns its text and whether it is an error result.
+        pub async fn call(&self, name: &str, args: &Value) -> anyhow::Result<(String, bool)> {
+            let mut params = CallToolRequestParams::new(name.to_string());
+            if let Value::Object(o) = args {
+                params = params.with_arguments(o.clone());
+            }
+            let r = self.service.call_tool(params).await?;
+            let text = r
+                .content
+                .iter()
+                .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Ok((text, r.is_error.unwrap_or(false)))
+        }
+
+        pub async fn close(self) {
+            let _ = self.service.cancel().await;
+            if let Some(mut child) = self.child {
+                // the relay exits when its stdin closes; don't leave it behind otherwise
+                let wait = tokio::time::timeout(std::time::Duration::from_secs(2), child.wait());
+                if wait.await.is_err() {
+                    let _ = child.kill().await;
+                }
+            }
+        }
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn reads_a_stdio_server_from_session_new() {
+            let spec = BridgeClient::spec_from_acp(&json!({
+                "name": "wwta", "command": "/app/wwta", "args": ["--wwta-tool-relay", "4242"],
+                "env": [{ "name": "WWTA_RELAY_TOKEN", "value": "t" }],
+            }))
+            .unwrap();
+            assert_eq!(spec.name, "wwta");
+            assert_eq!(spec.command, PathBuf::from("/app/wwta"));
+            assert_eq!(spec.args, ["--wwta-tool-relay", "4242"]);
+            assert_eq!(
+                spec.env,
+                [("WWTA_RELAY_TOKEN".to_string(), "t".to_string())]
+            );
+            let http = json!({ "type": "http", "name": "x", "url": "http://h", "headers": [] });
+            assert!(BridgeClient::spec_from_acp(&http).is_none());
+            assert!(matches!(
+                roundtrip_step(),
+                FakeStep::Tool {
+                    ask_permission: true,
+                    ..
+                }
+            ));
+        }
+    }
+}
+// ---------------------------------------------------------------- end A2: bridge_client
 
 #[cfg(test)]
 mod tests {

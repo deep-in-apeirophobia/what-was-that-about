@@ -132,6 +132,8 @@ async fn main() -> Result<()> {
         }
         Some("agent") => agent(&args[1..]).await,
         Some("fake-acp-agent") => fake_acp_agent(&args[1..]).await,
+        // Hidden: the stdio MCP server a local agent starts for the tool bridge (acp::relay).
+        Some("tool-relay") => tool_relay(&args).await,
         #[cfg(feature = "asr")]
         Some("transcribe") => transcribe(&args).await,
         #[cfg(feature = "asr")]
@@ -191,8 +193,7 @@ async fn agent(args: &[String]) -> Result<()> {
     }
     let workdir = std::env::temp_dir().join("wwta-agent-probe");
     std::fs::create_dir_all(&workdir)?;
-    // A2 hook: with --tool-roundtrip, take `relay` from `relay_command()`.
-    let relay = (std::env::current_exe()?, vec!["tool-relay".to_string()]);
+    let relay = relay_command()?;
     let mut cfg = AgentConfig::from_settings(&settings, &effort, workdir, relay)?;
     // a probe never opens a browser
     cfg.env.push(("NO_BROWSER".into(), "1".into()));
@@ -241,11 +242,12 @@ async fn agent(args: &[String]) -> Result<()> {
             return Err(AcpError::Protocol("the agent's reply was empty".into()));
         }
         if tool_roundtrip {
-            // A2 hook: `tool_roundtrip(&client).await?` (one tool call through the bridge
-            // and the relay process) replaces this error.
-            return Err(AcpError::Protocol(
-                "--tool-roundtrip is not available in this build".into(),
-            ));
+            tool_roundtrip_probe(&client)
+                .await
+                .map_err(|e| match e.downcast::<AcpError>() {
+                    Ok(a) => a,
+                    Err(e) => AcpError::Protocol(e.to_string()),
+                })?;
         }
         Ok(())
     }
@@ -278,6 +280,40 @@ async fn fake_acp_agent(args: &[String]) -> Result<()> {
         .await?;
     // don't wait for the stdin reader thread
     std::process::exit(0)
+}
+
+/// `wwta tool-relay <port>`, token in `WWTA_RELAY_TOKEN`: pipe stdin/stdout to the tool
+/// bridge on 127.0.0.1:<port>.
+async fn tool_relay(args: &[String]) -> Result<()> {
+    let Some(port) = args.get(1).and_then(|p| p.parse::<u16>().ok()) else {
+        usage()
+    };
+    let token = std::env::var(wwta_core::acp::relay::TOKEN_ENV).unwrap_or_default();
+    tokio::task::spawn_blocking(move || wwta_core::acp::relay::run_relay(port, &token))
+        .await?
+        .context("tool relay")
+}
+
+/// How an agent started by `agent probe` reaches the tool bridge: this binary's
+/// `tool-relay` subcommand (the app uses its own `--wwta-tool-relay` flag instead). Goes in
+/// `AgentConfig::relay`.
+fn relay_command() -> Result<(PathBuf, Vec<String>)> {
+    Ok((std::env::current_exe()?, vec!["tool-relay".into()]))
+}
+
+/// `agent probe … --tool-roundtrip`: one tool-using turn through the bridge and the real
+/// relay process. Fails when the agent never calls the tool.
+async fn tool_roundtrip_probe(client: &wwta_core::acp::AgentClient) -> Result<()> {
+    let t = std::time::Instant::now();
+    let probe = wwta_core::acp::turn::probe_tools(client).await?;
+    println!(
+        "tool roundtrip: ok · {} call(s) · answer {} the tool's word · {} permission request(s) refused · {} ms",
+        probe.calls,
+        if probe.echoed { "repeats" } else { "doesn't repeat" },
+        probe.rejected_permissions,
+        t.elapsed().as_millis()
+    );
+    Ok(())
 }
 
 fn info() -> Result<()> {

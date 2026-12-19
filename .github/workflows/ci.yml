@@ -175,11 +175,11 @@ jobs:
           cli=target/release/wwta
           [ -f target/release/wwta.exe ] && cli=target/release/wwta.exe
           "$cli" agent detect
-          "$cli" agent probe --command "$cli" --arg fake-acp-agent | tee probe.txt
+          "$cli" agent probe --command "$cli" --arg fake-acp-agent --tool-roundtrip | tee probe.txt
           grep -q "reply in .* ms: ready" probe.txt
           if [ "$RUNNER_OS" = Windows ]; then
             printf '@echo off\r\n"%s" fake-acp-agent %%*\r\n' "$(cygpath -w "$PWD/$cli")" > fake-agent.cmd
-            "$cli" agent probe --command "$(cygpath -w "$PWD/fake-agent.cmd")" | tee probe.txt
+            "$cli" agent probe --command "$(cygpath -w "$PWD/fake-agent.cmd")" --tool-roundtrip | tee probe.txt
             grep -q "reply in .* ms: ready" probe.txt
             sleep 1
             if tasklist //FI "IMAGENAME eq wwta.exe" | grep -qi "wwta.exe"; then
