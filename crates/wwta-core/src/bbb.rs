@@ -415,8 +415,7 @@ async fn first_existing(
 fn protected(why: &str) -> anyhow::Error {
     anyhow::anyhow!(
         "the BigBlueButton server didn't share this recording (it answered with {why}). \
-         The server protects its recordings, so the download needs a session that is \
-         signed in to it (a login)"
+         It protects its recordings and only shares them with someone who is signed in"
     )
 }
 
@@ -501,8 +500,10 @@ pub async fn download_audio(
     .await
     .map_err(|e| {
         let msg = format!("{e:#}");
-        if msg.contains("login page") || msg.contains("401") || msg.contains("403") {
+        if msg.contains("login page") {
             protected("a login page")
+        } else if msg.contains(" 401") || msg.contains(" 403") {
+            protected(&msg.replace("the server answered ", "HTTP "))
         } else {
             e
         }

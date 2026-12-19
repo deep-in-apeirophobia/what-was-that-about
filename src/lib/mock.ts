@@ -1454,7 +1454,7 @@ export const handlers: Record<string, Handler> = {
     await sleep(500);
     if (/protected/i.test(url))
       throw new Error(
-        "the BigBlueButton server didn't share this recording (it answered with a login page). The server protects its recordings, so the download needs a session that is signed in to it (a login)",
+        "the BigBlueButton server didn't share this recording (it answered with a login page). It protects its recordings and only shares them with someone who is signed in",
       );
     const [rec] = (await handlers.import_files({ paths: ["/library/bbb/source.webm"] })) as Recording[];
     const s = getRec(rec.id);

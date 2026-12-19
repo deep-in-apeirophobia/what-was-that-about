@@ -90,9 +90,8 @@ Each candidate is checked with a `HEAD` request. Some servers reject `HEAD`; whe
 **Protected recordings.** BBB can be set to only serve recordings to a signed-in session
 ("protected recordings"). Such a server answers with 401 or 403, or with a login page (a
 `text/html` answer). Either one, for `metadata.xml` or for every audio candidate, stops the
-import with: "the BigBlueButton server didn't share this recording (it answered with …). The
-server protects its recordings, so the download needs a session that is signed in to it (a
-login)". The `Auth` cookies passed to `import_url` (`options.cookie`) go with **every** request:
+import with: "the BigBlueButton server didn't share this recording (it answered with …). It
+protects its recordings and only shares them with someone who is signed in". The `Auth` cookies passed to `import_url` (`options.cookie`) go with **every** request:
 metadata, probes, audio, slides and screen share.
 
 When no candidate exists and none was refused, the error says which files were looked for, and
@@ -109,7 +108,7 @@ that only recordings in BBB's "presentation" format can be imported.
 The background part (`start_download`) then:
 
 1. **Downloads the audio** with `remote::download_media`, showing "Downloading from
-   BigBlueButton… N MB". A login page at this point gets the same "protects its recordings"
+   BigBlueButton… N MB". A login page or 401/403 at this point gets the same
    message.
 2. **Imports the slides** (below), showing "Downloading slides…".
 3. **Downloads the screen share** (below), showing "Downloading the screen share… N MB".
@@ -150,7 +149,7 @@ directly:
 store's usual rules (`end_at_next_start`, `renumber`). A slide scan
 (`replace_detected_slides`) only replaces `detected` slides, so imported slides survive any
 number of rescans, and slides found in the screen share are added between them. No `slide_scans`
-row is written for an import. The Slides tab marks imported slides "From the recording".
+row is written for an import. The Slides tab marks imported slides "Imported".
 
 ### Screen shares
 

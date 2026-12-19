@@ -31,7 +31,7 @@ Paste one of these:
 - the address of the playback page, such as `https://bbb.example.org/playback/presentation/2.3/…`
 - in Moodle, the link of the recording in a BigBlueButton activity (it contains `bbb_view.php` and `href=`)
 
-The recording is named after the meeting. The app downloads the meeting's sound, then the slides: each slide appears once in the [Slides](Slides.md) tab, with every time it was shown, marked "From the recording". You don't need ffmpeg for that. If someone shared their screen, the app downloads the screen share too, and **Find slides** looks for slides in it.
+The recording is named after the meeting. The app downloads the meeting's sound, then the slides: each slide appears once in the [Slides](Slides.md) tab, with every time it was shown, marked "Imported". You don't need ffmpeg for that. If someone shared their screen, the app downloads the screen share too, and **Find slides** looks for slides in it.
 
 Some BigBlueButton servers protect their recordings, so only people who are signed in can watch them. The app can't download those from a pasted link, and it tells you so.
 
