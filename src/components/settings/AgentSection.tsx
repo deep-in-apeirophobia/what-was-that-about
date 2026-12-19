@@ -556,9 +556,10 @@ export function AgentRows({ settings, update }: { settings: Settings; update: Up
       <Row label="What this means" stacked>
         <p className="text-[12.5px] leading-relaxed text-muted">
           The agent sends transcript text, notes, your questions and any images you attach to its own provider (Anthropic, OpenAI,
-          Google…) under your account, and may keep its own history files on this computer. The app turns down its requests to read
-          files, run commands or browse. Agents are slower than OpenRouter, most of all for Fix transcript. Semantic search still needs
-          an OpenRouter key.
+          Google…) under your account, and may keep its own history files on this computer. The app turns down every request it makes
+          to run a command, change a file or browse; what an agent does without asking (Codex reads files in its read-only mode) is up
+          to its own settings. Agents are slower than OpenRouter, most of all for Fix transcript. Semantic search still needs an
+          OpenRouter key.
         </p>
       </Row>
     </>

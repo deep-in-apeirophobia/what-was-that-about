@@ -30,7 +30,8 @@ use crate::agent::{
 use crate::llm::{Msg, Usage};
 
 /// Added to the system prompt of every tool-using turn.
-pub const TOOLS_ADDENDUM: &str = "Use only the `wwta` tools. Do not read files, run commands \
+pub const TOOLS_ADDENDUM: &str =
+    "Use only the `wwta_session` tools. Do not read files, run commands \
 or browse. If a tool is refused, continue without it.";
 
 /// Time limits of one prompt (design section 4.7).
@@ -131,9 +132,13 @@ struct CallIdentity {
     name: Option<String>,
     title: String,
     raw_input: Option<Value>,
+    kind: Option<String>,
+    mcp: Option<(String, String)>,
 }
 
-/// Why waiting for the next session event stopped.
+/// Why waiting for the next session event stopped. Short-lived, one at a time: its size
+/// doesn't matter.
+#[allow(clippy::large_enum_variant)]
 enum Waited {
     Event(Result<SessionEvent, AcpError>),
     /// A tool call from the bridge was run.
@@ -319,6 +324,8 @@ impl Turn {
                     name,
                     title,
                     raw_input,
+                    kind,
+                    mcp,
                 } => {
                     if !id.is_empty() {
                         self.calls_seen.insert(
@@ -327,6 +334,8 @@ impl Turn {
                                 name,
                                 title,
                                 raw_input,
+                                kind,
+                                mcp,
                             },
                         );
                     }
@@ -338,6 +347,8 @@ impl Turn {
                     tool_name,
                     title,
                     raw_input,
+                    kind,
+                    mcp,
                 } => {
                     // what the request leaves out comes from the call it is about
                     let seen = tool_call_id.and_then(|id| self.calls_seen.get(&id));
@@ -347,10 +358,16 @@ impl Turn {
                         _ => title,
                     };
                     let raw_input = raw_input.or_else(|| seen.and_then(|s| s.raw_input.clone()));
-                    let allow = is_our_tool(
-                        tool_name.as_deref(),
-                        &title,
-                        raw_input.as_ref(),
+                    let kind = kind.or_else(|| seen.and_then(|s| s.kind.clone()));
+                    let mcp = mcp.or_else(|| seen.and_then(|s| s.mcp.clone()));
+                    let allow = is_our_call(
+                        &Call {
+                            name: tool_name.as_deref(),
+                            title: &title,
+                            raw_input: raw_input.as_ref(),
+                            kind: kind.as_deref(),
+                            mcp: mcp.as_ref().map(|(s, t)| (s.as_str(), t.as_str())),
+                        },
                         &self.names,
                     );
                     if !allow {
@@ -459,7 +476,7 @@ where
         None,
         vec![],
         Msg::user(format!(
-            "Call the `{PROBE_TOOL}` tool of the `wwta` server once, with any text. Then reply \
+            "Call the `{PROBE_TOOL}` tool of the `{SERVER_NAME}` server once, with any text. Then reply \
              with only the word it returned."
         )),
     );
@@ -497,55 +514,91 @@ fn prompt_messages(ctx: &Context) -> Vec<Msg> {
     messages
 }
 
-/// The permission policy (design section 4.4): does this permission request run one of
-/// this run's own tools on our bridge? Only those are allowed (once); everything else is
-/// rejected.
-///
-/// When the agent names the tool, only the name counts: a title is often built from the
-/// tool's input (a shell command, say), so it could be made to look like ours. Recognised:
-/// - `mcp__wwta__<tool>` (Claude);
-/// - `<tool>` exactly, `wwta<sep><tool>` with an optional leading label (`Tool: wwta/search`),
-///   or `<tool> (wwta MCP Server)` (Gemini);
-/// - with neither name nor a matching title, a raw input that is exactly an MCP invocation
-///   of server `wwta`: `{server, tool, arguments}` (as Codex reports MCP calls).
-///
-/// A raw input that names another MCP server is refused whatever the name or title says: a
-/// tool of the user's own servers may be called `search` too.
+/// What a permission request (or the `tool_call` it refers to) says about the call.
+pub(crate) struct Call<'a> {
+    pub name: Option<&'a str>,
+    pub title: &'a str,
+    pub raw_input: Option<&'a Value>,
+    pub kind: Option<&'a str>,
+    /// (server, tool) from the agent's `_meta`.
+    pub mcp: Option<(&'a str, &'a str)>,
+}
+
+/// [`is_our_call`] with only a name, a title and a raw input.
+#[cfg(test)]
 pub(crate) fn is_our_tool(
     tool_name: Option<&str>,
     title: &str,
     raw_input: Option<&Value>,
     names: &[String],
 ) -> bool {
-    if raw_input
+    let call = Call {
+        name: tool_name,
+        title,
+        raw_input,
+        kind: None,
+        mcp: None,
+    };
+    is_our_call(&call, names)
+}
+
+/// The permission policy (design section 4.4): does this permission request run one of
+/// this run's own tools on our bridge (server [`SERVER_NAME`])? Only those are allowed
+/// (once); everything else is rejected. In every rule below `<tool>` must be one of `names`.
+///
+/// - Kind `execute` (a shell command) is never ours.
+/// - An MCP server and tool the agent states in `_meta` (Gemini CLI) decide alone.
+/// - A raw input that names another MCP server is refused: a tool of the user's own servers
+///   may be called `search` too.
+/// - A reported tool name counts alone (titles are often built from the tool's input, a
+///   shell command say, so they could be made to look like ours): `mcp__wwta_session__<tool>`
+///   (Claude), `<tool>`, or the qualified forms below.
+/// - Without a name, the title counts only in a form that names our server:
+///   `wwta_session<sep><tool>` with an optional short label (`Tool: wwta_session/search`) or
+///   `<tool> (wwta_session MCP Server)`; never a bare `<tool>`.
+/// - With neither, a raw input that is exactly an MCP invocation of our server:
+///   `{server, tool, arguments}` (as Codex reports MCP calls).
+pub(crate) fn is_our_call(call: &Call<'_>, names: &[String]) -> bool {
+    let ours = |n: &str| names.iter().any(|x| x == n);
+    if call.kind.is_some_and(|k| k.eq_ignore_ascii_case("execute")) {
+        return false;
+    }
+    if let Some((server, tool)) = call.mcp {
+        return server == SERVER_NAME && ours(tool);
+    }
+    if call
+        .raw_input
         .and_then(server_of)
         .is_some_and(|s| s != SERVER_NAME)
     {
         return false;
     }
-    if let Some(name) = tool_name.map(str::trim).filter(|n| !n.is_empty()) {
-        return names_our_tool(name, names);
+    if let Some(name) = call.name.map(str::trim).filter(|n| !n.is_empty()) {
+        return ours(name) || qualified_tool(name).is_some_and(ours);
     }
-    names_our_tool(title.trim(), names) || raw_input.is_some_and(|v| invokes_our_tool(v, names))
+    qualified_tool(call.title.trim()).is_some_and(ours)
+        || call.raw_input.is_some_and(|v| invokes_our_tool(v, names))
 }
 
-fn names_our_tool(s: &str, names: &[String]) -> bool {
+/// The tool in a string that names our server with it (see [`is_our_call`]).
+fn qualified_tool(s: &str) -> Option<&str> {
     static QUALIFIED: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"(?i)^(?:[a-z][a-z ]{0,20}:\s*)?(?:mcp__wwta__|wwta(?:__|[./:_-])\s*)([a-z0-9_-]+)$",
-        )
+        let server = regex::escape(SERVER_NAME);
+        Regex::new(&format!(
+            r"(?i)^(?:[a-z][a-z ]{{0,20}}:\s*)?(?:mcp__{server}__|{server}(?:__|[./:_-])\s*)([a-z0-9_-]+)$"
+        ))
         .unwrap()
     });
-    static GEMINI: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)^([a-z0-9_-]+)\s*\(wwta(?: mcp server)?\)$").unwrap());
-    let ours = |n: &str| names.iter().any(|x| x == n);
-    if let Some(rest) = s.strip_prefix("mcp__wwta__") {
-        return ours(rest);
-    }
-    ours(s)
-        || [&*QUALIFIED, &*GEMINI]
-            .iter()
-            .any(|re| re.captures(s).is_some_and(|c| ours(&c[1])))
+    static GEMINI: LazyLock<Regex> = LazyLock::new(|| {
+        let server = regex::escape(SERVER_NAME);
+        Regex::new(&format!(
+            r"(?i)^([a-z0-9_-]+)\s*\({server}(?: mcp server)?\)$"
+        ))
+        .unwrap()
+    });
+    [&*QUALIFIED, &*GEMINI]
+        .iter()
+        .find_map(|re| re.captures(s).and_then(|c| c.get(1)).map(|m| m.as_str()))
 }
 
 /// The MCP server a raw input names, if any.
@@ -606,14 +659,13 @@ mod tests {
     fn our_tools_are_recognised_by_name() {
         let n = names();
         let ours = |name: Option<&str>, title: &str| is_our_tool(name, title, None, &n);
-        assert!(ours(Some("mcp__wwta__search"), "whatever"));
+        assert!(ours(Some("mcp__wwta_session__search"), "whatever"));
         assert!(ours(Some("search"), ""));
-        assert!(ours(Some("wwta.search"), ""));
-        assert!(ours(None, "mcp__wwta__read_transcript"));
-        assert!(ours(None, "Tool: wwta/search"));
-        assert!(ours(None, "wwta: write_draft"));
-        assert!(ours(None, "search (wwta MCP Server)"));
-        assert!(ours(None, "search"));
+        assert!(ours(Some("wwta_session.search"), ""));
+        assert!(ours(None, "mcp__wwta_session__read_transcript"));
+        assert!(ours(None, "Tool: wwta_session/search"));
+        assert!(ours(None, "wwta_session: write_draft"));
+        assert!(ours(None, "search (wwta_session MCP Server)"));
     }
 
     #[test]
@@ -621,21 +673,59 @@ mod tests {
         let n = names();
         let ours = |name: Option<&str>, title: &str| is_our_tool(name, title, None, &n);
         // a named built-in is refused whatever its title says
-        assert!(!ours(Some("Bash"), "mcp__wwta__search"));
+        assert!(!ours(Some("Bash"), "mcp__wwta_session__search"));
         assert!(!ours(Some("Bash"), "search"));
         assert!(!ours(Some("mcp__other__search"), ""));
         assert!(!ours(Some("google_web_search"), ""));
         assert!(!ours(Some("WebSearch"), ""));
+        // a user's own server called plain `wwta` (the app's public MCP server) is not ours
+        assert!(!ours(Some("mcp__wwta__search"), ""));
+        assert!(!ours(None, "search (wwta MCP Server)"));
+        // a bare title may be a shell command (Gemini CLI sends commands as titles)
+        assert!(!ours(None, "search"));
+        assert!(!ours(None, "search(query: \"x\")"));
         // titles built from a command
         assert!(!ours(None, "Run whoami"));
-        assert!(!ours(None, "echo wwta.search"));
+        assert!(!ours(None, "echo wwta_session.search"));
         assert!(!ours(None, "web_search"));
-        assert!(!ours(None, "x; Tool: wwta/search"));
-        assert!(!ours(None, "search (wwta; rm -rf ~)"));
+        assert!(!ours(None, "x; Tool: wwta_session/search"));
+        assert!(!ours(None, "search (wwta_session; rm -rf ~)"));
         assert!(!ours(None, "Tool: other/search"));
-        assert!(!ours(None, "wwta.delete_everything"));
-        assert!(!ours(Some("mcp__wwta__delete_everything"), ""));
+        assert!(!ours(None, "wwta_session.delete_everything"));
+        assert!(!ours(Some("mcp__wwta_session__delete_everything"), ""));
         assert!(!ours(None, ""));
+    }
+
+    #[test]
+    fn kind_and_meta_decide_first() {
+        let n = names();
+        let call = |name, title, kind, mcp| Call {
+            name,
+            title,
+            raw_input: None,
+            kind,
+            mcp,
+        };
+        // a shell command never passes, whatever it is called
+        assert!(!is_our_call(
+            &call(Some("search"), "search", Some("execute"), None),
+            &n
+        ));
+        // Gemini CLI: the title is built from the input, the identity is in _meta
+        let ours = Some((SERVER_NAME, "write_draft"));
+        assert!(is_our_call(
+            &call(None, "write_draft(html: …)", Some("other"), ours),
+            &n
+        ));
+        let theirs = Some(("my-notes", "search"));
+        assert!(!is_our_call(
+            &call(Some("search"), "search", None, theirs),
+            &n
+        ));
+        let unknown = Some((SERVER_NAME, "rm"));
+        assert!(!is_our_call(&call(None, "rm", None, unknown), &n));
+        // the prompt names the server the bridge really has
+        assert!(TOOLS_ADDENDUM.contains(&format!("`{SERVER_NAME}`")));
     }
 
     #[test]
@@ -643,18 +733,21 @@ mod tests {
         let n = names();
         let raw = |v: Value| is_our_tool(None, "Approve?", Some(&v), &n);
         assert!(raw(
-            json!({ "server": "wwta", "tool": "search", "arguments": { "query": "x" } })
+            json!({ "server": SERVER_NAME, "tool": "search", "arguments": { "query": "x" } })
         ));
         assert!(!raw(
             json!({ "server": "other", "tool": "search", "arguments": {} })
         ));
-        assert!(!raw(json!({ "server": "wwta", "tool": "rm" })));
         assert!(!raw(
-            json!({ "server": "wwta", "tool": "search", "command": "rm -rf ~" })
+            json!({ "server": "wwta", "tool": "search", "arguments": {} })
+        ));
+        assert!(!raw(json!({ "server": SERVER_NAME, "tool": "rm" })));
+        assert!(!raw(
+            json!({ "server": SERVER_NAME, "tool": "search", "command": "rm -rf ~" })
         ));
         assert!(!raw(json!({ "command": "whoami" })));
         // a named tool never falls back to its input
-        let v = json!({ "server": "wwta", "tool": "search" });
+        let v = json!({ "server": SERVER_NAME, "tool": "search" });
         assert!(!is_our_tool(Some("Bash"), "", Some(&v), &n));
         // a tool of another server with one of our names is not ours
         let v = json!({ "serverName": "my-notes", "tool": "search", "arguments": {} });
@@ -719,12 +812,14 @@ mod tests {
                                 args,
                                 ask_permission,
                             } => {
-                                let full = format!("mcp__wwta__{name}");
+                                let full = format!("mcp__{SERVER_NAME}__{name}");
                                 let _ = ev_tx.send(SessionEvent::ToolCall {
                                     id: id.clone(),
                                     name: Some(full),
                                     title: name.clone(),
                                     raw_input: Some(args.clone()),
+                                    kind: Some("other".into()),
+                                    mcp: None,
                                 });
                                 if ask_permission {
                                     // as Codex asks: only the id of the call reported above
@@ -734,6 +829,8 @@ mod tests {
                                         tool_name: None,
                                         title: String::new(),
                                         raw_input: None,
+                                        kind: None,
+                                        mcp: None,
                                     });
                                     if !permit_rx.recv().await.unwrap_or(false) {
                                         continue;
@@ -758,6 +855,8 @@ mod tests {
                                     tool_name: Some("Bash".into()),
                                     raw_input: Some(json!({ "command": title })),
                                     title,
+                                    kind: Some("execute".into()),
+                                    mcp: None,
                                 });
                                 let _ = permit_rx.recv().await;
                             }
@@ -933,7 +1032,7 @@ mod tests {
         assert!(system.contains("They talked about the budget."));
         assert!(system.ends_with(TOOLS_ADDENDUM));
         assert_eq!(req.mcp_servers.len(), 1);
-        assert_eq!(req.mcp_servers[0].name, "wwta");
+        assert_eq!(req.mcp_servers[0].name, SERVER_NAME);
         assert!(prompt_text(&log.prompts[0]).contains("budget?"));
     }
 

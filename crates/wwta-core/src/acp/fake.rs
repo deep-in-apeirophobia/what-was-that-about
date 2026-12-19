@@ -519,7 +519,7 @@ impl Fake {
                     ask_permission,
                 } => {
                     let call_id = format!("tool-{n}-{i}");
-                    let full = format!("mcp__wwta__{name}");
+                    let full = format!("mcp__{}__{name}", super::bridge::SERVER_NAME);
                     self.update(
                         &sid,
                         json!({ "sessionUpdate": "tool_call", "toolCallId": call_id, "title": name,

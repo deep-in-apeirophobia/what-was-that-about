@@ -25,7 +25,7 @@ The app talks to agents with the [Agent Client Protocol](https://agentclientprot
 | Antigravity (experimental) | `antigravity acp --process-per-session` | Install Antigravity and make sure `antigravity` is on your `PATH` | Open Antigravity and sign in |
 | Custom | The program and arguments you enter | Any agent with an ACP mode, for example OpenCode (`opencode` with `acp`), Goose (`goose` with `acp`) or GitHub Copilot CLI (`npx` with `@github/copilot --acp`) | As that agent requires |
 
-The app looks for these programs on your `PATH` and in the usual install folders (npm's global folder, `~/.local/bin`, Volta, Homebrew and so on). If yours is somewhere else, add that folder to your `PATH`, or choose **Custom** and enter its full path. A Custom agent doesn't get the extra settings the app gives a known one: for Codex, add `INITIAL_AGENT_MODE=read-only` under **Environment variables**. The app still refuses the agent's requests to touch files or run commands.
+The app looks for these programs on your `PATH` and in the usual install folders (npm's global folder, `~/.local/bin`, Volta, Homebrew and so on). If yours is somewhere else, add that folder to your `PATH`, or choose **Custom** and enter its full path. A Custom agent doesn't get the extra settings the app gives a known one: for Codex, add `INITIAL_AGENT_MODE=read-only` under **Environment variables**. The app still refuses the agent's requests to run commands or change files.
 
 ### Run with npx
 
@@ -47,7 +47,7 @@ For Claude Code and Codex, if the adapter isn't installed but `npx` (part of Nod
 
 The same as OpenRouter would: the transcript text a feature needs, your notes and chat, and images you attach (audio only if the agent accepts it). The agent sends it to its own provider, such as Anthropic, OpenAI or Google, under your account, and may keep its own history of these sessions on this computer. It also loads its own configuration, such as your `CLAUDE.md` and its MCP servers, which can change its answers.
 
-The app refuses the agent's requests to read or write files, run commands or browse. It gives the agent only its own search and read tools for the recording or library you asked about. [Privacy](Privacy.md#what-a-local-agent-gets) has the full list.
+The app refuses the agent's requests to run commands, change files or browse, and gives it only its own search and read tools for the recording or library you asked about. It can't stop what an agent does without asking: Codex, for example, may read files in its read-only mode. [Privacy](Privacy.md#what-a-local-agent-gets) has the full list.
 
 ## When something goes wrong
 

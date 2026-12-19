@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { ArrowRight, AudioLines, Bot, CheckCircle2, Cpu, Download, Gpu, KeyRound, RefreshCw, Sparkles } from "lucide-react";
-import type { AgentSettings, PresetStatus } from "../lib/types";
+import type { AgentSettings, PresetStatus, Settings } from "../lib/types";
 import type { RankedModel } from "../lib/modelRanking";
 import { rankModels, supports } from "../lib/modelRanking";
 import { languageName } from "../lib/languages";
@@ -312,7 +312,22 @@ function AgentChoice({ onNext }: { onNext: () => void }) {
     model: current === settings?.agent.preset ? (settings?.agent.model ?? "") : "",
   };
   const saveAgent = () => patch({ aiProvider: "agent", agent });
-  const { probe, testing, signingIn, test, signIn } = useAgentProbe(agent, saveAgent);
+  // Signing in acts on the saved agent, so it saves the choice first. Until Use is pressed
+  // that is only for the sign-in: leaving this step any other way puts the earlier provider
+  // and agent back.
+  const before = useRef<{ aiProvider: Settings["aiProvider"]; agent: AgentSettings } | null>(null);
+  const saveForSignIn = () => {
+    const s = useSettings.getState().settings;
+    if (!before.current && s) before.current = { aiProvider: s.aiProvider, agent: s.agent };
+    return saveAgent();
+  };
+  useEffect(
+    () => () => {
+      if (before.current) void useSettings.getState().patch(before.current);
+    },
+    [],
+  );
+  const { probe, testing, signingIn, test, signIn } = useAgentProbe(agent, saveForSignIn);
   const [saving, setSaving] = useState(false);
 
   const use = async () => {
@@ -320,6 +335,7 @@ function AgentChoice({ onNext }: { onNext: () => void }) {
     const ok = await saveAgent();
     setSaving(false);
     if (ok) {
+      before.current = null;
       toast.success(`AI features will use ${status?.name ?? "the agent"}`);
       onNext();
     }

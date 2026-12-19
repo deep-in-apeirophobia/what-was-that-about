@@ -144,19 +144,33 @@ impl AppState {
     /// The agent for the saved settings. Clones share one agent process; a config that
     /// changed (agent, model, effort) gets a new client and the old one is shut down.
     pub fn agent_client(&self) -> Result<AgentClient, AcpError> {
-        let s = self.settings();
-        let cfg = self.agent_config(&s.agent, &s.llm_effort)?;
-        let (client, old) = self.agent.lock().unwrap().get(cfg);
-        if let Some(old) = old {
-            retire(old);
+        loop {
+            // Building the config can take a moment (it may search PATH): if the settings
+            // changed meanwhile (`drop_agent` ran), start over with the new ones, so a client
+            // for the replaced agent is never put back.
+            let generation = self.agent.lock().unwrap().generation;
+            let s = self.settings();
+            let cfg = self.agent_config(&s.agent, &s.llm_effort)?;
+            let mut slot = self.agent.lock().unwrap();
+            if slot.generation != generation {
+                continue;
+            }
+            let (client, old) = slot.get(cfg);
+            drop(slot);
+            if let Some(old) = old {
+                retire(old);
+            }
+            return Ok(client);
         }
-        Ok(client)
     }
 
     /// Shut the agent down after the AI provider or the agent settings changed; the next
-    /// request starts the new one.
+    /// request starts the new one. Call it after the new settings are in place.
     pub fn drop_agent(&self) {
-        if let Some(old) = self.agent.lock().unwrap().take() {
+        let mut slot = self.agent.lock().unwrap();
+        slot.generation += 1;
+        if let Some(old) = slot.take() {
+            drop(slot);
             retire(old);
         }
     }
@@ -194,24 +208,28 @@ impl AppState {
 
 /// Holds the current agent client and the config it was made with (the client knows it).
 #[derive(Default)]
-pub struct AgentSlot(Option<AgentClient>);
+pub struct AgentSlot {
+    client: Option<AgentClient>,
+    /// Counts settings changes that dropped the agent (see [`AppState::agent_client`]).
+    generation: u64,
+}
 
 impl AgentSlot {
     /// The client for `cfg`: the current one when its config is equal, else a new one; the
     /// replaced client is returned to be shut down.
     pub fn get(&mut self, cfg: AgentConfig) -> (AgentClient, Option<AgentClient>) {
-        match &self.0 {
+        match &self.client {
             Some(c) if *c.config() == cfg => (c.clone(), None),
             _ => {
                 let client = AgentClient::new(cfg);
-                let old = self.0.replace(client.clone());
+                let old = self.client.replace(client.clone());
                 (client, old)
             }
         }
     }
 
     pub fn take(&mut self) -> Option<AgentClient> {
-        self.0.take()
+        self.client.take()
     }
 }
 

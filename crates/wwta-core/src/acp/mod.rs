@@ -237,6 +237,10 @@ pub enum SessionEvent {
         title: String,
         /// The tool's input when the agent reports it (`rawInput`).
         raw_input: Option<Value>,
+        /// The ACP tool kind (`execute`, `read`, `other`, …).
+        kind: Option<String>,
+        /// MCP server and tool, when the agent says so in `_meta` (Gemini CLI does).
+        mcp: Option<(String, String)>,
     },
     ToolCallUpdate {
         id: String,
@@ -251,6 +255,8 @@ pub enum SessionEvent {
         tool_name: Option<String>,
         title: String,
         raw_input: Option<Value>,
+        kind: Option<String>,
+        mcp: Option<(String, String)>,
     },
     /// Context use (`usage_update`): tokens used and the window size.
     Usage {
@@ -292,14 +298,18 @@ impl From<wire::StopReason> for StopReason {
 pub use presets::PresetStatus;
 
 /// A model id as it may appear in a stored result's label and in telemetry: model ids come
-/// from the agent, so anything that could be a file path or free text (an absolute or home
-/// path, a backslash, spaces, or over 64 characters) becomes "other". Ids like `sonnet`,
-/// `gpt-5.5-codex` or `openai/gpt-6:free` pass.
+/// from the agent, so anything that could be a file path or free text (an absolute, drive or
+/// home path, a backslash, more than two `/`, spaces, or over 64 characters) becomes "other".
+/// Ids like `sonnet`, `gpt-5.5-codex/high` or `openai/gpt-6:free` pass.
 pub fn safe_model_id(model: &str) -> &str {
+    let b = model.as_bytes();
+    let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
     let ok = !model.is_empty()
         && model.len() <= 64
+        && !drive
         && !model.starts_with(['/', '.', '~'])
         && !model.contains("//")
+        && model.matches('/').count() <= 2
         && model
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "._:@/+-".contains(c));
@@ -355,7 +365,7 @@ mod tests {
     fn model_ids_that_could_be_paths_are_not_passed_on() {
         for ok in [
             "sonnet",
-            "gpt-5.5-codex",
+            "gpt-5.5-codex/high",
             "openai/gpt-6:free",
             "claude-opus-5@2026",
         ] {
@@ -364,6 +374,9 @@ mod tests {
         for bad in [
             r"C:\Users\Alice\models\private.gguf",
             "/home/alice/model.gguf",
+            "C:/Users/Alice/models/private.gguf",
+            "c:model.gguf",
+            "home/alice/models/x.gguf",
             "~/models/x",
             "./x",
             "my model",

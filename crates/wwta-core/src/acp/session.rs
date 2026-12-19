@@ -246,6 +246,8 @@ impl Session {
                 );
                 let call = &params["toolCall"];
                 Ok(Some(SessionEvent::Permission {
+                    kind: call["kind"].as_str().map(String::from),
+                    mcp: mcp_identity(call),
                     request: PermissionId(key),
                     tool_call_id: call["toolCallId"].as_str().map(String::from),
                     tool_name: call["name"].as_str().map(String::from),
@@ -301,6 +303,8 @@ impl Session {
                 name: str_of("name"),
                 title: str_of("title").unwrap_or_default(),
                 raw_input: u.get("rawInput").filter(|v| !v.is_null()).cloned(),
+                kind: str_of("kind"),
+                mcp: mcp_identity(u),
             }),
             "tool_call_update" => Some(SessionEvent::ToolCallUpdate {
                 id: str_of("toolCallId").unwrap_or_default(),
@@ -326,6 +330,23 @@ impl Session {
             _ => None,
         }
     }
+}
+
+/// The MCP server and tool a tool call names in its `_meta`, under any vendor key: Gemini CLI
+/// sends `_meta["gemini-cli"].mcp = {serverName, toolName}` and a title built from the input.
+fn mcp_identity(call: &Value) -> Option<(String, String)> {
+    let str_at = |o: &Value, keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| o.get(*k).and_then(Value::as_str))
+            .map(String::from)
+    };
+    call.get("_meta")?.as_object()?.values().find_map(|v| {
+        let m = v.get("mcp")?;
+        Some((
+            str_at(m, &["serverName", "server", "server_name"])?,
+            str_at(m, &["toolName", "tool", "tool_name"])?,
+        ))
+    })
 }
 
 impl Drop for Session {

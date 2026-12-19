@@ -1942,8 +1942,12 @@ pub async fn probe_agent(app: AppHandle, agent: AgentSettings) -> CmdResult<Agen
         Ok(c) => c,
         Err(e) => return Ok(AgentProbe::failed(&e, None)),
     };
-    // a test never opens a browser to sign in
-    cfg.env.push(("NO_BROWSER".into(), "1".into()));
+    // Gemini CLI opens a browser to sign in on its own when it isn't; a test mustn't. Not for
+    // the others: Codex's adapter, for one, then leaves out its ChatGPT sign-in method, which
+    // the Sign in button needs.
+    if cfg.preset == "gemini" {
+        cfg.env.push(("NO_BROWSER".into(), "1".into()));
+    }
     let client = wwta_core::acp::AgentClient::new(cfg);
     let probe = match tokio::time::timeout(PROBE_LIMIT, run_probe(&client)).await {
         Ok(p) => p,

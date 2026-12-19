@@ -123,8 +123,10 @@ installed, and `npx` was found.
 - **Environment**: the app's, plus the preset's, plus the user's `env` entries. `PATH` (unless the
   user sets it) is the agent's own folder first, so an adapter's `#!/usr/bin/env node` finds the
   Node next to it, then the app's `PATH`, the login shell's and the well-known folders.
-  `NO_BROWSER=1` is added only for **Test** (`probe_agent`) and `wwta agent probe`, so a test
-  never opens a browser.
+  `NO_BROWSER=1` is added for **Test** (`probe_agent`) of Gemini CLI, which would otherwise
+  open a browser to sign in by itself, and for every `wwta agent probe`. Not for the others in
+  Settings: Codex's adapter, for one, leaves out its ChatGPT sign-in method under it, and
+  **Sign in** needs that method.
 - **Working directory**: `<app data dir>/agent-workdir/`, created empty.
 - **stderr** goes into a 16 KB ring buffer and the log at `debug`. It is never put into an error
   shown in the UI or sent to Sentry, since it can contain paths and prompt text.
@@ -194,21 +196,27 @@ session, when the agent offers them.
 `session/request_permission` is answered without asking the user:
 
 - A request for one of the bridge's tools gets `allow_once` (never `allow_always`, so nothing
-  persists in the agent's settings). `turn::is_our_tool` decides. A request that carries only a
-  `toolCallId` (Codex asks this way) is judged by the name, title and raw input of the
-  `tool_call` the agent reported earlier with that id. A raw input that names another MCP server
-  (`server`, `serverName` or `server_name`) is refused, whatever the name says. When the agent
-  reports the tool's name, only the name counts, since a title is often built from the tool's
-  input and could be made to look like ours. A name (or, without one, the title) is ours when it
-  is, with `<tool>` always one of this run's tool names:
-  - `mcp__wwta__<tool>` (Claude's form);
-  - one of this run's tool names exactly;
-  - `wwta` plus a separator (`__`, `.`, `/`, `:`, `_` or `-`) plus one of them, optionally after a
-    short label such as `Tool: `;
-  - `<tool> (wwta)` or `<tool> (wwta MCP Server)` (Gemini's form).
-
-  With neither name nor matching title, a `rawInput` that is exactly an MCP invocation of server
-  `wwta` (`server`, `tool` and `arguments` keys and nothing else, as Codex reports them) counts.
+  persists in the agent's settings). `turn::is_our_call` decides, from what the request says
+  about the call and, for what it leaves out, from the `tool_call` the agent reported earlier
+  with the same `toolCallId` (Codex asks with only the id). The bridge's MCP server is named
+  `wwta_session`, not `wwta`, so it can't be confused with the app's public MCP server a user
+  may have configured under that name (Codex skips a client-supplied server whose name it
+  already has). In order, with `<tool>` always one of this run's tool names:
+  1. Kind `execute` (a shell command) is refused.
+  2. An MCP server and tool the agent states in `_meta` (Gemini CLI sends
+     `_meta["gemini-cli"].mcp`, and a title built from the input) decide alone: ours only for
+     server `wwta_session`.
+  3. A `rawInput` that names another MCP server (`server`, `serverName` or `server_name`) is
+     refused.
+  4. A reported tool name decides alone, since a title is often built from the tool's input and
+     could be made to look like ours. Ours: `<tool>` itself, `mcp__wwta_session__<tool>`
+     (Claude's form), or a qualified form below.
+  5. Without a name, the title counts only when it names our server: `wwta_session` plus a
+     separator (`__`, `.`, `/`, `:`, `_` or `-`) plus `<tool>`, optionally after a short label
+     such as `Tool: `, or `<tool> (wwta_session MCP Server)`. A bare `<tool>` title is not
+     enough: Gemini CLI sends a shell command as the title.
+  6. Otherwise a `rawInput` that is exactly an MCP invocation of `wwta_session` (`server`,
+     `tool` and `arguments` keys and nothing else, as Codex reports them) counts.
 - Anything else gets `reject_once`, or `outcome: cancelled` if there is no reject option. In Ask
   and Docs each rejection counts in `Stats.rejected_permissions` (sent with the `ai request`
   event) and is logged. One-shot completions refuse every request.
@@ -217,8 +225,10 @@ session, when the agent offers them.
 Hardening on top of that, per agent: for Claude, `session/new` passes
 `_meta.claudeCode.options = { tools: [], disallowedTools: ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Task", "NotebookEdit"] }`;
 for Codex, `INITIAL_AGENT_MODE=read-only`. Other agents run in their default mode, where
-edits and commands ask for permission, which the policy refuses. An agent the user configured
-to bypass permission prompts would not ask; the app never selects such a mode.
+edits and commands ask for permission, which the policy refuses. The policy can only refuse what
+the agent asks about: Codex's read-only mode reads files without asking, and an agent the user
+configured to bypass permission prompts would not ask at all (the app never selects such a
+mode). The empty working folder is not a sandbox.
 
 ## One-shot completions
 
@@ -275,13 +285,13 @@ message's `contextNote`).
    After an authenticated connection ends, the next may authenticate the same way, so an agent
    that restarts its MCP server gets the tools back. A call that arrives after the run has ended
    gets "This tool isn't available any more." Dropping the bridge stops it.
-2. `session/new` with one stdio MCP server: `{ name: "wwta", command: <the app's own executable>,
+2. `session/new` with one stdio MCP server: `{ name: "wwta_session", command: <the app's own executable>,
    args: ["--wwta-tool-relay", "<port>"], env: [WWTA_RELAY_TOKEN=<token>] }`. Every ACP agent
    must support stdio MCP servers, so this works everywhere. The executable is
    `std::env::current_exe()` (`$APPIMAGE` for an AppImage). `run()` in
    [`lib.rs`](../../src-tauri/src/lib.rs) handles the flag before anything else and calls
    `acp::relay::run_relay`, which only copies bytes between stdin/stdout and the socket.
-3. The system prompt is the usual Ask or Docs one plus: "Use only the `wwta` tools. Do not read
+3. The system prompt is the usual Ask or Docs one plus: "Use only the `wwta_session` tools. Do not read
    files, run commands or browse. If a tool is refused, continue without it."
 4. The event loop `select!`s over session events, bridge calls and the cancel flag:
    - `agent_message_chunk` → `host.on_text(delta)` (citations are rewritten in `ToolHost` as
@@ -336,7 +346,7 @@ to Sentry; other agent errors do, with this text only.
 | Command | Returns | Used by |
 |---|---|---|
 | `detect_agents` | `PresetStatus[]` | The agent cards in Settings and onboarding |
-| `probe_agent(agent)` | `AgentProbe { ok, info, errorKind, message, hint, replyMs }`; `errorKind` is `missing`, `auth`, `crashed`, `timeout` or `other`; `message` is the error text and `hint` the install or sign-in text | **Test**: start, handshake, the prompt "Reply with the single word: ready" (an empty reply fails as `other`), with the settings being edited (not necessarily saved), in a process of its own with `NO_BROWSER=1`, 5 minutes at most |
+| `probe_agent(agent)` | `AgentProbe { ok, info, errorKind, message, hint, replyMs }`; `errorKind` is `missing`, `auth`, `crashed`, `timeout` or `other`; `message` is the error text and `hint` the install or sign-in text | **Test**: start, handshake, the prompt "Reply with the single word: ready" (an empty reply fails as `other`), with the settings being edited (not necessarily saved), in a process of its own (with `NO_BROWSER=1` for Gemini CLI), 5 minutes at most |
 | `authenticate_agent(methodId)` | nothing | **Sign in** for `authMethods` the agent runs itself (`terminal: false`, such as Codex's ChatGPT login), on the saved agent |
 
 The UI is [`src/components/settings/AgentSection.tsx`](../../src/components/settings/AgentSection.tsx)

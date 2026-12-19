@@ -31,8 +31,11 @@ use super::relay::TOKEN_ENV;
 use super::McpServerSpec;
 use crate::llm::ToolCall;
 
-/// Name of the bridge's MCP server; Claude shows its tools as `mcp__wwta__<tool>`.
-pub const SERVER_NAME: &str = "wwta";
+/// Name of the bridge's MCP server; Claude shows its tools as `mcp__wwta_session__<tool>`.
+/// Not plain `wwta`: a user may have the app's own public MCP server configured under that
+/// name in their agent, and an agent such as Codex skips a client-supplied server whose name
+/// it already has (its tools would then be taken for ours).
+pub const SERVER_NAME: &str = "wwta_session";
 
 /// How long a new connection has to send its token line.
 const TOKEN_WAIT: Duration = Duration::from_secs(5);
@@ -329,7 +332,7 @@ mod tests {
             .await
             .unwrap();
         let spec = bridge.server_spec();
-        assert_eq!(spec.name, "wwta");
+        assert_eq!(spec.name, SERVER_NAME);
         assert_eq!(spec.command, PathBuf::from("/app/wwta"));
         assert_eq!(spec.args[0], "--wwta-tool-relay");
         assert!(port_of(&spec) > 0);
