@@ -106,10 +106,12 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
 
 ## Features
 
-- Import audio or video by drag and drop (mp3, m4a/aac, wav, flac, ogg/vorbis, opus, webm, mp4,
-  mkv, flv…), or from a link: a media file, an Adobe Connect or a BigBlueButton recording.
-  A whole Moodle course's recordings can be imported at once (see below). Formats the native
-  decoder can't read (such as Opus) are decoded through the web view.
+- Import audio or video by drag and drop (mp3, m4a/aac, wav, flac, ogg (Vorbis or Opus), opus,
+  webm, mp4, mkv, flv…), or from a link: a media file, an Adobe Connect or a BigBlueButton
+  recording. A whole Moodle course's recordings can be imported at once (see below).
+  Everything here, Opus included, is decoded natively and streamed, so long lectures don't need
+  much memory. Rarer formats the native decoder can't read (wma, amr, 3gp) are decoded through
+  the web view.
 - Recordings behind a login: **Sign in to a site…** opens a small browser window. Sign in to
   your portal, open the lecture's page, and the window lists the recordings on it (videos,
   audio, media links, Adobe Connect and BigBlueButton links) for import with that window's

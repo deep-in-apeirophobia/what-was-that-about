@@ -117,11 +117,13 @@ The background part (`start_download`) then:
 Steps 2 and 3 are extras: if they fail, the warning goes to the log and the audio is still
 imported.
 
-**Decoding.** The audio is usually Opus in WebM. The app's own decoder (Symphonia) has no Opus
-decoder, so these recordings take the web view path: the recording gets the status
-`needsDecode`, the web view decodes the audio and sends the samples back
-([How audio decoding works](How-audio-decoding-works.md)). MP4 (AAC) and Ogg Vorbis audio decode
-natively.
+**Decoding.** The audio is usually Opus in WebM (`webcams.webm`, next to a VP8 or VP9 webcam
+track) or Opus in Ogg (`audio.ogg`, `audio.opus`). It decodes natively: Symphonia demuxes the
+file, `wwta_core::opus` decodes the Opus packets with `oxideav-opus`, and the video track is
+skipped. A recording whose audio starts after the webcam video, or that has holes where
+everyone was muted, keeps those stretches as silence, so the transcript stays in step with
+playback ([How audio decoding works](How-audio-decoding-works.md#opus)). MP4 (AAC) and Ogg
+Vorbis audio decode natively too.
 
 ## Slides
 

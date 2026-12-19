@@ -3815,6 +3815,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideav-opus"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49f47a4fd5c623371914484eea0dae34dd88c188721a42aea17f1cb201d66d1d"
+
+[[package]]
 name = "oxideav-speex"
 version = "0.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7513,6 +7519,7 @@ dependencies = [
  "log",
  "memmap2",
  "nellymoser-rs",
+ "oxideav-opus",
  "oxideav-speex",
  "png",
  "quick-xml",
