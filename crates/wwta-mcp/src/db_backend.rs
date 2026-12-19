@@ -693,7 +693,7 @@ impl Backend for DbBackend {
     async fn import_files(&self, _paths: Vec<String>) -> BResult<Vec<RecordingOut>> {
         Err(McpFail::NeedsApp("import recordings"))
     }
-    async fn import_link(&self, _url: String) -> BResult<RecordingOut> {
+    async fn import_url(&self, _url: String, _title: Option<String>) -> BResult<RecordingOut> {
         Err(McpFail::NeedsApp("import recordings"))
     }
     async fn transcribe(

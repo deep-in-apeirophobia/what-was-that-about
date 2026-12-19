@@ -56,16 +56,20 @@ impl<B: Backend> WwtaServer<B> {
         })
     }
 
-    /// Imports an Adobe Connect recording from its link. The app downloads it from the
-    /// user's Adobe Connect server, as when the user pastes the link in the app.
+    /// Imports a recording from a link: a direct link to an audio or video file, or a
+    /// BigBlueButton or Adobe Connect recording link (with its session, if the server needs
+    /// one). The app downloads it from that server, as when the user pastes the link in the
+    /// app, then transcribes it; follow with `wait_for_job` (kind "import", then
+    /// "transcription"). Links that need the user to sign in first don't work here: the user
+    /// imports those in the app.
     #[tool(annotations(
-        title = "Import an Adobe Connect link",
+        title = "Import from a link",
         read_only_hint = false,
         destructive_hint = false,
         idempotent_hint = false,
         open_world_hint = true
     ))]
-    pub async fn import_adobe_connect_link(
+    pub async fn import_url(
         &self,
         Parameters(p): Parameters<LinkIn>,
     ) -> Result<Json<RecordingOut>, McpFail> {
@@ -73,7 +77,8 @@ impl<B: Backend> WwtaServer<B> {
         if !(url.starts_with("https://") || url.starts_with("http://")) {
             return Err(McpFail::invalid("url must be an http(s) link"));
         }
-        out(self.backend.import_link(url.to_string()).await?)
+        let title = p.title.filter(|t| !t.trim().is_empty());
+        out(self.backend.import_url(url.to_string(), title).await?)
     }
 
     /// Queues a transcription of a recording (again, replacing its transcript, if it has

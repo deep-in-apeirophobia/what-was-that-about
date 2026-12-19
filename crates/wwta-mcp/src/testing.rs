@@ -28,7 +28,8 @@ use crate::backend::{Access, Backend};
 use crate::error::{BResult, McpFail};
 use crate::types::{
     AccessOut, AskIn, AskOut, DocIn, DocRef, ExportIn, ExportOut, ImageOut, JobKey, JobKind,
-    JobOut, ListRecordings, NoteIn, Page, RecordingDetailOut, RecordingOut, SearchIn,
+    JobOut, ListRecordings, MoodleCourseOut, MoodleImportOut, MoodleItemOut, MoodleRecordingsOut,
+    MoodleSectionOut, MoodleSiteOut, NoteIn, Page, RecordingDetailOut, RecordingOut, SearchIn,
     SlideExportIn, SpeakerRef, SpeakersOut, StatusOut, TaskIn,
 };
 
@@ -779,11 +780,11 @@ impl Backend for FakeBackend {
         Ok(out)
     }
 
-    async fn import_link(&self, url: String) -> BResult<RecordingOut> {
-        self.call(format!("import_link {url}"));
+    async fn import_url(&self, url: String, title: Option<String>) -> BResult<RecordingOut> {
+        self.call(format!("import_url {url}"));
         let r = rec(
-            "rec-connect",
-            "Connect meeting",
+            "rec-link",
+            title.as_deref().unwrap_or("Linked recording"),
             RecordingStatus::New,
             &now_iso(),
         );
@@ -1042,5 +1043,106 @@ impl Backend for FakeBackend {
             l.indexed.push(id.to_string());
             Ok(())
         })
+    }
+
+    // One connected site ("site-1") with one course (7) holding an importable lecture and a
+    // YouTube link that can't be imported.
+
+    async fn moodle_sites(&self) -> BResult<Vec<MoodleSiteOut>> {
+        Ok(vec![MoodleSiteOut {
+            id: "site-1".into(),
+            url: "https://moodle.example.edu".into(),
+            site_name: "Example University".into(),
+            needs_sign_in: false,
+        }])
+    }
+
+    async fn moodle_courses(&self, site_id: &str) -> BResult<Vec<MoodleCourseOut>> {
+        Self::moodle_site(site_id)?;
+        Ok(vec![MoodleCourseOut {
+            id: 7,
+            name: "Linear Algebra".into(),
+            short_name: "MATH201".into(),
+            start_date: None,
+            end_date: None,
+            last_access: Some(1_760_000_000),
+            hidden: false,
+        }])
+    }
+
+    async fn moodle_recordings(
+        &self,
+        site_id: &str,
+        course_id: i64,
+    ) -> BResult<MoodleRecordingsOut> {
+        Self::moodle_site(site_id)?;
+        if course_id != 7 {
+            return Err(McpFail::invalid(format!("no course {course_id}")));
+        }
+        let item = |id: &str, title: &str, kind: &str, importable: bool| MoodleItemOut {
+            id: id.into(),
+            activity: "Week 1".into(),
+            title: title.into(),
+            kind: kind.into(),
+            size: None,
+            date: None,
+            duration_sec: Some(3000.0),
+            importable,
+            note: (!importable).then(|| "YouTube videos can't be imported.".into()),
+            recording_id: None,
+        };
+        Ok(MoodleRecordingsOut {
+            course_id,
+            sections: vec![MoodleSectionOut {
+                number: 1,
+                name: "Week 1".into(),
+                items: vec![
+                    item("file:11:/lecture1.mp4", "Lecture 1", "file", true),
+                    item("link:12", "Intro video", "youTube", false),
+                ],
+            }],
+            notices: vec![],
+        })
+    }
+
+    async fn moodle_import(
+        &self,
+        site_id: &str,
+        course_id: i64,
+        item_ids: Vec<String>,
+    ) -> BResult<Vec<MoodleImportOut>> {
+        Self::moodle_site(site_id)?;
+        let mut out = vec![];
+        for (i, item) in item_ids.into_iter().enumerate() {
+            self.call(format!("moodle_import {course_id} {item}"));
+            if item != "file:11:/lecture1.mp4" {
+                out.push(MoodleImportOut {
+                    item_id: item,
+                    recording: None,
+                    error: Some("This item can't be imported.".into()),
+                });
+                continue;
+            }
+            let id = format!("rec-moodle-{i}");
+            let r = rec(&id, "Lecture 1", RecordingStatus::Transcribing, &now_iso());
+            self.with(|l| l.db.insert_recording(&r))?;
+            self.start_job(JobKind::Import, &id);
+            out.push(MoodleImportOut {
+                item_id: item,
+                recording: Some(RecordingOut::from(&r)),
+                error: None,
+            });
+        }
+        Ok(out)
+    }
+}
+
+impl FakeBackend {
+    fn moodle_site(site_id: &str) -> BResult<()> {
+        if site_id == "site-1" {
+            Ok(())
+        } else {
+            Err(McpFail::invalid(format!("no Moodle site {site_id}")))
+        }
     }
 }

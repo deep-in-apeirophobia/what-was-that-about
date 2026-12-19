@@ -18,7 +18,9 @@ use wwta_core::types::{
 };
 
 use crate::types::{
-    DocRef, ExportOut, JobOut, Page, RecordingDetailOut, RecordingOut, SpeakersOut, StatusOut,
+    DocRef, ExportOut, JobOut, MoodleCourseOut, MoodleImportOut, MoodleItemOut,
+    MoodleRecordingsOut, MoodleSiteOut, Page, RecordingDetailOut, RecordingOut, SpeakersOut,
+    StatusOut,
 };
 
 /// A tool's result: `value` as `structuredContent`, `text` as the one text block.
@@ -393,6 +395,26 @@ impl From<&Doc> for DocCreated {
 #[serde(rename_all = "camelCase")]
 pub struct Indexed {
     pub indexed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodleSites {
+    pub sites: Vec<MoodleSiteOut>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodleCourses {
+    /// Most recently opened first; hidden courses last.
+    pub courses: Vec<MoodleCourseOut>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodleImported {
+    /// One per requested item, in order.
+    pub results: Vec<MoodleImportOut>,
 }
 
 // ---- renderings
@@ -929,5 +951,80 @@ impl Render for wwta_core::types::Segment {
             fmt_time(self.start),
             self.text.trim()
         )
+    }
+}
+
+impl Render for MoodleSites {
+    fn render(&self) -> String {
+        lines(
+            &self.sites,
+            "No Moodle sites are connected. The user connects one in the app (Moodle course…).",
+            |m| {
+                let mut s = format!("{} · {} · {}", m.id, m.site_name, m.url);
+                if m.needs_sign_in {
+                    s.push_str(" · needs sign-in in the app");
+                }
+                s
+            },
+        )
+    }
+}
+
+impl Render for MoodleCourses {
+    fn render(&self) -> String {
+        lines(&self.courses, "No courses.", |c| {
+            let mut s = format!("{} · {} ({})", c.id, c.name, c.short_name);
+            if c.hidden {
+                s.push_str(" · hidden");
+            }
+            s
+        })
+    }
+}
+
+fn moodle_item_line(i: &MoodleItemOut) -> String {
+    let mut s = format!("  {} · {} · {}", i.id, i.title, i.kind);
+    if i.duration_sec.is_some() {
+        let _ = write!(s, " · {}", duration(i.duration_sec));
+    }
+    if let Some(r) = &i.recording_id {
+        let _ = write!(s, " · imported as {r}");
+    } else if !i.importable {
+        s.push_str(" · can't be imported");
+    }
+    if let Some(n) = &i.note {
+        let _ = write!(s, " ({n})");
+    }
+    s
+}
+
+impl Render for MoodleRecordingsOut {
+    fn render(&self) -> String {
+        if self.sections.is_empty() && self.notices.is_empty() {
+            return "No recordings in this course.".into();
+        }
+        let mut s = String::new();
+        for sec in &self.sections {
+            let _ = writeln!(s, "{}", sec.name);
+            for i in &sec.items {
+                let _ = writeln!(s, "{}", moodle_item_line(i));
+            }
+        }
+        for n in &self.notices {
+            let _ = writeln!(s, "Note: {n}");
+        }
+        s.trim_end().to_string()
+    }
+}
+
+impl Render for MoodleImported {
+    fn render(&self) -> String {
+        lines(&self.results, "Nothing imported.", |r| {
+            match (&r.recording, &r.error) {
+                (Some(rec), _) => format!("{} → {}", r.item_id, recording_line(rec)),
+                (None, Some(e)) => format!("{} → failed: {e}", r.item_id),
+                (None, None) => format!("{} → failed", r.item_id),
+            }
+        })
     }
 }

@@ -29,6 +29,7 @@ mod prompts;
 mod resources;
 mod tools_ai;
 mod tools_jobs;
+mod tools_moodle;
 mod tools_read;
 mod tools_write;
 
@@ -46,6 +47,9 @@ list_recordings or search.
 Prefer search, get_analysis and related_segments over reading a whole long transcript.
 - When you quote or refer to a moment, cite it as [segmentId] with its time, e.g. [12] (03:21), \
 so the user can jump to it in the app.
+- Import files with import_recordings, links (media files, BigBlueButton, Adobe Connect) with \
+import_url, and Moodle course recordings with list_moodle_sites, list_moodle_courses, \
+list_moodle_recordings and import_moodle_recordings.
 - Jobs (import, transcription, speaker detection, slide scans, model installs) are started by \
 a tool that returns at once; then call wait_for_job until state is done, error or cancelled. \
 Use cancel_job to stop one.
@@ -83,8 +87,8 @@ impl<B: Backend> WwtaServer<B> {
     pub fn new(backend: Arc<B>) -> Self {
         Self {
             backend,
-            read: Self::read_tools() + Self::job_tools(),
-            write: Self::write_tools() + Self::job_write_tools(),
+            read: Self::read_tools() + Self::job_tools() + Self::moodle_read_tools(),
+            write: Self::write_tools() + Self::job_write_tools() + Self::moodle_write_tools(),
             ai: Self::ai_tools(),
         }
     }

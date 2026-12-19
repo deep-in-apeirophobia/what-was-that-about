@@ -2722,23 +2722,148 @@
     }
   },
   {
-    "name": "import_adobe_connect_link",
-    "description": "Imports an Adobe Connect recording from its link. The app downloads it from the\nuser's Adobe Connect server, as when the user pastes the link in the app.",
+    "name": "import_moodle_recordings",
+    "description": "Imports recordings from a Moodle course (item ids from `list_moodle_recordings`, at\nmost 50 per call). The app downloads each from the Moodle site or its BigBlueButton or\nAdobe Connect server, then transcribes it. Returns one result per item; follow each\nnew recording with `wait_for_job` (kind \"import\", then \"transcription\").",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
-        "url": {
-          "description": "An Adobe Connect recording link.",
+        "courseId": {
+          "description": "From `list_moodle_courses`.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "itemIds": {
+          "description": "Item ids from `list_moodle_recordings`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "siteId": {
+          "description": "From `list_moodle_sites`.",
           "type": "string"
         }
       },
       "required": [
-        "url"
+        "siteId",
+        "courseId",
+        "itemIds"
       ],
       "type": "object"
     },
     "outputSchema": {
       "$defs": {
+        "MoodleImportOut": {
+          "description": "What happened to one item of `import_moodle_recordings`.",
+          "properties": {
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "itemId": {
+              "type": "string"
+            },
+            "recording": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RecordingOut"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The new recording (it downloads, then transcribes like any import)."
+            }
+          },
+          "required": [
+            "itemId",
+            "recording",
+            "error"
+          ],
+          "type": "object"
+        },
+        "RecordingOut": {
+          "description": "A recording without its file paths.",
+          "properties": {
+            "blurb": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "description": "RFC 3339.",
+              "type": "string"
+            },
+            "durationSec": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hasAnalysis": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "language": {
+              "description": "Language of the transcript (ISO 639-1), when known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "modelId": {
+              "description": "Speech model the transcript was made with.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "segmentCount": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "$ref": "#/$defs/RecordingStatus"
+            },
+            "title": {
+              "type": "string"
+            },
+            "topics": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "createdAt",
+            "durationSec",
+            "status",
+            "language",
+            "modelId",
+            "segmentCount",
+            "hasAnalysis",
+            "topics",
+            "blurb",
+            "error"
+          ],
+          "type": "object"
+        },
         "RecordingStatus": {
           "enum": [
             "new",
@@ -2753,85 +2878,21 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
-        "blurb": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "createdAt": {
-          "description": "RFC 3339.",
-          "type": "string"
-        },
-        "durationSec": {
-          "format": "double",
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "error": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "hasAnalysis": {
-          "type": "boolean"
-        },
-        "id": {
-          "type": "string"
-        },
-        "language": {
-          "description": "Language of the transcript (ISO 639-1), when known.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "modelId": {
-          "description": "Speech model the transcript was made with.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "segmentCount": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "status": {
-          "$ref": "#/$defs/RecordingStatus"
-        },
-        "title": {
-          "type": "string"
-        },
-        "topics": {
+        "results": {
+          "description": "One per requested item, in order.",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/MoodleImportOut"
           },
           "type": "array"
         }
       },
       "required": [
-        "id",
-        "title",
-        "createdAt",
-        "durationSec",
-        "status",
-        "language",
-        "modelId",
-        "segmentCount",
-        "hasAnalysis",
-        "topics",
-        "blurb",
-        "error"
+        "results"
       ],
       "type": "object"
     },
     "annotations": {
-      "title": "Import an Adobe Connect link",
+      "title": "Import Moodle recordings",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
@@ -2971,6 +3032,131 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false
+    }
+  },
+  {
+    "name": "import_url",
+    "description": "Imports a recording from a link: a direct link to an audio or video file, or a\nBigBlueButton or Adobe Connect recording link (with its session, if the server needs\none). The app downloads it from that server, as when the user pastes the link in the\napp, then transcribes it; follow with `wait_for_job` (kind \"import\", then\n\"transcription\"). Links that need the user to sign in first don't work here: the user\nimports those in the app.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "title": {
+          "default": null,
+          "description": "Title for the new recording; default taken from the link.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "A link to a media file, or a BigBlueButton or Adobe Connect recording.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "RecordingStatus": {
+          "enum": [
+            "new",
+            "needsDecode",
+            "queued",
+            "transcribing",
+            "ready",
+            "error"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "blurb": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "description": "RFC 3339.",
+          "type": "string"
+        },
+        "durationSec": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hasAnalysis": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "language": {
+          "description": "Language of the transcript (ISO 639-1), when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modelId": {
+          "description": "Speech model the transcript was made with.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segmentCount": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/RecordingStatus"
+        },
+        "title": {
+          "type": "string"
+        },
+        "topics": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "createdAt",
+        "durationSec",
+        "status",
+        "language",
+        "modelId",
+        "segmentCount",
+        "hasAnalysis",
+        "topics",
+        "blurb",
+        "error"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Import from a link",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
     }
   },
   {
@@ -3293,6 +3479,324 @@
     },
     "annotations": {
       "title": "List jobs",
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_moodle_courses",
+    "description": "The courses the user is enrolled in on a connected Moodle site, most recently opened\nfirst. The app asks the Moodle site, as when the user opens the course picker.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "siteId": {
+          "description": "From `list_moodle_sites`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "siteId"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "MoodleCourseOut": {
+          "description": "A course the user is enrolled in.",
+          "properties": {
+            "endDate": {
+              "default": null,
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "hidden": {
+              "default": false,
+              "description": "Hidden from the user's dashboard, or by the teacher.",
+              "type": "boolean"
+            },
+            "id": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "lastAccess": {
+              "default": null,
+              "description": "When the user last opened it (Unix seconds).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "shortName": {
+              "type": "string"
+            },
+            "startDate": {
+              "default": null,
+              "description": "Unix seconds.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "shortName",
+            "startDate",
+            "endDate",
+            "lastAccess",
+            "hidden"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "courses": {
+          "description": "Most recently opened first; hidden courses last.",
+          "items": {
+            "$ref": "#/$defs/MoodleCourseOut"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "courses"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "List Moodle courses",
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_moodle_recordings",
+    "description": "The recordings in a Moodle course (uploaded files, media links, BigBlueButton and\nAdobe Connect recordings), by section. Items already in the library carry their\n`recordingId`. The app reads the course from the Moodle site.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "courseId": {
+          "description": "From `list_moodle_courses`.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "siteId": {
+          "description": "From `list_moodle_sites`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "siteId",
+        "courseId"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "MoodleItemOut": {
+          "description": "One recording found in a course.",
+          "properties": {
+            "activity": {
+              "description": "The course activity it is in.",
+              "type": "string"
+            },
+            "date": {
+              "default": null,
+              "description": "Unix seconds: when the file was added, or when the class was recorded.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "durationSec": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Pass to `import_moodle_recordings`.",
+              "type": "string"
+            },
+            "importable": {
+              "type": "boolean"
+            },
+            "kind": {
+              "description": "\"file\" | \"mediaLink\" | \"youTube\" | \"aparat\" | \"bigBlueButton\" | \"adobeConnect\"",
+              "type": "string"
+            },
+            "note": {
+              "default": null,
+              "description": "Why it can't be imported, or something to know about it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "recordingId": {
+              "default": null,
+              "description": "The library recording imported from this item before, if any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "default": null,
+              "description": "Bytes, when known.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "title": {
+              "description": "Title it gets in the library.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "activity",
+            "title",
+            "kind",
+            "size",
+            "date",
+            "durationSec",
+            "importable",
+            "note",
+            "recordingId"
+          ],
+          "type": "object"
+        },
+        "MoodleSectionOut": {
+          "description": "A course section with the recordings in it.",
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/$defs/MoodleItemOut"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "number": {
+              "description": "Position in the course (0 is the general section at the top).",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "number",
+            "name",
+            "items"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "courseId": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "notices": {
+          "default": [],
+          "description": "Problems that hid some recordings.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sections": {
+          "description": "Only sections that have recordings, in course order.",
+          "items": {
+            "$ref": "#/$defs/MoodleSectionOut"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "courseId",
+        "sections",
+        "notices"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "List a Moodle course's recordings",
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_moodle_sites",
+    "description": "The Moodle sites the user connected in the app (Moodle course…). Sites that show\n`needsSignIn` need the user to sign in again in the app first. Needs the app running.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "MoodleSiteOut": {
+          "description": "A Moodle site the user connected in the app. No tokens and no account details.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "needsSignIn": {
+              "default": false,
+              "description": "The sign-in expired: the user must sign in again in the app (Moodle course…).",
+              "type": "boolean"
+            },
+            "siteName": {
+              "type": "string"
+            },
+            "url": {
+              "description": "The site's address.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "url",
+            "siteName",
+            "needsSignIn"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "sites": {
+          "items": {
+            "$ref": "#/$defs/MoodleSiteOut"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sites"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "List Moodle sites",
       "readOnlyHint": true,
       "openWorldHint": false
     }

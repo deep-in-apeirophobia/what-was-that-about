@@ -13,9 +13,9 @@ use wwta_core::types::{
 
 pub use crate::error::{BResult, McpFail};
 use crate::types::{
-    AskIn, AskOut, DocIn, ExportIn, ExportOut, ImageOut, JobKey, JobOut, ListRecordings, NoteIn,
-    Page, RecordingDetailOut, RecordingOut, SearchIn, SlideExportIn, SpeakersOut, StatusOut,
-    TaskIn,
+    AskIn, AskOut, DocIn, ExportIn, ExportOut, ImageOut, JobKey, JobOut, ListRecordings,
+    MoodleCourseOut, MoodleImportOut, MoodleRecordingsOut, MoodleSiteOut, NoteIn, Page,
+    RecordingDetailOut, RecordingOut, SearchIn, SlideExportIn, SpeakersOut, StatusOut, TaskIn,
 };
 
 /// What the connected agent may do right now.
@@ -91,7 +91,12 @@ pub trait Backend: Send + Sync + 'static {
         &self,
         paths: Vec<String>,
     ) -> impl Future<Output = BResult<Vec<RecordingOut>>> + Send;
-    fn import_link(&self, url: String) -> impl Future<Output = BResult<RecordingOut>> + Send;
+    /// Starts an import from a link (a media file, BigBlueButton or Adobe Connect recording).
+    fn import_url(
+        &self,
+        url: String,
+        title: Option<String>,
+    ) -> impl Future<Output = BResult<RecordingOut>> + Send;
     fn transcribe(
         &self,
         id: &str,
@@ -178,5 +183,39 @@ pub trait Backend: Send + Sync + 'static {
     fn export_slides(&self, x: SlideExportIn) -> impl Future<Output = BResult<ExportOut>> + Send {
         let _ = x;
         async { Err(McpFail::NeedsApp("export slides")) }
+    }
+
+    // ---- Moodle (app only: the sites and their sign-in tokens live in the app)
+
+    /// The Moodle sites the user connected in the app.
+    fn moodle_sites(&self) -> impl Future<Output = BResult<Vec<MoodleSiteOut>>> + Send {
+        async { Err(McpFail::NeedsApp("use its Moodle sites")) }
+    }
+    /// The courses the user is enrolled in on a connected site.
+    fn moodle_courses(
+        &self,
+        site_id: &str,
+    ) -> impl Future<Output = BResult<Vec<MoodleCourseOut>>> + Send {
+        let _ = site_id;
+        async { Err(McpFail::NeedsApp("use its Moodle sites")) }
+    }
+    /// A course's recordings, marked with what is already in the library.
+    fn moodle_recordings(
+        &self,
+        site_id: &str,
+        course_id: i64,
+    ) -> impl Future<Output = BResult<MoodleRecordingsOut>> + Send {
+        let _ = (site_id, course_id);
+        async { Err(McpFail::NeedsApp("use its Moodle sites")) }
+    }
+    /// Imports items of a course (ids from `moodle_recordings`), one result per item.
+    fn moodle_import(
+        &self,
+        site_id: &str,
+        course_id: i64,
+        item_ids: Vec<String>,
+    ) -> impl Future<Output = BResult<Vec<MoodleImportOut>>> + Send {
+        let _ = (site_id, course_id, item_ids);
+        async { Err(McpFail::NeedsApp("import recordings")) }
     }
 }

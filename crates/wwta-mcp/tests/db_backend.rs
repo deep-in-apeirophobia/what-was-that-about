@@ -542,7 +542,11 @@ async fn jobs_writes_and_ai_need_the_app() {
     needs_app(b.job_changed(&key, Duration::from_millis(10)).await);
     needs_app(b.cancel_job(&key).await);
     needs_app(b.import_files(vec!["/x.mp3".into()]).await);
-    needs_app(b.import_link("https://example.com/x".into()).await);
+    needs_app(b.import_url("https://example.com/x".into(), None).await);
+    needs_app(b.moodle_sites().await);
+    needs_app(b.moodle_courses("s").await);
+    needs_app(b.moodle_recordings("s", 1).await);
+    needs_app(b.moodle_import("s", 1, vec!["i".into()]).await);
     needs_app(b.transcribe("r1", None, None).await);
     needs_app(b.detect_speakers("r1").await);
     needs_app(b.scan_slides("r1").await);

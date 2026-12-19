@@ -121,10 +121,14 @@ const READ_TOOLS: &[&str] = &[
     "list_jobs",
     "get_job",
     "wait_for_job",
+    "list_moodle_sites",
+    "list_moodle_courses",
+    "list_moodle_recordings",
 ];
 const WRITE_TOOLS: &[&str] = &[
     "import_recordings",
-    "import_adobe_connect_link",
+    "import_url",
+    "import_moodle_recordings",
     "transcribe",
     "detect_speakers",
     "scan_slides",
@@ -613,19 +617,16 @@ async fn write_tools() {
     assert!(err(&c, "import_recordings", json!({"paths": [missing]}))
         .await
         .contains("no such file"));
-    ok(
+    let r = ok(
         &c,
-        "import_adobe_connect_link",
-        json!({"url": "https://connect.example.edu/p1/"}),
+        "import_url",
+        json!({"url": "https://connect.example.edu/p1/", "title": "Week 3"}),
     )
     .await;
-    assert!(err(
-        &c,
-        "import_adobe_connect_link",
-        json!({"url": "file:///etc/passwd"})
-    )
-    .await
-    .contains("http"));
+    assert_eq!(r["title"], "Week 3");
+    assert!(err(&c, "import_url", json!({"url": "file:///etc/passwd"}))
+        .await
+        .contains("http"));
 
     let j = ok(
         &c,
@@ -1186,4 +1187,66 @@ async fn results_never_contain_paths_or_secrets() {
         assert!(!everything.contains(secret), "a result contains {secret}");
     }
     c.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn moodle_tools() {
+    let backend = Arc::new(FakeBackend::new());
+    let (c, _) = connect(backend.clone()).await;
+
+    let sites = ok(&c, "list_moodle_sites", json!({})).await;
+    assert_eq!(sites["sites"][0]["id"], "site-1");
+    let courses = ok(&c, "list_moodle_courses", json!({"siteId": "site-1"})).await;
+    assert_eq!(courses["courses"][0]["id"], 7);
+    assert!(err(&c, "list_moodle_courses", json!({"siteId": "nope"}))
+        .await
+        .contains("no Moodle site"));
+    let list = ok(
+        &c,
+        "list_moodle_recordings",
+        json!({"siteId": "site-1", "courseId": 7}),
+    )
+    .await;
+    let items = &list["sections"][0]["items"];
+    assert_eq!(items[0]["importable"], true);
+    assert_eq!(items[1]["importable"], false);
+
+    let r = ok(
+        &c,
+        "import_moodle_recordings",
+        json!({"siteId": "site-1", "courseId": 7, "itemIds": ["file:11:/lecture1.mp4", "link:12"]}),
+    )
+    .await;
+    assert_eq!(r["results"][0]["recording"]["title"], "Lecture 1");
+    assert!(r["results"][1]["error"].is_string());
+    let id = r["results"][0]["recording"]["id"].as_str().unwrap();
+    let j = ok(&c, "get_job", json!({"kind": "import", "id": id})).await;
+    assert_ne!(j["state"], "idle");
+
+    assert!(err(
+        &c,
+        "import_moodle_recordings",
+        json!({"siteId": "site-1", "courseId": 7, "itemIds": []})
+    )
+    .await
+    .contains("empty"));
+    let many: Vec<String> = (0..51).map(|i| format!("x{i}")).collect();
+    assert!(err(
+        &c,
+        "import_moodle_recordings",
+        json!({"siteId": "site-1", "courseId": 7, "itemIds": many})
+    )
+    .await
+    .contains("at most 50"));
+
+    // Read-only: listing still works, importing is refused.
+    backend.set_access(wwta_mcp::Access {
+        write: false,
+        ai: false,
+        app_running: true,
+    });
+    ok(&c, "list_moodle_sites", json!({})).await;
+    assert!(!listed(&c)
+        .await
+        .contains(&"import_moodle_recordings".to_string()));
 }

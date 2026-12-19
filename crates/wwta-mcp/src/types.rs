@@ -356,3 +356,99 @@ pub struct SlideExportIn {
     #[serde(default)]
     pub overwrite: bool,
 }
+
+// ---- Moodle (the app's Moodle connector; app only)
+
+/// A Moodle site the user connected in the app. No tokens and no account details.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodleSiteOut {
+    pub id: String,
+    /// The site's address.
+    pub url: String,
+    pub site_name: String,
+    /// The sign-in expired: the user must sign in again in the app (Moodle course…).
+    #[serde(default)]
+    pub needs_sign_in: bool,
+}
+
+/// A course the user is enrolled in.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodleCourseOut {
+    pub id: i64,
+    pub name: String,
+    pub short_name: String,
+    /// Unix seconds.
+    #[serde(default)]
+    pub start_date: Option<i64>,
+    #[serde(default)]
+    pub end_date: Option<i64>,
+    /// When the user last opened it (Unix seconds).
+    #[serde(default)]
+    pub last_access: Option<i64>,
+    /// Hidden from the user's dashboard, or by the teacher.
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// One recording found in a course.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodleItemOut {
+    /// Pass to `import_moodle_recordings`.
+    pub id: String,
+    /// The course activity it is in.
+    pub activity: String,
+    /// Title it gets in the library.
+    pub title: String,
+    /// "file" | "mediaLink" | "youTube" | "aparat" | "bigBlueButton" | "adobeConnect"
+    pub kind: String,
+    /// Bytes, when known.
+    #[serde(default)]
+    pub size: Option<u64>,
+    /// Unix seconds: when the file was added, or when the class was recorded.
+    #[serde(default)]
+    pub date: Option<i64>,
+    #[serde(default)]
+    pub duration_sec: Option<f64>,
+    pub importable: bool,
+    /// Why it can't be imported, or something to know about it.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// The library recording imported from this item before, if any.
+    #[serde(default)]
+    pub recording_id: Option<String>,
+}
+
+/// A course section with the recordings in it.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodleSectionOut {
+    /// Position in the course (0 is the general section at the top).
+    pub number: i64,
+    pub name: String,
+    pub items: Vec<MoodleItemOut>,
+}
+
+/// A course's recordings, by section.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodleRecordingsOut {
+    pub course_id: i64,
+    /// Only sections that have recordings, in course order.
+    pub sections: Vec<MoodleSectionOut>,
+    /// Problems that hid some recordings.
+    #[serde(default)]
+    pub notices: Vec<String>,
+}
+
+/// What happened to one item of `import_moodle_recordings`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodleImportOut {
+    pub item_id: String,
+    /// The new recording (it downloads, then transcribes like any import).
+    pub recording: Option<RecordingOut>,
+    pub error: Option<String>,
+}

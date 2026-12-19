@@ -20,8 +20,8 @@ use wwta_core::types::{
 };
 use wwta_mcp::types::{
     AskIn, AskOut, DocIn, ExportIn, ExportOut, ImageOut, JobKey, JobKind, JobOut, ListRecordings,
-    NoteIn, Page, RecordingDetailOut, RecordingOut, SearchIn, SlideExportIn, SpeakersOut,
-    StatusOut, TaskIn,
+    MoodleCourseOut, MoodleImportOut, MoodleRecordingsOut, MoodleSiteOut, NoteIn, Page,
+    RecordingDetailOut, RecordingOut, SearchIn, SlideExportIn, SpeakersOut, StatusOut, TaskIn,
 };
 use wwta_mcp::{Access, BResult, Backend, CancellationToken, McpFail};
 
@@ -571,8 +571,12 @@ impl Backend for AppBackend {
         Ok(created.iter().map(RecordingOut::from).collect())
     }
 
-    async fn import_link(&self, url: String) -> BResult<RecordingOut> {
-        let rec = commands::import_link(self.app.clone(), url)
+    async fn import_url(&self, url: String, title: Option<String>) -> BResult<RecordingOut> {
+        let opts = crate::remote_import::ImportUrlOptions {
+            title,
+            ..Default::default()
+        };
+        let rec = crate::remote_import::import_url(self.app.clone(), url, Some(opts))
             .await
             .map_err(failed)?;
         let transcribes = crate::worker::default_model(&self.state()).is_some();
@@ -921,12 +925,104 @@ impl Backend for AppBackend {
         )
         .await
     }
+
+    // ---- Moodle: the app's own commands, converted to the catalogue's shapes (no tokens,
+    // usernames or file paths).
+
+    async fn moodle_sites(&self) -> BResult<Vec<MoodleSiteOut>> {
+        convert(crate::moodle::moodle_list_sites(self.app.clone()))
+    }
+
+    async fn moodle_courses(&self, site_id: &str) -> BResult<Vec<MoodleCourseOut>> {
+        let courses = crate::moodle::moodle_list_courses(self.app.clone(), site_id.into())
+            .await
+            .map_err(failed)?;
+        convert(courses)
+    }
+
+    async fn moodle_recordings(
+        &self,
+        site_id: &str,
+        course_id: i64,
+    ) -> BResult<MoodleRecordingsOut> {
+        let list =
+            crate::moodle::moodle_list_recordings(self.app.clone(), site_id.into(), course_id)
+                .await
+                .map_err(failed)?;
+        convert(list)
+    }
+
+    async fn moodle_import(
+        &self,
+        site_id: &str,
+        course_id: i64,
+        item_ids: Vec<String>,
+    ) -> BResult<Vec<MoodleImportOut>> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Row {
+            item_id: String,
+            recording: Option<Recording>,
+            error: Option<String>,
+        }
+        let results =
+            crate::moodle::moodle_import(self.app.clone(), site_id.into(), course_id, item_ids)
+                .await
+                .map_err(failed)?;
+        let results: Vec<Row> = convert(results)?;
+        let transcribes = crate::worker::default_model(&self.state()).is_some();
+        Ok(results
+            .into_iter()
+            .map(|r| {
+                if let Some(rec) = &r.recording {
+                    self.jobs.import_started(&rec.id, transcribes);
+                }
+                MoodleImportOut {
+                    item_id: r.item_id,
+                    recording: r.recording.as_ref().map(RecordingOut::from),
+                    error: r.error,
+                }
+            })
+            .collect())
+    }
+}
+
+/// One of the app's command results in the catalogue's shape: the same camelCase fields,
+/// minus the ones the catalogue leaves out.
+fn convert<T: serde::de::DeserializeOwned>(v: impl serde::Serialize) -> BResult<T> {
+    serde_json::to_value(v)
+        .and_then(serde_json::from_value)
+        .map_err(|e| McpFail::Failed(format!("unexpected result: {e}")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use wwta_core::types::Recording;
+
+    #[test]
+    fn moodle_results_drop_account_details() {
+        let site = serde_json::json!({
+            "id": "s1", "url": "https://moodle.example.edu", "siteName": "Example",
+            "username": "student42", "fullName": "Sam Student", "release": "4.5",
+            "addedAt": "2026-12-19T10:00:00Z", "needsSignIn": false, "webSessions": true,
+        });
+        let out: Vec<MoodleSiteOut> = convert(vec![site]).unwrap();
+        let json = serde_json::to_string(&out).unwrap();
+        assert!(
+            !json.contains("student42") && !json.contains("Sam Student"),
+            "{json}"
+        );
+        let item = serde_json::json!({
+            "courseId": 7, "notices": [], "sections": [{"id": 1, "number": 1, "name": "W1",
+            "items": [{"id": "file:1:/a.mp4", "cmid": 1, "activity": "A", "title": "A",
+            "kind": "file", "webUrl": "https://moodle.example.edu/mod/resource/view.php?id=1",
+            "mimeType": "video/mp4", "size": 10, "date": null, "durationSec": null,
+            "importable": true, "note": null, "recordingId": null}]}],
+        });
+        let out: MoodleRecordingsOut = convert(item).unwrap();
+        assert_eq!(out.sections[0].items[0].kind, "file");
+    }
 
     #[test]
     fn recording_out_has_no_paths() {

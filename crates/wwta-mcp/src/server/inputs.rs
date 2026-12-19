@@ -112,8 +112,38 @@ pub struct ImportIn {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkIn {
-    /// An Adobe Connect recording link.
+    /// A link to a media file, or a BigBlueButton or Adobe Connect recording.
     pub url: String,
+    /// Title for the new recording; default taken from the link.
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodleSiteIn {
+    /// From `list_moodle_sites`.
+    pub site_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodleCourseIn {
+    /// From `list_moodle_sites`.
+    pub site_id: String,
+    /// From `list_moodle_courses`.
+    pub course_id: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodleImportIn {
+    /// From `list_moodle_sites`.
+    pub site_id: String,
+    /// From `list_moodle_courses`.
+    pub course_id: i64,
+    /// Item ids from `list_moodle_recordings`.
+    pub item_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
