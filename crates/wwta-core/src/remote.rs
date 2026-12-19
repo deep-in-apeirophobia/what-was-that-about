@@ -123,10 +123,12 @@ pub async fn download_media(
 
     let u = parse_url(url)?;
     let client = crate::models::http_client()?;
+    // `without_url`: links can carry tokens (Moodle's `?token=`), and errors reach the UI
     let resp = auth
         .apply(client.get(u.clone()))
         .send()
         .await
+        .map_err(|e| e.without_url())
         .with_context(|| format!("couldn't reach {}", u.host_str().unwrap_or("the server")))?;
     let ctype = resp
         .headers()
@@ -157,7 +159,9 @@ pub async fn download_media(
             let _ = tokio::fs::remove_file(&tmp).await;
             bail!("cancelled");
         }
-        let chunk = chunk.context("the download was interrupted")?;
+        let chunk = chunk
+            .map_err(|e| e.without_url())
+            .context("the download was interrupted")?;
         out.write_all(&chunk).await?;
         done += chunk.len() as u64;
         progress(done, total);
