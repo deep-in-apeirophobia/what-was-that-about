@@ -318,6 +318,7 @@ function SlideCard({ slide, active }: { slide: Slide; active: boolean }) {
       <div className="mt-1.5 flex items-center gap-1.5">
         <span className="text-[12.5px] font-medium">Slide {slide.idx + 1}</span>
         {slide.origin === "manual" && <span className="text-[11px] text-faint">Added by you</span>}
+        {slide.origin === "imported" && <span className="text-[11px] text-faint">From the recording</span>}
         {slide.hidden && <span className="text-[11px] text-faint">Hidden</span>}
         <div className="ms-auto opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
           <Menu

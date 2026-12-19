@@ -654,7 +654,8 @@ export interface Slide {
   width: number;
   height: number;
   hash: string;
-  origin: "detected" | "manual";
+  /** "imported": came with the recording (BigBlueButton's own slide list). */
+  origin: "detected" | "manual" | "imported";
   hidden: boolean;
   appearances: SlideAppearance[];
   createdAt: string;
@@ -663,7 +664,7 @@ export interface Slide {
 export interface SlideScan {
   recordingId: string;
   crop: Crop | null;
-  source: "video" | "connect-screenshare";
+  source: "video" | "connect-screenshare" | "bbb-deskshare";
   frames: number;
   createdAt: string;
 }

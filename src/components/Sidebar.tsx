@@ -167,7 +167,7 @@ function MainAction({
   );
 }
 
-/** Search everything, or import files or an Adobe Connect recording, from any page. */
+/** Search everything, or import files or a recording from a link, from any page. */
 function QuickActions({ collapsed }: { collapsed: boolean }) {
   const openLink = () => useApp.getState().setLinkDialogOpen(true);
   const openSearch = () => useApp.getState().setSearchOpen(true);
@@ -204,7 +204,7 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
           items={[
             { heading: "Import" },
             { key: "files", label: "Audio or video files…", icon: <Plus />, onSelect: () => void importViaDialog() },
-            { key: "connect", label: "Adobe Connect link…", icon: <Link2 />, onSelect: openLink },
+            { key: "link", label: "Import from link…", icon: <Link2 />, onSelect: openLink },
           ]}
           trigger={(p) => (
             <IconButton {...p} label="Import" size="md">
@@ -225,7 +225,7 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
           </button>
           <button type="button" onClick={openLink} className={item}>
             <Link2 />
-            Adobe Connect link…
+            Import from link…
           </button>
         </div>
       )}
