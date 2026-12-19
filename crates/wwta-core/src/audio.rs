@@ -5,12 +5,16 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{bail, Context, Result};
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::units::TimeBase;
+
+use crate::opus::OPUS_RATE;
 
 pub const TARGET_RATE: u32 = 16_000;
 pub const PEAKS_PER_SECOND: u32 = 50;
@@ -181,10 +185,18 @@ pub fn resample(input: &[f32], in_rate: u32, out_rate: u32) -> Vec<f32> {
     out
 }
 
+enum Codec {
+    Symphonia(Box<dyn symphonia::core::codecs::audio::AudioDecoder>),
+    /// Symphonia has no Opus codec; [`crate::opus`] decodes the demuxed packets.
+    Opus(Box<crate::opus::OpusStream>),
+}
+
 struct Opened {
     format: Box<dyn symphonia::core::formats::FormatReader>,
-    decoder: Box<dyn symphonia::core::codecs::audio::AudioDecoder>,
+    codec: Codec,
     track_id: u32,
+    time_base: Option<TimeBase>,
+    /// Track length in `time_base` ticks, for progress.
     num_frames: Option<u64>,
 }
 
@@ -227,6 +239,7 @@ fn open(input: Input<'_>) -> Result<Opened, DecodeError> {
             }
             other => DecodeError::Unsupported(other.to_string()),
         })?;
+    // The first audio track; video tracks (webcams, screen share) are skipped packet by packet.
     let track = format
         .default_track(TrackType::Audio)
         .ok_or_else(|| DecodeError::Unsupported("no audio track".into()))?;
@@ -235,17 +248,75 @@ fn open(input: Input<'_>) -> Result<Opened, DecodeError> {
         .as_ref()
         .and_then(|p| p.audio())
         .ok_or_else(|| DecodeError::Unsupported("no audio codec parameters".into()))?;
-    let decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(params, &AudioDecoderOptions::default())
-        .map_err(|e| DecodeError::Unsupported(e.to_string()))?;
+    let codec = if params.codec == CODEC_ID_OPUS {
+        Codec::Opus(Box::new(open_opus(
+            format.format_info().short_name,
+            track,
+            params,
+        )?))
+    } else {
+        Codec::Symphonia(
+            symphonia::default::get_codecs()
+                .make_audio_decoder(params, &AudioDecoderOptions::default())
+                .map_err(|e| DecodeError::Unsupported(e.to_string()))?,
+        )
+    };
     let track_id = track.id;
-    let num_frames = track.num_frames;
+    let time_base = track.time_base;
+    let sample_rate = params.sample_rate.unwrap_or(OPUS_RATE);
+    let num_frames = track.num_frames.or_else(|| {
+        // Matroska gives no frame count, only the length of the whole file.
+        let info = format.media_info();
+        let (d, tb) = (info.duration?, info.time_base?);
+        let secs = tb.calc_duration(d)?;
+        // Without a time base (Ogg), timestamps count samples.
+        let ticks = time_base.map_or(sample_rate as f64, |t| {
+            t.denom.get() as f64 / t.numer.get() as f64
+        });
+        Some((secs.as_secs_f64() * ticks) as u64)
+    });
     Ok(Opened {
         format,
-        decoder,
+        codec,
         track_id,
+        time_base,
         num_frames,
     })
+}
+
+fn open_opus(
+    container: &str,
+    track: &symphonia::core::formats::Track,
+    params: &symphonia::core::codecs::audio::AudioCodecParameters,
+) -> Result<crate::opus::OpusStream, DecodeError> {
+    use crate::opus::{Container, OpusHead, OpusStream};
+    let container = match container {
+        "matroska" | "mkv" => Container::Matroska {
+            tick_ns: track.time_base.map_or(1_000_000, |tb| {
+                1_000_000_000 * tb.numer.get() as u64 / tb.denom.get() as u64
+            }),
+        },
+        "isomp4" => Container::Mp4,
+        _ => Container::Ogg,
+    };
+    let head = match &params.extra_data {
+        Some(b) => OpusHead::parse(b, container == Container::Mp4)
+            .map_err(|e| DecodeError::Unsupported(format!("{e:#}")))?,
+        None => OpusHead::plain(params.channels.as_ref().map_or(2, |c| c.count()) as u8),
+    };
+    OpusStream::new(&head, container).map_err(|e| DecodeError::Unsupported(format!("{e:#}")))
+}
+
+/// A timestamp in `tb` ticks as 48 kHz samples. Ogg Opus has no track time base: its
+/// timestamps are granule positions, already 48 kHz samples.
+fn ticks_to_48k(ts: i64, tb: Option<TimeBase>) -> i64 {
+    match tb {
+        None => ts,
+        Some(tb) => {
+            let v = ts as i128 * tb.numer.get() as i128 * OPUS_RATE as i128;
+            (v / tb.denom.get() as i128) as i64
+        }
+    }
 }
 
 /// Decode every packet, calling `sink(interleaved_samples, channels, sample_rate)`.
@@ -280,25 +351,42 @@ fn decode_with(
             continue;
         }
         let pts = packet.pts.get();
-        match o.decoder.decode(&packet) {
-            Ok(buf) => {
-                let spec = buf.spec().clone();
-                let ch = spec.channels().count().max(1);
-                interleaved.resize(buf.samples_interleaved(), 0.0);
-                buf.copy_to_slice_interleaved(&mut interleaved[..]);
-                sink(&interleaved, ch, spec.rate());
+        match &mut o.codec {
+            Codec::Opus(stream) => {
+                let tb = o.time_base;
+                let to_48k = |d: u64| ticks_to_48k(d as i64, tb).max(0) as usize;
+                let dur = packet.dur.get();
+                stream.packet(
+                    Some(ticks_to_48k(pts, tb)),
+                    &packet.data,
+                    to_48k(packet.trim_end.get()),
+                    (dur > 0).then(|| to_48k(dur)),
+                    &mut |mono| {
+                        sink(mono, 1, OPUS_RATE);
+                    },
+                );
                 decoded_any = true;
             }
-            Err(SymError::DecodeError(e)) => {
-                log::debug!("skipping undecodable packet: {e}");
-            }
-            Err(e) => {
-                if decoded_any {
-                    log::warn!("decoder error after partial decode: {e}");
-                    break;
+            Codec::Symphonia(decoder) => match decoder.decode(&packet) {
+                Ok(buf) => {
+                    let spec = buf.spec().clone();
+                    let ch = spec.channels().count().max(1);
+                    interleaved.resize(buf.samples_interleaved(), 0.0);
+                    buf.copy_to_slice_interleaved(&mut interleaved[..]);
+                    sink(&interleaved, ch, spec.rate());
+                    decoded_any = true;
                 }
-                return Err(DecodeError::Unsupported(e.to_string()));
-            }
+                Err(SymError::DecodeError(e)) => {
+                    log::debug!("skipping undecodable packet: {e}");
+                }
+                Err(e) => {
+                    if decoded_any {
+                        log::warn!("decoder error after partial decode: {e}");
+                        break;
+                    }
+                    return Err(DecodeError::Unsupported(e.to_string()));
+                }
+            },
         }
         if let Some(n) = o.num_frames {
             if n > 0 {
@@ -309,6 +397,9 @@ fn decode_with(
                 }
             }
         }
+    }
+    if let Codec::Opus(stream) = &mut o.codec {
+        stream.finish(&mut |mono| sink(mono, 1, OPUS_RATE));
     }
     if !decoded_any {
         return Err(DecodeError::Unsupported("no decodable audio".into()));

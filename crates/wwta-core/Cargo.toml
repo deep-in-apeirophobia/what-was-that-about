@@ -43,6 +43,9 @@ krilla = { version = "0.8", default-features = false, features = ["raster-images
 rustybuzz = "0.20"
 unicode-bidi = "0.3"
 oxideav-speex = "0.0.12"
+# Opus (WebM, Ogg, MP4): Symphonia demuxes, this decodes. Pure Rust with no unsafe code; without
+# the default `registry` feature it has no dependencies.
+oxideav-opus = { version = "0.1.2", default-features = false }
 # Ruffle's pure-Rust Nellymoser decoder (MIT); not published on crates.io.
 nellymoser-rs = { git = "https://github.com/ruffle-rs/nellymoser", rev = "d933486153d362d1bea58541ed8aacfa8575b4c3" }
 sherpa-onnx = { workspace = true, optional = true }
