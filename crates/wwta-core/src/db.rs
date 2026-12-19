@@ -217,6 +217,17 @@ CREATE TABLE IF NOT EXISTS speaker_windows (
     speaker INTEGER
 );
 CREATE INDEX IF NOT EXISTS speaker_windows_recording ON speaker_windows(recording_id, start);
+-- recordings imported from a Moodle course: which Moodle item each one came from, so the
+-- connector can mark what's already in the library (see moodle.rs for the item ids)
+CREATE TABLE IF NOT EXISTS moodle_items (
+    site TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    course_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (site, item_id)
+);
+CREATE INDEX IF NOT EXISTS moodle_items_recording ON moodle_items(recording_id);
 CREATE TABLE IF NOT EXISTS speaker_overrides (
     recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
     start REAL NOT NULL,
@@ -405,6 +416,35 @@ impl Db {
             ],
         )?;
         Ok(())
+    }
+
+    // ---- Moodle sources
+
+    /// Remember that `recording_id` was imported from Moodle item `item_id` of `site` (the
+    /// site's root address). Importing the same item again points it at the new recording.
+    pub fn link_moodle_item(
+        &self,
+        site: &str,
+        item_id: &str,
+        recording_id: &str,
+        course_id: i64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO moodle_items (site, item_id, recording_id, course_id, created_at) VALUES (?1,?2,?3,?4,?5) \
+             ON CONFLICT(site, item_id) DO UPDATE SET recording_id = excluded.recording_id, \
+             course_id = excluded.course_id, created_at = excluded.created_at",
+            params![site, item_id, recording_id, course_id, now_iso()],
+        )?;
+        Ok(())
+    }
+
+    /// Item id → recording id for everything imported from `site` that is still in the library.
+    pub fn moodle_items(&self, site: &str) -> Result<std::collections::HashMap<String, String>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT item_id, recording_id FROM moodle_items WHERE site = ?1")?;
+        let rows = st.query_map([site], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn list_recordings(&self) -> Result<Vec<Recording>> {
@@ -2049,6 +2089,33 @@ pub(crate) mod tests {
             tags: vec![],
             blurb: None,
         }
+    }
+
+    #[test]
+    fn moodle_items_follow_their_recordings() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_recording(&sample_recording("r1")).unwrap();
+        db.insert_recording(&sample_recording("r2")).unwrap();
+        let site = "https://moodle.example.edu";
+        db.link_moodle_item(site, "file:501:/a.mp4", "r1", 263)
+            .unwrap();
+        db.link_moodle_item(site, "bbb:520:12", "r2", 263).unwrap();
+        db.link_moodle_item("https://other.example.org", "file:501:/a.mp4", "r2", 9)
+            .unwrap();
+        let m = db.moodle_items(site).unwrap();
+        assert_eq!(m.len(), 2);
+        assert_eq!(m["file:501:/a.mp4"], "r1");
+        // importing again points the item at the newer recording
+        db.link_moodle_item(site, "file:501:/a.mp4", "r2", 263)
+            .unwrap();
+        assert_eq!(db.moodle_items(site).unwrap()["file:501:/a.mp4"], "r2");
+        // deleting a recording frees its items, so they are offered again
+        db.delete_recording("r2").unwrap();
+        assert!(db.moodle_items(site).unwrap().is_empty());
+        assert!(db
+            .moodle_items("https://other.example.org")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

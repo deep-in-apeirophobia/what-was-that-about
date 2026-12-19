@@ -11,6 +11,7 @@ pub mod ggml;
 pub mod hardware;
 pub mod llm;
 pub mod models;
+pub mod moodle;
 pub mod remote;
 pub mod search;
 pub mod slides;
