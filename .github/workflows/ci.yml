@@ -165,6 +165,31 @@ jobs:
           # expect Persian text ("اخبار" = news) in the transcript
           grep -q "اخبار" transcript.txt
 
+      # A local agent over ACP, through real pipes: the CLI's scripted fake agent as the
+      # agent, started by the same resolver and spawner the app uses (on Windows also
+      # through a .cmd shim, the cmd.exe route, inside a job object without a console).
+      - name: Smoke test — local agent (ACP) with the fake agent
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli=target/release/wwta
+          [ -f target/release/wwta.exe ] && cli=target/release/wwta.exe
+          "$cli" agent detect
+          "$cli" agent probe --command "$cli" --arg fake-acp-agent | tee probe.txt
+          grep -q "reply in .* ms: ready" probe.txt
+          if [ "$RUNNER_OS" = Windows ]; then
+            printf '@echo off\r\n"%s" fake-acp-agent %%*\r\n' "$(cygpath -w "$PWD/$cli")" > fake-agent.cmd
+            "$cli" agent probe --command "$(cygpath -w "$PWD/fake-agent.cmd")" | tee probe.txt
+            grep -q "reply in .* ms: ready" probe.txt
+            sleep 1
+            if tasklist //FI "IMAGENAME eq wwta.exe" | grep -qi "wwta.exe"; then
+              tasklist //FI "IMAGENAME eq wwta.exe"; echo "::error::an agent process was left running"; exit 1
+            fi
+          else
+            sleep 1
+            if pgrep -x wwta; then echo "::error::an agent process was left running"; exit 1; fi
+          fi
+
       - name: Collect the CLI
         shell: bash
         run: |
