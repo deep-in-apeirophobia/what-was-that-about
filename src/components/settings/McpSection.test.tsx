@@ -142,4 +142,21 @@ describe("McpSection", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(useSettings.getState().settings!.mcp.port).toBe(48000);
   });
+
+  it("shows no HTTP setup while the port is taken", () => {
+    setup(MCP_ON, status({ state: "portInUse", message: "Port 47821 is used by another program." }));
+    expect(screen.queryByRole("button", { name: "Copy command" })).toBeNull();
+    expect(screen.getByText(/The HTTP setup appears once the server is listening/)).toBeTruthy();
+    // the command-based setup needs no token, so it stays
+    fireEvent.click(screen.getByRole("radio", { name: "Command" }));
+    expect(screen.getByRole("button", { name: "Copy command" })).toBeTruthy();
+  });
+
+  it("turns the AI switch off while changes are off", () => {
+    setup({ ...MCP_ON, allowWrite: false, allowAi: true }, LISTENING);
+    const ai = screen.getByRole("switch", { name: "Agents may use the AI features" });
+    expect(ai.getAttribute("aria-checked")).toBe("false");
+    expect((ai as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Needs “Agents may change things”/)).toBeTruthy();
+  });
 });

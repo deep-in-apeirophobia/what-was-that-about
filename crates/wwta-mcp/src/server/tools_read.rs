@@ -101,10 +101,13 @@ impl<B: Backend> WwtaServer<B> {
                     speaker: s.speaker,
                     speaker_name: s.speaker.and_then(|sp| names.get(&sp).cloned()),
                 };
-                let size = serde_json::to_string(&seg).map(|j| j.len()).unwrap_or(0);
+                let size = serde_json::to_string(&seg)
+                    .map(|j| j.chars().count())
+                    .unwrap_or(0);
                 (String::new(), Some((seg, size)))
             };
-            let size = seg.as_ref().map_or(piece.len(), |(_, n)| *n);
+            // characters, not bytes: Persian takes two bytes a letter
+            let size = seg.as_ref().map_or(piece.chars().count(), |(_, n)| *n);
             // a page always holds at least one segment, however long
             if returned > 0 && used + size > max {
                 next_segment = Some(s.id);
@@ -209,8 +212,9 @@ impl<B: Backend> WwtaServer<B> {
     }
 
     /// Searches transcripts, notes and topics of the whole library or one recording. Each hit
-    /// names the recording, the segment, its time and the matching text. Includes meaning-based
-    /// hits for recordings indexed for semantic search.
+    /// names the recording, the segment, its time and the matching text. While agents may use
+    /// the AI features, it also includes meaning-based hits for recordings indexed for
+    /// semantic search (the query then goes to the app's AI provider).
     #[tool(annotations(title = "Search", read_only_hint = true, open_world_hint = false))]
     pub async fn search(
         &self,
@@ -435,9 +439,13 @@ impl<B: Backend> WwtaServer<B> {
     /// text formats come back inline. With `path` (absolute; its folder must exist) the file
     /// is written there; an existing file is replaced only with `overwrite: true`. docx and
     /// pdf need a `path`. Writing a file needs changes to be allowed.
+    // Listed with the reads (inline exports work while changes are off), but annotated for
+    // its worst case: with `path` and `overwrite` it replaces a file.
     #[tool(annotations(
         title = "Export a transcript",
-        read_only_hint = true,
+        read_only_hint = false,
+        destructive_hint = true,
+        idempotent_hint = true,
         open_world_hint = false
     ))]
     pub async fn export_transcript(

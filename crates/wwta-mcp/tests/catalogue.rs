@@ -190,9 +190,14 @@ async fn tools_list_matches_the_design_and_the_snapshot() {
             .and_then(|t| t.annotations.clone())
             .unwrap_or_else(|| panic!("{name} has annotations"))
     };
-    for t in READ_TOOLS {
+    for t in READ_TOOLS.iter().filter(|t| **t != "export_transcript") {
         assert_eq!(hint(t).read_only_hint, Some(true), "{t} is read-only");
     }
+    // listed with the reads, but it can replace a file
+    let export = hint("export_transcript");
+    assert_eq!(export.read_only_hint, Some(false));
+    assert_eq!(export.destructive_hint, Some(true));
+    assert_eq!(hint("transcribe").destructive_hint, Some(true));
     for t in WRITE_TOOLS.iter().chain(AI_TOOLS) {
         assert_eq!(hint(t).read_only_hint, Some(false), "{t} writes");
         assert!(
@@ -200,7 +205,7 @@ async fn tools_list_matches_the_design_and_the_snapshot() {
             "{t}: destructiveHint set"
         );
     }
-    for t in ["merge_speakers", "delete_note", "delete_task"] {
+    for t in ["merge_speakers", "delete_note", "delete_task", "transcribe"] {
         assert_eq!(hint(t).destructive_hint, Some(true), "{t} is destructive");
     }
     for t in [
@@ -337,6 +342,28 @@ async fn write_and_ai_switches_hide_and_refuse_tools() {
     });
     assert_eq!(listed(&c).await, sorted(&[READ_TOOLS, WRITE_TOOLS]));
     assert_eq!(err(&c, "ask", json!({"question": "hi"})).await, AI_OFF);
+
+    // AI on but changes off: the AI tools save what they make, so they stay off too
+    backend.set_access(wwta_mcp::Access {
+        write: false,
+        ai: true,
+        app_running: true,
+    });
+    assert_eq!(listed(&c).await, sorted(&[READ_TOOLS]));
+    assert_eq!(
+        err(&c, "fix_transcript", json!({"recordingId": R1})).await,
+        WRITE_OFF
+    );
+    // both on: everything
+    backend.set_access(wwta_mcp::Access {
+        write: true,
+        ai: true,
+        app_running: true,
+    });
+    assert_eq!(
+        listed(&c).await,
+        sorted(&[READ_TOOLS, WRITE_TOOLS, AI_TOOLS])
+    );
     c.cancel().await.unwrap();
 }
 

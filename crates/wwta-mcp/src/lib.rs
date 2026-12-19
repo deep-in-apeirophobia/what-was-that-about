@@ -9,6 +9,7 @@ pub mod db_backend;
 pub mod discovery;
 pub mod error;
 pub mod proxy;
+pub mod scrub;
 pub mod server;
 pub mod stdio;
 #[cfg(any(test, feature = "test-util"))]

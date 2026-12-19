@@ -42,14 +42,17 @@ About. Open the app once to update it";
 
 pub struct DbBackend {
     data_dir: PathBuf,
-    settings: Settings,
 }
 
 impl DbBackend {
-    /// Reads `settings.json` once; the stdio process is restarted by its client often enough.
     pub fn new(data_dir: PathBuf) -> Self {
-        let settings = read_settings(&data_dir);
-        Self { data_dir, settings }
+        Self { data_dir }
+    }
+
+    /// `settings.json` as it is now: read for every request, so turning a switch off in the
+    /// app takes effect for a client that is already connected.
+    fn settings(&self) -> Settings {
+        read_settings(&self.data_dir)
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -448,7 +451,8 @@ pub fn installed_speech_models(models_dir: &Path) -> Vec<String> {
 /// change things: it writes to disk); without it, text formats come back inline (Markdown
 /// without slide pictures, which an inline answer can't carry) and Word and PDF ask for a
 /// path.
-pub fn export(db: &Db, x: &ExportIn, allow_write: bool) -> BResult<ExportOut> {
+/// `data_dir`: the app's data folder, which exports never write into.
+pub fn export(db: &Db, x: &ExportIn, allow_write: bool, data_dir: &Path) -> BResult<ExportOut> {
     let format = Format::parse(x.format.trim()).ok_or_else(|| {
         McpFail::Invalid(format!(
             "Unknown export format {}. Use txt, md, srt, vtt, csv, json, docx or pdf.",
@@ -460,7 +464,7 @@ pub fn export(db: &Db, x: &ExportIn, allow_write: bool) -> BResult<ExportOut> {
             if !allow_write {
                 return Err(McpFail::Disabled(WRITE_OFF));
             }
-            Some(export_target(p, x.overwrite)?)
+            Some(export_target(p, x.overwrite, data_dir)?)
         }
         None => None,
     };
@@ -493,6 +497,20 @@ pub fn export(db: &Db, x: &ExportIn, allow_write: bool) -> BResult<ExportOut> {
 
     match target {
         Some(path) => {
+            // Markdown puts the slide images in a folder beside the file: don't replace one
+            if format == Format::Md && options.slides && !slides.is_empty() && !x.overwrite {
+                let stem = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let dir = path.with_file_name(export::slide_dir_name(&stem));
+                if dir.exists() {
+                    return Err(McpFail::Invalid(format!(
+                        "{} already exists (the slide images go there). Pass overwrite: true to replace them.",
+                        dir.display()
+                    )));
+                }
+            }
             export::write(format, &src, &options, &path).map_err(McpFail::anyhow)?;
             let bytes = std::fs::metadata(&path)
                 .map(|m| m.len() as usize)
@@ -520,8 +538,9 @@ pub fn export(db: &Db, x: &ExportIn, allow_write: bool) -> BResult<ExportOut> {
 }
 
 /// Where an export may be written: an absolute path in a folder that exists, not a folder
-/// itself, and not an existing file unless `overwrite`.
-pub fn export_target(path: &str, overwrite: bool) -> BResult<PathBuf> {
+/// itself, not an existing file unless `overwrite`, and never inside the app's data folder
+/// `data_dir` (the library, settings and sign-in tokens live there).
+pub fn export_target(path: &str, overwrite: bool, data_dir: &Path) -> BResult<PathBuf> {
     let p = PathBuf::from(path);
     if !p.is_absolute() {
         return Err(McpFail::invalid("`path` must be an absolute path."));
@@ -539,6 +558,12 @@ pub fn export_target(path: &str, overwrite: bool) -> BResult<PathBuf> {
     if p.is_dir() {
         return Err(McpFail::Invalid(format!("{path} is a folder.")));
     }
+    let real = |d: &Path| std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
+    if real(parent).starts_with(real(data_dir)) {
+        return Err(McpFail::invalid(
+            "Exports can't be written into What Was That About's own data folder.",
+        ));
+    }
     if p.exists() && !overwrite {
         return Err(McpFail::Invalid(format!(
             "{path} already exists. Pass overwrite: true to replace it."
@@ -551,9 +576,10 @@ pub fn export_target(path: &str, overwrite: bool) -> BResult<PathBuf> {
 
 impl Backend for DbBackend {
     fn access(&self) -> Access {
+        let mcp = self.settings().mcp;
         Access {
-            write: self.settings.mcp.allow_write,
-            ai: self.settings.mcp.allow_ai,
+            write: mcp.allow_write,
+            ai: mcp.allow_ai,
             app_running: false,
         }
     }
@@ -570,7 +596,7 @@ impl Backend for DbBackend {
             recordings,
             jobs: vec![],
             speech_models_installed: installed_speech_models(&self.data_dir.join("models")),
-            default_language: self.settings.transcription_language.clone(),
+            default_language: self.settings().transcription_language,
         })
     }
 
@@ -580,7 +606,7 @@ impl Backend for DbBackend {
 
     async fn recording(&self, id: &str) -> BResult<RecordingDetailOut> {
         let id = id.to_string();
-        let model = self.settings.embedding_model.clone();
+        let model = self.settings().embedding_model;
         self.read(move |db| recording_detail(db, &id, &model)).await
     }
 
@@ -595,7 +621,7 @@ impl Backend for DbBackend {
 
     async fn related(&self, id: &str, segment: u32, limit: usize) -> BResult<Vec<SearchHit>> {
         let id = id.to_string();
-        let model = self.settings.embedding_model.clone();
+        let model = self.settings().embedding_model;
         let limit = if limit == 0 { RELATED_DEFAULT } else { limit };
         self.read(move |db| related(db, &id, segment, limit, &model))
             .await
@@ -674,7 +700,9 @@ impl Backend for DbBackend {
 
     async fn export(&self, x: ExportIn) -> BResult<ExportOut> {
         let allow_write = self.access().write;
-        self.read(move |db| export(db, &x, allow_write)).await
+        let data_dir = self.data_dir.clone();
+        self.read(move |db| export(db, &x, allow_write, &data_dir))
+            .await
     }
 
     async fn jobs(&self) -> BResult<Vec<JobOut>> {

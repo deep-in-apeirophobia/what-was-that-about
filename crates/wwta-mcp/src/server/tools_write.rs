@@ -86,7 +86,8 @@ impl<B: Backend> WwtaServer<B> {
     #[tool(annotations(
         title = "Transcribe",
         read_only_hint = false,
-        destructive_hint = false,
+        // again: replaces the transcript, with its corrections, analysis and search index
+        destructive_hint = true,
         idempotent_hint = false,
         open_world_hint = false
     ))]
@@ -94,9 +95,18 @@ impl<B: Backend> WwtaServer<B> {
         &self,
         Parameters(p): Parameters<TranscribeIn>,
     ) -> Result<Json<JobOut>, McpFail> {
+        let language = p.language.map(|l| l.trim().to_ascii_lowercase());
+        if let Some(l) = &language {
+            let code = (2..=3).contains(&l.len()) && l.chars().all(|c| c.is_ascii_lowercase());
+            if !(code || l == "auto") {
+                return Err(McpFail::invalid(
+                    "language must be an ISO 639-1 code such as \"en\" or \"fa\", or \"auto\"",
+                ));
+            }
+        }
         out(self
             .backend
-            .transcribe(&p.recording_id, p.model_id, p.language)
+            .transcribe(&p.recording_id, p.model_id, language)
             .await?)
     }
 

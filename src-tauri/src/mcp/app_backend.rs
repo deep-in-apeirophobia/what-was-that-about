@@ -37,6 +37,18 @@ pub const RECORDING_CHANGED: &str = "library://recording-changed";
 pub struct AppBackend {
     app: AppHandle,
     jobs: Arc<JobTracker>,
+    /// Moodle item ids as agents see them (opaque) → the app's own. The app's can hold a
+    /// link's query string, which may carry a signed download credential.
+    moodle_ids: std::sync::Mutex<std::collections::HashMap<String, String>>,
+}
+
+/// An agent-facing id for a Moodle item: stable for the same site, course and item.
+fn moodle_item_id(site_id: &str, course_id: i64, real: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    // DefaultHasher::new() has fixed keys, so the id survives a restart of the app
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (site_id, course_id, real).hash(&mut h);
+    format!("item-{:016x}", h.finish())
 }
 
 fn failed(e: String) -> McpFail {
@@ -45,7 +57,11 @@ fn failed(e: String) -> McpFail {
 
 impl AppBackend {
     pub fn new(app: AppHandle, jobs: Arc<JobTracker>) -> Self {
-        Self { app, jobs }
+        Self {
+            app,
+            jobs,
+            moodle_ids: Default::default(),
+        }
     }
 
     fn state(&self) -> tauri::State<'_, AppState> {
@@ -118,7 +134,7 @@ impl AppBackend {
             }
             if let Some((ModelStatus::Error, msg)) = state.model_status.lock().unwrap().get(id) {
                 let mut j = job("error", Some("error"), 0.0);
-                j.message = msg.clone();
+                j.message = wwta_mcp::scrub::opt(msg.clone());
                 return Ok(j);
             }
             return Ok(job("idle", None, 0.0));
@@ -136,7 +152,7 @@ impl AppBackend {
                 }
                 RecordingStatus::Error if rec.duration_sec.is_none() => {
                     let mut j = job("error", Some("error"), 0.0);
-                    j.message = rec.error.clone();
+                    j.message = wwta_mcp::scrub::opt(rec.error.clone());
                     j
                 }
                 _ => job("done", Some("done"), 1.0),
@@ -156,7 +172,7 @@ impl AppBackend {
                     RecordingStatus::Ready => job("done", Some("done"), 1.0),
                     RecordingStatus::Error => {
                         let mut j = job("error", Some("error"), 0.0);
-                        j.message = rec.error.clone();
+                        j.message = wwta_mcp::scrub::opt(rec.error.clone());
                         j
                     }
                     _ => job("idle", None, 0.0),
@@ -203,16 +219,19 @@ impl AppBackend {
         }
     }
 
-    /// A job just started by a command: what the tracker heard, or `fallback`.
-    fn started(&self, kind: JobKind, id: &str, fallback: JobOut) -> JobOut {
-        let key = jobs::key(kind, id);
-        match self.jobs.get(&key) {
-            Some(j) if !j.is_terminal() => j,
-            _ => {
-                self.jobs.set(fallback.clone());
-                fallback
-            }
+    /// Starts a job with `run` (the app's command). The tracker shows `queued` first, so
+    /// whatever the job reports from then on, however soon, wins over it (an earlier run's
+    /// final state doesn't). If the command refuses, the tracker goes back to what it had.
+    fn start(&self, queued: JobOut, run: impl FnOnce() -> Result<(), String>) -> BResult<JobOut> {
+        let key = jobs::key(queued.kind, &queued.id);
+        let before = self.jobs.get(&key);
+        self.jobs.set(queued.clone());
+        if let Err(e) = run() {
+            let idle = jobs::job(queued.kind, &queued.id, "idle", None, 0.0);
+            self.jobs.set(before.unwrap_or(idle));
+            return Err(failed(e));
         }
+        Ok(self.jobs.get(&key).unwrap_or(queued))
     }
 
     /// `Backend::export_slides` (appended to the contract by M1; see the shim at the end of
@@ -250,7 +269,7 @@ impl AppBackend {
             }
         };
         self.rec(recording_id)?;
-        let target = reads::export_target(path, overwrite)?;
+        let target = reads::export_target(path, overwrite, &self.state().paths.data)?;
         let slide_ids: Vec<String> = self
             .state()
             .db
@@ -348,7 +367,9 @@ impl Backend for AppBackend {
             app_version: env!("WWTA_APP_VERSION").into(),
             app_running: true,
             access: self.access().into(),
-            ai_available: s.mcp.allow_ai && !s.openrouter_api_key.trim().is_empty(),
+            ai_available: s.mcp.allow_ai
+                && s.mcp.allow_write
+                && !s.openrouter_api_key.trim().is_empty(),
             recordings,
             jobs: self.jobs.active(),
             speech_models_installed: reads::installed_speech_models(&state.paths.models),
@@ -382,6 +403,15 @@ impl Backend for AppBackend {
         let rid = q.recording_id.filter(|r| !r.is_empty());
         if let Some(id) = &rid {
             self.with_db(|db| reads::require_recording(db, id))?;
+        }
+        // semantic hits embed the query with the AI provider: only when agents may use it
+        let access = self.access();
+        if !(access.ai && access.write) {
+            let q = SearchIn {
+                recording_id: rid,
+                ..q
+            };
+            return self.with_db(|db| reads::search(db, &q));
         }
         let limit = q
             .limit
@@ -466,12 +496,13 @@ impl Backend for AppBackend {
     /// Rendered from a read-only connection of its own on a blocking thread, so a long PDF
     /// doesn't hold the app's database lock.
     async fn export(&self, x: ExportIn) -> BResult<ExportOut> {
-        let library = self.state().paths.data.join("library.sqlite");
+        let data_dir = self.state().paths.data.clone();
+        let library = data_dir.join("library.sqlite");
         let allow_write = self.access().write;
         let format = x.format.trim().to_string();
         let out = tokio::task::spawn_blocking(move || {
             let db = Db::open_read_only(&library).map_err(McpFail::anyhow)?;
-            reads::export(&db, &x, allow_write)
+            reads::export(&db, &x, allow_write, &data_dir)
         })
         .await
         .map_err(McpFail::failed)??;
@@ -516,18 +547,48 @@ impl Backend for AppBackend {
             }
             JobKind::Transcription => {
                 self.rec(&id)?;
-                commands::cancel_transcription(self.app.clone(), self.state(), id.clone());
-                // a queued placeholder for an import's transcription isn't in the worker yet
-                if let Some(j) = self.jobs.get(key) {
-                    if j.stage.as_deref() == Some("waitingForImport") {
-                        self.jobs
-                            .set(jobs::job(key.kind, &id, "cancelled", None, 0.0));
-                    }
+                let tracked = self.jobs.get(key).filter(|j| !j.is_terminal());
+                // queued behind an import: it isn't in the worker yet, and the import queues it
+                if tracked
+                    .as_ref()
+                    .is_some_and(|j| j.stage.as_deref() == Some(jobs::AFTER_IMPORT))
+                {
+                    return Err(McpFail::invalid(
+                        "This transcription starts when its import finishes; cancel it then.",
+                    ));
+                }
+                // The worker runs one job per recording and cancels by recording: cancel only
+                // when that job is this transcription, not a speaker detection.
+                if tracked.is_some() && self.state().worker.is_active(&id) {
+                    // first: cancelling a re-transcription sets the recording back to ready,
+                    // which would otherwise read as done
+                    self.jobs.set(jobs::job(
+                        key.kind,
+                        &id,
+                        "cancelled",
+                        Some("cancelled"),
+                        0.0,
+                    ));
+                    commands::cancel_transcription(self.app.clone(), self.state(), id.clone());
                 }
             }
             JobKind::Speakers => {
                 self.rec(&id)?;
-                commands::cancel_speakers(self.app.clone(), self.state(), id.clone());
+                let tracked = self.jobs.get(key).filter(|j| !j.is_terminal());
+                let transcribing = self
+                    .jobs
+                    .get(&jobs::key(JobKind::Transcription, &id))
+                    .is_some_and(|j| !j.is_terminal());
+                if tracked.is_some() && !transcribing && self.state().worker.is_active(&id) {
+                    self.jobs.set(jobs::job(
+                        key.kind,
+                        &id,
+                        "cancelled",
+                        Some("cancelled"),
+                        0.0,
+                    ));
+                    commands::cancel_speakers(self.app.clone(), self.state(), id.clone());
+                }
             }
             JobKind::Slides => {
                 self.rec(&id)?;
@@ -591,32 +652,26 @@ impl Backend for AppBackend {
         language: Option<String>,
     ) -> BResult<JobOut> {
         self.rec(id)?;
-        commands::transcribe(self.app.clone(), id.into(), model, language).map_err(failed)?;
-        Ok(self.started(
-            JobKind::Transcription,
-            id,
+        self.start(
             jobs::job(JobKind::Transcription, id, "queued", Some("queued"), 0.0),
-        ))
+            || commands::transcribe(self.app.clone(), id.into(), model, language),
+        )
     }
 
     async fn detect_speakers(&self, id: &str) -> BResult<JobOut> {
         self.rec(id)?;
-        commands::detect_speakers(self.app.clone(), id.into()).map_err(failed)?;
-        Ok(self.started(
-            JobKind::Speakers,
-            id,
+        self.start(
             jobs::job(JobKind::Speakers, id, "queued", Some("queued"), 0.0),
-        ))
+            || commands::detect_speakers(self.app.clone(), id.into()),
+        )
     }
 
     async fn scan_slides(&self, id: &str) -> BResult<JobOut> {
         self.rec(id)?;
-        crate::slides::scan_slides(self.app.clone(), id.into(), None).map_err(failed)?;
-        Ok(self.started(
-            JobKind::Slides,
-            id,
+        self.start(
             jobs::job(JobKind::Slides, id, "running", Some("running"), 0.0),
-        ))
+            || crate::slides::scan_slides(self.app.clone(), id.into(), None),
+        )
     }
 
     async fn install_model(&self, model_id: &str) -> BResult<JobOut> {
@@ -625,10 +680,7 @@ impl Backend for AppBackend {
                 "Unknown model {model_id}; list_speech_models lists them."
             )));
         }
-        commands::install_model(self.app.clone(), model_id.into()).map_err(failed)?;
-        Ok(self.started(
-            JobKind::ModelInstall,
-            model_id,
+        self.start(
             jobs::job(
                 JobKind::ModelInstall,
                 model_id,
@@ -636,7 +688,8 @@ impl Backend for AppBackend {
                 Some("downloading"),
                 0.0,
             ),
-        ))
+            || commands::install_model(self.app.clone(), model_id.into()),
+        )
     }
 
     async fn rename_recording(&self, id: &str, title: &str) -> BResult<RecordingOut> {
@@ -808,12 +861,19 @@ impl Backend for AppBackend {
 
     async fn analyze(&self, id: &str, cancel: CancellationToken) -> BResult<Analysis> {
         self.rec(id)?;
-        self.cancellable(
-            cancel,
-            None,
-            commands::analyze(self.app.clone(), id.into(), None),
-        )
-        .await
+        let r = self
+            .cancellable(
+                cancel,
+                None,
+                commands::analyze(self.app.clone(), id.into(), None),
+            )
+            .await;
+        // a new analysis of an analyzed recording doesn't change `hasAnalysis`, which is
+        // what the open page watches
+        if r.is_ok() {
+            self.changed(id);
+        }
+        r
     }
 
     async fn fix_transcript(&self, id: &str, cancel: CancellationToken) -> BResult<FixSummary> {
@@ -949,7 +1009,13 @@ impl Backend for AppBackend {
             crate::moodle::moodle_list_recordings(self.app.clone(), site_id.into(), course_id)
                 .await
                 .map_err(failed)?;
-        convert(list)
+        let mut out: MoodleRecordingsOut = convert(list)?;
+        let mut ids = self.moodle_ids.lock().unwrap();
+        for item in out.sections.iter_mut().flat_map(|s| s.items.iter_mut()) {
+            let opaque = moodle_item_id(site_id, course_id, &item.id);
+            ids.insert(opaque.clone(), std::mem::replace(&mut item.id, opaque));
+        }
+        Ok(out)
     }
 
     async fn moodle_import(
@@ -961,24 +1027,41 @@ impl Backend for AppBackend {
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Row {
-            item_id: String,
             recording: Option<Recording>,
             error: Option<String>,
         }
+        let lookup = |ids: &[String]| -> Vec<Option<String>> {
+            let map = self.moodle_ids.lock().unwrap();
+            ids.iter().map(|i| map.get(i).cloned()).collect()
+        };
+        let mut real = lookup(&item_ids);
+        if real.iter().any(Option::is_none) {
+            // listed before the app restarted, or never: list the course again
+            self.moodle_recordings(site_id, course_id).await?;
+            real = lookup(&item_ids);
+        }
+        // an id that still isn't known gets the command's own "not in the course" answer
+        let real: Vec<String> = real
+            .into_iter()
+            .zip(&item_ids)
+            .map(|(r, asked)| r.unwrap_or_else(|| format!("unknown:{asked}")))
+            .collect();
         let results =
-            crate::moodle::moodle_import(self.app.clone(), site_id.into(), course_id, item_ids)
+            crate::moodle::moodle_import(self.app.clone(), site_id.into(), course_id, real)
                 .await
                 .map_err(failed)?;
         let results: Vec<Row> = convert(results)?;
         let transcribes = crate::worker::default_model(&self.state()).is_some();
+        // one result per requested item, in order
         Ok(results
             .into_iter()
-            .map(|r| {
+            .zip(item_ids)
+            .map(|(r, asked)| {
                 if let Some(rec) = &r.recording {
                     self.jobs.import_started(&rec.id, transcribes);
                 }
                 MoodleImportOut {
-                    item_id: r.item_id,
+                    item_id: asked,
                     recording: r.recording.as_ref().map(RecordingOut::from),
                     error: r.error,
                 }
@@ -999,6 +1082,15 @@ fn convert<T: serde::de::DeserializeOwned>(v: impl serde::Serialize) -> BResult<
 mod tests {
     use super::*;
     use wwta_core::types::Recording;
+
+    #[test]
+    fn moodle_item_ids_are_opaque_and_stable() {
+        let real = "embed:5:/video.mp4?X-Amz-Signature=secret";
+        let a = moodle_item_id("s1", 7, real);
+        assert_eq!(a, moodle_item_id("s1", 7, real));
+        assert!(!a.contains("secret") && a.starts_with("item-"), "{a}");
+        assert_ne!(a, moodle_item_id("s1", 8, real));
+    }
 
     #[test]
     fn moodle_results_drop_account_details() {

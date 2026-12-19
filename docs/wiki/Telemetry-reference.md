@@ -182,7 +182,7 @@ properties are counts, flags, ids of models or settings, buckets, timings or err
 | `doc viewed` | `docproto.rs` | Size of the doc in characters |
 | `slides scanned`, `slide added`, `slides exported` | `slides.rs` | Outcome, slide count, whether cropped, seconds, format, layout |
 | `update downloaded` | `updater.rs` | From and to build, which components, bytes, channel |
-| `mcp request` | `mcp/http.rs` (the listener, once a tool call's response ends) | `tool` (the tool's name), `transport` (`stdio` when a `--mcp` process forwarded it, marked by its `x-wwta-via: stdio` header; else `http`), `success`, `latency_ms`, `client` (the name the client gave in `initialize`, for example `claude-code`). Names keep only letters, digits and `-_. /@`, at most 64 characters. Never arguments, results, ids, paths or query text. Tool errors aren't sent to Sentry. A `--mcp` process with the app closed sends nothing. |
+| `mcp request` | `mcp/http.rs` (the listener, once a tool call's response ends) | `tool` (the tool's name), `transport` (`stdio` when a `--mcp` process forwarded it, marked by its `x-wwta-via: stdio` header; else `http`), `success`, `latency_ms`, `client` (the name the client gave in `initialize`, for example `claude-code`). A tool name that isn't in the catalogue is recorded as `other`; client names keep letters, digits and `-_. ` (at most 64), and one with a slash is recorded as `other`. Never arguments, results, ids, paths or query text. Tool errors aren't sent to Sentry. A `--mcp` process with the app closed sends nothing. |
 
 ### Events from the UI
 

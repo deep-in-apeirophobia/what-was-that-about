@@ -27,13 +27,15 @@ The picker uses HTTP for most agents. Claude Desktop only supports the command: 
 
 ## What agents can do
 
-| Always (reading) | With **Agents may change things** (on by default) | With **Agents may use the AI features** (off by default) |
+| Always (reading) | With **Agents may change things** (on by default) | With **Agents may use the AI features** too (off by default) |
 |---|---|---|
 | List and search recordings, read transcripts, summaries, chapters, topics, notes, tasks, docs, chats, speakers and slides; check on running jobs; export a transcript as text; with the app open, list the courses and recordings of Moodle sites you connected | Import files, links (a media file, BigBlueButton or Adobe Connect) or recordings from a connected Moodle course, transcribe, detect speakers, find slides, install a speech model, rename recordings and speakers, correct sentences, add and edit notes and tasks, export to a file | Analyze, fix the transcript, Ask, make and change Docs, name speakers, turn on semantic search |
 
 Agents can't delete recordings, change your settings, or read your OpenRouter key, the access token or your Moodle sign-in. They also can't connect a Moodle site or use the sign-in window, because both need you to sign in yourself: connect the site in the app first (**Moodle course…**), and agents can then use it.
 
-The AI switch runs the app's own AI features with your OpenRouter key, so those calls cost money and send transcript text to OpenRouter, as when you use them yourself. Most agents don't need it: they can read the transcript and do the work themselves.
+The AI switch runs the app's own AI features with your OpenRouter key, so those calls cost money and send transcript text to OpenRouter, as when you use them yourself. It needs **Agents may change things** too, because these features save what they make. Most agents don't need it: they can read the transcript and do the work themselves. Without it, an agent's searches stay on your computer (no meaning-based matches).
+
+Recordings an agent imports or transcribes follow your settings, like your own imports: if **Analyze automatically** is on, they are analyzed with your OpenRouter key too.
 
 Long jobs, such as transcribing an hour of audio, run in the app as usual. The agent starts the job and then checks on it until it's done. You can watch it in the app too.
 
@@ -94,7 +96,7 @@ Antigravity's file location and field names come from its documentation at the t
 |---|---|---|
 | Let agents on this computer connect | Off | Starts or stops the server. Off also stops the command-based connection. |
 | Agents may change things | On | Off leaves agents only the reading tools. |
-| Agents may use the AI features | Off | Lets agents run the app's AI features with your key. |
+| Agents may use the AI features | Off | Lets agents run the app's AI features with your key. Needs **Agents may change things**. |
 | Port | 47821 | Where the server listens. Change it only if another program uses it, then set up your agents again. |
 | Access token | Made when you first turn it on | HTTP agents send it with every request. **Regenerate** makes a new one; agents with the old one stop connecting until you paste the new one. |
 
@@ -110,7 +112,7 @@ The access token is stored in `settings.json` as plain text, like the OpenRouter
 
 | What you see | What to do |
 |---|---|
-| "Port 47821 is used by another program" | Another program has that port. Pick another port, such as 47822, then copy the setup again for each agent. |
+| "Port 47821 is used by another program" | Another program has that port. Pick another port, such as 47822, then copy the setup again for each agent. Until the server listens, the picker shows no HTTP setup, so your token isn't sent to that program. |
 | The agent says it can't connect, or gets "401" | Check that the app is open and the status line says "Listening". If you regenerated the token or changed the port, copy the setup again. |
 | "What Was That About isn't running. Open it to …" | The agent uses the command and the app is closed. Reading works; open the app to change things. |
 | "MCP access is turned off" | Turn on **Let agents on this computer connect**. |

@@ -31,6 +31,7 @@ tokio.workspace = true
 log.workspace = true
 tokio-util = "0.7"
 base64 = "0.22"
+regex = "1"
 dirs = "7"
 # The proxy's own client to the app: no proxy settings, no redirects (rmcp's default client
 # would honour HTTP_PROXY and send the token there).

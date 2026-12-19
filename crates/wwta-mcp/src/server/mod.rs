@@ -1,7 +1,8 @@
 //! The catalogue: tools, resources and prompts over a [`Backend`] (section 4 of the design).
 //!
 //! Tools come in three routers. Read tools are always listed. Write tools are listed while
-//! [`Access::write`] is on and AI tools while [`Access::ai`] is on; access is read on every
+//! [`Access::write`] is on and AI tools while [`Access::ai`] and [`Access::write`] are on
+//! (they save what they make); access is read on every
 //! request, so turning a switch off in Settings takes effect at once. A hidden tool that is
 //! called anyway answers with [`WRITE_OFF`] / [`AI_OFF`] as a tool error, and a write or AI
 //! tool while the app is closed with [`McpFail::NeedsApp`].
@@ -114,7 +115,8 @@ impl<B: Backend> WwtaServer<B> {
         if access.write {
             tools.extend(self.write.list_all());
         }
-        if access.ai {
+        // AI tools save what they make (analyses, docs, fixed transcripts): they need both
+        if access.ai && access.write {
             tools.extend(self.ai.list_all());
         }
         tools.sort_by(|a, b| a.name.cmp(&b.name));
@@ -139,6 +141,7 @@ impl<B: Backend> WwtaServer<B> {
             ToolKind::Read => None,
             ToolKind::Write if !access.write => Some(McpFail::Disabled(WRITE_OFF)),
             ToolKind::Ai if !access.ai => Some(McpFail::Disabled(AI_OFF)),
+            ToolKind::Ai if !access.write => Some(McpFail::Disabled(WRITE_OFF)),
             ToolKind::Write if !access.app_running => Some(McpFail::NeedsApp("make changes")),
             ToolKind::Ai if !access.app_running => Some(McpFail::NeedsApp("use its AI features")),
             _ => None,

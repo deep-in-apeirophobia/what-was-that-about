@@ -181,15 +181,18 @@ pub(super) async fn read<B: Backend>(b: &B, uri: &str) -> Result<ReadResourceRes
             let (segs, speakers) = b.segments(id).await.map_err(fail)?;
             let names = speaker_names(&speakers);
             let mut out = String::new();
+            let mut chars = 0;
             for s in &segs {
                 let line = transcript_line(s, &names);
-                if out.len() + line.len() > TRANSCRIPT_RESOURCE_CHARS {
+                let n = line.chars().count();
+                if chars + n > TRANSCRIPT_RESOURCE_CHARS {
                     out.push_str(&format!(
                         "[…cut at segment {}; read on with the get_transcript tool, fromSegment={}]\n",
                         s.id, s.id
                     ));
                     break;
                 }
+                chars += n;
                 out.push_str(&line);
             }
             Ok(text(uri, out, "text/plain"))

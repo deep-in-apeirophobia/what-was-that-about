@@ -72,6 +72,14 @@ pub async fn serve<B: Backend>(
             return;
         }
     };
+    // telemetry records only the catalogue's own tool names
+    let known: Arc<std::collections::HashSet<String>> = Arc::new(
+        wwta_mcp::WwtaServer::new(backend.clone())
+            .all_tools()
+            .into_iter()
+            .map(|t| t.name.to_string())
+            .collect(),
+    );
     let service = wwta_mcp::http_service(backend, port, ct.child_token());
     let cfg = Arc::new(GuardConfig {
         port,
@@ -91,17 +99,23 @@ pub async fn serve<B: Backend>(
             },
             _ = ct.cancelled() => break,
         };
-        let (service, cfg, ct, hooks, clients) = (
+        let (service, cfg, ct, hooks, clients, known) = (
             service.clone(),
             cfg.clone(),
             ct.clone(),
             hooks.clone(),
             clients.clone(),
+            known.clone(),
         );
         tokio::spawn(async move {
             let svc = hyper::service::service_fn(move |req: Request<Incoming>| {
-                let (service, cfg, hooks, clients) =
-                    (service.clone(), cfg.clone(), hooks.clone(), clients.clone());
+                let (service, cfg, hooks, clients, known) = (
+                    service.clone(),
+                    cfg.clone(),
+                    hooks.clone(),
+                    clients.clone(),
+                    known.clone(),
+                );
                 async move {
                     let (parts, body) = req.into_parts();
                     if let Err(status) = guard::check(&parts, &cfg) {
@@ -131,6 +145,11 @@ pub async fn serve<B: Backend>(
                             resp
                         }
                         Some(Rpc::ToolCall { tool }) => {
+                            let tool = if known.contains(&tool) {
+                                tool
+                            } else {
+                                "other".to_string()
+                            };
                             let client = session.and_then(|s| clients.get(&s));
                             let ok = resp.status() == StatusCode::OK;
                             let done = move |success: bool, latency: Duration| {
@@ -196,12 +215,18 @@ impl Rpc {
     }
 }
 
-/// A short name safe to record: letters, digits and `-_. /@`, at most 64 characters.
+/// A short name safe to record: letters, digits and `-_. `, at most 64 characters. Anything
+/// with a slash may be a path: `other`.
 fn clean(s: &str) -> String {
+    if s.contains(['/', '\\']) {
+        return "other".into();
+    }
     s.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || "-_. /@".contains(*c))
+        .filter(|c| c.is_ascii_alphanumeric() || "-_. ".contains(*c))
         .take(64)
-        .collect()
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// Client names by session id.
@@ -420,6 +445,8 @@ mod tests {
         assert_eq!(Rpc::parse(br#"{"method":"tools/list"}"#), None);
         assert_eq!(Rpc::parse(b"not json"), None);
         assert_eq!(clean(&"x".repeat(100)).len(), 64);
+        assert_eq!(clean("/home/sam/bin/agent"), "other");
+        assert_eq!(clean(r"C:\\Users\\sam"), "other");
     }
 
     async fn watch(frames: &[&str]) -> (bool, bool) {
@@ -555,7 +582,7 @@ mod tests {
         assert_eq!(calls[0].transport, "stdio");
         assert_eq!(calls[0].client.as_deref(), Some("test"));
         assert!(calls[0].success, "{calls:?}");
-        assert_eq!(calls[1].tool, "no_such_tool");
+        assert_eq!(calls[1].tool, "other", "unknown tool names aren't recorded");
         assert_eq!(calls[1].transport, "http");
         assert!(!calls[1].success, "{calls:?}");
 

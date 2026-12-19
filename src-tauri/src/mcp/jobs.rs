@@ -21,7 +21,7 @@ use crate::events;
 const KEEP_FINISHED: Duration = Duration::from_secs(10 * 60);
 
 /// Stage of the transcription a fresh import will queue once the file is decoded.
-const AFTER_IMPORT: &str = "waitingForImport";
+pub const AFTER_IMPORT: &str = "waitingForImport";
 
 type Handler = fn(&JobTracker, &Value);
 
@@ -80,7 +80,9 @@ impl JobTracker {
     }
 
     /// Record a job's new state; wakes waiters when it differs from the last one.
-    pub fn set(&self, job: JobOut) {
+    pub fn set(&self, mut job: JobOut) {
+        // progress and error messages come from the app's errors, which can name files
+        job.message = wwta_mcp::scrub::opt(job.message);
         let mut jobs = self.jobs.lock().unwrap();
         prune(&mut jobs);
         let k = key(job.kind, &job.id);

@@ -437,6 +437,14 @@ async fn exports_inline_and_to_a_path() {
         .await,
     );
 
+    // never into the app's own data folder, even with overwrite
+    for name in ["settings.json", "library.sqlite", "new.txt"] {
+        let inside = dir.path().join(name).to_string_lossy().into_owned();
+        let msg = invalid(b.export(export_in("txt", Some(inside), true)).await);
+        assert!(msg.contains("data folder"), "{msg}");
+    }
+    assert!(!dir.path().join("new.txt").exists());
+
     // agents may not change things: writing a file is a change
     std::fs::write(
         dir.path().join("settings.json"),

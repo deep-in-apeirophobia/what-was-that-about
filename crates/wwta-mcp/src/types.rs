@@ -53,7 +53,8 @@ impl From<&Recording> for RecordingOut {
             has_analysis: r.has_analysis,
             topics: r.tags.clone(),
             blurb: r.blurb.clone(),
-            error: r.error.clone(),
+            // the app's error text can name a file
+            error: crate::scrub::opt(r.error.clone()),
         }
     }
 }
@@ -178,7 +179,8 @@ impl JobOut {
 pub struct AccessOut {
     /// Tools that change the library are available.
     pub write: bool,
-    /// Tools that run the app's AI features are available.
+    /// Tools that run the app's AI features are available (they need changes allowed too,
+    /// since they save what they make).
     pub ai: bool,
 }
 
@@ -186,7 +188,7 @@ impl From<Access> for AccessOut {
     fn from(a: Access) -> Self {
         Self {
             write: a.write,
-            ai: a.ai,
+            ai: a.ai && a.write,
         }
     }
 }

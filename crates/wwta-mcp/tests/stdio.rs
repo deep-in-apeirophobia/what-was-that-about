@@ -293,6 +293,9 @@ async fn while_mcp_is_off_tools_list_but_calls_are_refused() {
         r.content[0].as_text().map(|t| t.text.as_str()),
         Some(MCP_OFF)
     );
+    // resources list nothing of the library
+    let resources = client.list_all_resources().await.unwrap();
+    assert!(resources.is_empty(), "{resources:?}");
     assert_eq!(app.requests(), 0, "the app isn't contacted");
 
     // turned on again: calls work without restarting the client
@@ -414,4 +417,34 @@ async fn relays_progress_and_cancellation() {
 
     client.cancel().await.unwrap();
     app.stop();
+}
+
+#[tokio::test]
+async fn switches_turned_off_reach_a_connected_client() {
+    let dir = tempfile::tempdir().unwrap();
+    library(dir.path(), 1);
+    std::fs::write(
+        dir.path().join("settings.json"),
+        r#"{"mcp":{"enabled":true,"allowWrite":true}}"#,
+    )
+    .unwrap();
+    let (client, _) = client(dir.path()).await;
+    let out = dir.path().join("out.txt");
+    std::fs::write(&out, "keep").unwrap();
+    // changes turned off in the app while the client stays connected (app closed)
+    std::fs::write(
+        dir.path().join("settings.json"),
+        r#"{"mcp":{"enabled":true,"allowWrite":false}}"#,
+    )
+    .unwrap();
+    let mut p = CallToolRequestParams::new("export_transcript");
+    p.arguments = serde_json::json!({
+        "recordingId": "r0", "format": "txt", "path": out, "overwrite": true
+    })
+    .as_object()
+    .cloned();
+    let r = client.call_tool(p).await.unwrap();
+    assert_eq!(r.is_error, Some(true));
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "keep");
+    client.cancel().await.unwrap();
 }

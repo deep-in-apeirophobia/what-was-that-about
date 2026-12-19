@@ -93,7 +93,7 @@ effort; readers also check the pid).
 | `port` | `47821` | Fixed, so saved client configs stay valid. A busy port gives `portInUse` |
 | `token` | `""` | Bearer token; created on first enable (`mcp::before_save`) |
 | `allowWrite` | `true` | Expose the write tools |
-| `allowAi` | `false` | Expose the AI tools |
+| `allowAi` | `false` | Expose the AI tools (only together with `allowWrite`, since they save what they make) |
 
 **Token.** 32 random bytes from the OS (`getrandom`), base64url without padding, stored in
 `settings.json` (mode 0600 on Unix). `mcp_regenerate_token` replaces it. The stdio process reads
@@ -138,13 +138,25 @@ authentication goes first). It is a pure function over the request head, with un
 
 Rules in the catalogue:
 
+- Access is read on every request (the stdio process reads `settings.json` each time), so a
+  switch turned off applies to clients that are already connected.
 - `allowWrite == false`: write tools are not listed, and calling one is rejected.
   `export_transcript` with a `path` counts as a write.
-- `allowAi == false`: the same for the AI tools.
+- AI tools need `allowAi` and `allowWrite`: they save analyses, docs, fixed transcripts and
+  chats. Otherwise they are not listed and are rejected.
+- Without the AI tools, `search` is lexical only: semantic hits would send the query to the AI
+  provider.
 - `import_recordings` needs absolute paths to existing files. Exports with a `path` need an
-  absolute path whose folder exists, and refuse to overwrite without `overwrite: true`. Exports
-  without a path return the content inline.
+  absolute path whose folder exists, outside the app's data folder, and refuse to overwrite
+  (the file, or a Markdown export's slide folder) without `overwrite: true`. Exports without a
+  path return the content inline.
 - No tool returns `settings.json`, the OpenRouter key, the MCP token or the library's file paths.
+  Recording errors, job messages and failures from the app's commands pass through
+  `wwta_mcp::scrub::paths`, which replaces absolute paths and `token=`/`session=`/`key=` values.
+- Moodle item ids are opaque (`item-…`): the app's own ids can hold a link's query string. The
+  app maps them back on import, listing the course again if it has to.
+- While MCP is off, the stdio entry still lists tools, prompts and templates (so a client's
+  startup doesn't fail) but lists no resources, and refuses every call and read.
 - Docs HTML is model output and untrusted; `get_doc` says so in its description.
 
 Refusals are short `text/plain` bodies ("missing or wrong access token", "only local clients may
@@ -164,7 +176,9 @@ need no sign-in.
 ## Catalogue
 
 Server name `wwta`, title "What Was That About". Tool names are snake_case, arguments camelCase.
-Every tool returns `structuredContent` with an `outputSchema`, plus a short text rendering.
+Every tool but `get_slide_image` (an MCP image) returns `structuredContent` with an
+`outputSchema`, plus a short text rendering. Schemas leave out schemars' numeric `format`s
+(`uint32`, …), which aren't JSON Schema formats and make Ajv-based clients warn.
 R = `readOnlyHint`, D = `destructiveHint`, I = `idempotentHint`, O = `openWorldHint` (contacts a
 server outside the computer). 55 tools: 27 read, 21 write, 7 AI.
 
@@ -174,13 +188,16 @@ the snapshot.
 
 ### Read tools (always; both backends)
 
+`export_transcript` is listed with them, since inline exports work while changes are off, but
+it is annotated D I: with a `path` and `overwrite` it replaces a file.
+
 | Tool | Input | Returns |
 |---|---|---|
 | `get_status` R | | App version, whether the app runs, access flags, AI availability, recording count, running jobs, installed speech models, default language |
 | `list_recordings` R | `query?`, `status?`, `topic?`, `limit?` (≤ 100, default 50), `cursor?` | A page of recordings, newest first, without file paths |
 | `get_recording` R | `recordingId` | The recording plus summary, counts of chapters, notes and slides, docs, speakers, whether semantic search is on, the running job |
 | `get_transcript` R | `recordingId`, `fromSegment?`, `toSegment?`, `speakers?`, `format?` (`text` or `segments`), `maxChars?` (≤ 100k, default 24k) | Lines like `[12] (03:21) Sara: …`, or segments; `nextSegment` when cut, `totalSegments` |
-| `search` R | `query`, `recordingId?`, `limit?` (≤ 100, default 20) | Search hits; in the app also semantic hits when indexed |
+| `search` R | `query`, `recordingId?`, `limit?` (≤ 100, default 20) | Search hits; with the AI tools allowed and the app running, also semantic hits for indexed recordings |
 | `related_segments` R | `recordingId`, `segmentId`, `limit?` | Search hits |
 | `list_topics` R, `get_topic` R | `topic` for `get_topic` | Topics with counts; the segments of one topic |
 | `get_analysis` R | `recordingId` | Summary, key points, chapters, topics, action items, or null |
@@ -191,8 +208,8 @@ the snapshot.
 | `list_tasks` R | `done?`, `recordingId?`, `category?` | Tasks |
 | `list_docs` R, `get_doc` R | `recordingId`; `docId` | Docs; one doc's title and HTML |
 | `list_chats` R, `get_chat` R | `recordingId?`; `threadId` | Ask conversations; one conversation's messages as text |
-| `list_speech_models` R | | Speech models, installed or not, with languages and speed estimates |
-| `export_transcript` R | `recordingId`, `format` (`txt`, `md`, `srt`, `vtt`, `csv`, `json`, `docx`, `pdf`), `options?`, `path?`, `overwrite?` | Text inline, or the path written (`docx` and `pdf` need a `path`; a `path` needs changes to be allowed) |
+| `list_speech_models` R | | Speech models, installed or not: languages with word error rates, size, GPU support |
+| `export_transcript` D I | `recordingId`, `format` (`txt`, `md`, `srt`, `vtt`, `csv`, `json`, `docx`, `pdf`), `options?`, `path?`, `overwrite?` | Text inline, or the path written (`docx` and `pdf` need a `path`; a `path` needs changes to be allowed) |
 | `list_jobs` R, `get_job` R | `kind`, `id` for `get_job` | Queued and running jobs |
 | `wait_for_job` R | `kind`, `id`, `timeoutSec?` (1–50, default 25) | The job at its next terminal state, or as it is at the timeout |
 | `list_moodle_sites` R | | The Moodle sites the user connected in the app: id, address, name, whether it needs a new sign-in. No tokens or usernames. App only |
@@ -206,7 +223,7 @@ the snapshot.
 | `import_recordings` | `paths` (absolute) | Recordings; transcription queues itself when a model is installed |
 | `import_url` O | `url`, `title?` | Recording. A link to a media file, or a BigBlueButton or Adobe Connect recording; it downloads, then transcribes |
 | `import_moodle_recordings` O | `siteId`, `courseId`, `itemIds` (at most 50) | One result per item: the new recording, or why it failed |
-| `transcribe` | `recordingId`, `modelId?`, `language?` | Job (queued) |
+| `transcribe` D | `recordingId`, `modelId?`, `language?` (ISO 639-1 or `auto`) | Job (queued). Again on a transcribed recording, it replaces the transcript |
 | `detect_speakers`, `scan_slides` | `recordingId` | Job |
 | `install_speech_model` I O | `modelId` | Job; downloads from Hugging Face |
 | `cancel_job` I | `kind`, `id` | Job |
@@ -220,7 +237,7 @@ the snapshot.
 | `add_action_items_to_tasks` I | `recordingId`, `indexes?` | The tasks added |
 | `export_slides` I | `recordingId`, `path`, `format?` (`pdf`, `images`, `md`), `layout?` (`unique`, `timeline`), `overwrite?` | `{path, bytes}` |
 
-### AI tools (`allowAi`; app must run)
+### AI tools (`allowAi` and `allowWrite`; app must run)
 
 Each description starts with "Uses the app's AI provider; may cost money and sends transcript
 text to it."
@@ -230,7 +247,7 @@ text to it."
 | `analyze_recording` O | `recordingId` | Analysis |
 | `fix_transcript` O | `recordingId` | Fix summary |
 | `name_speakers` O | `recordingId` | Speakers |
-| `ask` O | `question`, `recordingId?`, `threadId?` | `{threadId, answer}`; status lines arrive as progress |
+| `ask` O | `question`, `recordingId?`, `threadId?` | `{threadId, answer}`; a progress notification every few seconds while it runs |
 | `generate_doc` O | `recordingId`, `prompt`, `template?` | `{docId, title}` |
 | `revise_doc` O | `docId`, `instruction` | `{docId, title}` |
 | `enable_semantic_search` I O | `recordingId` | `{indexed: true}` |
@@ -273,9 +290,10 @@ Cancelling `wait_for_job` only stops the wait. Cancelling an AI tool cancels the
 One event per tool call, `mcp request`, sent by the HTTP listener
 ([`http.rs`](../../src-tauri/src/mcp/http.rs)) when the call's response ends: `tool` (its name),
 `transport` (`stdio` when the request carries `x-wwta-via: stdio`, else `http`), `success`,
-`latency_ms`, and `client` (the name from the session's `initialize` `clientInfo`). Names are cut
-to 64 characters of letters, digits and `-_. /@`. Never arguments, results, ids, paths or query
-text. A stdio process serving the library itself (app closed) records nothing. `app opened` and
+`latency_ms`, and `client` (the name from the session's `initialize` `clientInfo`). A tool name
+that isn't in the catalogue is recorded as `other`. Client names keep letters, digits and `-_. `
+(at most 64); one with a slash or backslash is recorded as `other`. Never arguments, results,
+ids, paths or query text. A stdio process serving the library itself (app closed) records nothing. `app opened` and
 `settings changed` carry `mcp_enabled`. See [Telemetry](Telemetry-reference.md).
 
 ## Adding a tool

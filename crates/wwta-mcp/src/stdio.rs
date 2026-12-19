@@ -306,6 +306,10 @@ impl ServerHandler for Router {
         ctx: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
         let route = self.route(&ctx).await;
+        // the list names recordings: nothing of the library while MCP is off
+        if matches!(route, Route::Off) {
+            return Ok(ListResourcesResult::with_all_items(vec![]));
+        }
         let request = ClientRequest::ListResourcesRequest(paginated(params.clone()));
         self.dispatch(
             route,

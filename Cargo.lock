@@ -7711,6 +7711,7 @@ dependencies = [
  "hyper-util",
  "libc",
  "log",
+ "regex",
  "reqwest",
  "rmcp",
  "schemars 1.2.3",

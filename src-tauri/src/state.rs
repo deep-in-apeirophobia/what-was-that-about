@@ -121,8 +121,21 @@ pub fn load_settings(path: &Path, earlier_install: bool) -> Settings {
 }
 
 pub fn store_settings(path: &Path, s: &Settings) -> Result<()> {
+    use std::io::Write;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(s)?)?;
+    // it holds the OpenRouter key and the MCP token: only this user may read it, from the
+    // first byte (a leftover from an interrupted save is replaced)
+    let _ = std::fs::remove_file(&tmp);
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    let mut f = open.open(&tmp)?;
+    f.write_all(&serde_json::to_vec_pretty(s)?)?;
+    drop(f);
     std::fs::rename(&tmp, path)?;
     #[cfg(unix)]
     {

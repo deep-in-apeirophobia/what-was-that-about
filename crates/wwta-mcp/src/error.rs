@@ -44,7 +44,12 @@ impl McpFail {
     }
 
     pub fn into_tool_result(self) -> CallToolResult {
-        CallToolResult::error(vec![ContentBlock::text(self.to_string())])
+        let text = match &self {
+            // the app's own error texts can name files of the library
+            Self::Failed(m) => crate::scrub::paths(m),
+            _ => self.to_string(),
+        };
+        CallToolResult::error(vec![ContentBlock::text(text)])
     }
 }
 
