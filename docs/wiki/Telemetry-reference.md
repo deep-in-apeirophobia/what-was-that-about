@@ -182,7 +182,7 @@ properties are counts, flags, ids of models or settings, buckets, timings or err
 | `doc viewed` | `docproto.rs` | Size of the doc in characters |
 | `slides scanned`, `slide added`, `slides exported` | `slides.rs` | Outcome, slide count, whether cropped, seconds, format, layout |
 | `update downloaded` | `updater.rs` | From and to build, which components, bytes, channel |
-| `mcp request` | `mcp/` (`AppBackend`) | Tool name, transport (`http` or `stdio`), success, latency, the client's name as it reports it (for example `claude-code`). Never arguments, results, ids, paths or query text. Tool errors aren't sent to Sentry. A `--mcp` process with the app closed sends nothing. |
+| `mcp request` | `mcp/http.rs` (the listener, once a tool call's response ends) | `tool` (the tool's name), `transport` (`stdio` when a `--mcp` process forwarded it, marked by its `x-wwta-via: stdio` header; else `http`), `success`, `latency_ms`, `client` (the name the client gave in `initialize`, for example `claude-code`). Names keep only letters, digits and `-_. /@`, at most 64 characters. Never arguments, results, ids, paths or query text. Tool errors aren't sent to Sentry. A `--mcp` process with the app closed sends nothing. |
 
 ### Events from the UI
 
@@ -297,7 +297,7 @@ import events only the file extension; the settings event only whether a key is 
 | [`src-tauri/src/sysinfo.rs`](../../src-tauri/src/sysinfo.rs) | Hardware summary, CPU benchmark caching, `hardware_key`, GPU probe |
 | [`src-tauri/src/ai.rs`](../../src-tauri/src/ai.rs) | `track_ai`: the `ai request` event and AI error reports |
 | [`src-tauri/src/worker.rs`](../../src-tauri/src/worker.rs) | Transcription and speaker detection events |
-| [`src-tauri/src/mcp/`](../../src-tauri/src/mcp) | The `mcp request` event |
+| [`src-tauri/src/mcp/http.rs`](../../src-tauri/src/mcp/http.rs) | The `mcp request` event |
 | [`src-tauri/build.rs`](../../src-tauri/build.rs) | Forwards `POSTHOG_KEY`, `POSTHOG_HOST`, `SENTRY_DSN` from `.env` |
 | [`src/lib/api.ts`](../../src/lib/api.ts) | `trackUi`, `sendHardwareProfile` |
 | [`src/hooks/useAppEffects.ts`](../../src/hooks/useAppEffects.ts) | `useHardwareProfile` consent logic |

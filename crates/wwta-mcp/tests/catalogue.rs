@@ -243,6 +243,14 @@ async fn tools_list_matches_the_design_and_the_snapshot() {
             );
         }
     }
+    // schemars' numeric formats (uint32, double…) are gone: validating clients warn on them
+    let all = serde_json::to_string(&tools).unwrap();
+    for f in ["\"uint", "\"int32", "\"int64", "\"double", "\"float"] {
+        assert!(
+            !all.contains(&format!("\"format\":{f}")),
+            "format {f} left in a schema"
+        );
+    }
     assert!(tools
         .iter()
         .find(|t| t.name == "get_doc")

@@ -199,6 +199,7 @@ every backend event once, when `App` mounts, and routes it to the stores:
 | `update://status` | `useUpdates.apply` |
 | `slides://progress` | `useSlides.applyProgress` |
 | `tasks://changed` | Reloads the task list |
+| `library://recording-changed` | Reloads the open recording if it is the one an agent changed; the Notes page reloads its list |
 | `mcp://status` | `useMcp.apply` |
 
 Payloads are listed in [Architecture → Events](Architecture-reference.md#events).

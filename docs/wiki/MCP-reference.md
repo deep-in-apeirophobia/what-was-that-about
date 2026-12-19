@@ -42,9 +42,14 @@ flowchart LR
 - **HTTP** (Streamable HTTP) is served by the running app on `127.0.0.1:<port>/mcp`, with a bearer
   token.
 - **stdio** is started by the client: `what-was-that-about --mcp` (the app's executable, always
-  installed) or `wwta mcp [--data-dir <dir>]` (the CLI). It answers on stdin/stdout at once. When
-  the app runs, it forwards each request to the app over HTTP; otherwise it serves the library
-  itself, read-only. It never writes anything but JSON-RPC to stdout and logs to stderr.
+  installed) or `wwta mcp [--data-dir <dir>]` (the CLI). It answers `initialize` itself, at once,
+  then routes each request on its own: when the discovery file names a live process whose port
+  answers, the request goes to the app over HTTP, with the token from `settings.json` and the
+  header `x-wwta-via: stdio`; otherwise the library is served read-only. If the app stops
+  answering, it serves locally for 5 seconds before trying the app again. With MCP turned off,
+  lists still answer (so the client's startup doesn't fail) and every call returns "MCP access
+  is turned off in What Was That About → Settings." It never writes anything but JSON-RPC to
+  stdout and logs to stderr.
 
 The settings snippets use the app's executable because the CLI is a separate download. The CLI
 entry exists so CI can test stdio on Windows, Linux and macOS without a GUI.
@@ -58,7 +63,11 @@ entry exists so CI can test stdio on Windows, Linux and macOS without a GUI.
 | `DbBackend`, stdio entry, forwarding proxy | `crates/wwta-mcp/src/` `db_backend.rs`, `stdio.rs`, `proxy.rs` |
 | Test double `FakeBackend` (feature `test-util`) | `crates/wwta-mcp/src/testing.rs` |
 | `wwta mcp` | [`crates/wwta-cli/src/main.rs`](../../crates/wwta-cli/src/main.rs) |
-| App side: HTTP host, guard, `AppBackend`, job tracker, `mcp_status`, `mcp_regenerate_token` | [`src-tauri/src/mcp/`](../../src-tauri/src/mcp) |
+| App side: lifecycle, `mcp_status`, `mcp_regenerate_token`, telemetry | [`src-tauri/src/mcp/mod.rs`](../../src-tauri/src/mcp/mod.rs) |
+| HTTP listener (hyper) and the `mcp request` count | [`src-tauri/src/mcp/http.rs`](../../src-tauri/src/mcp/http.rs) |
+| Request guard: path, Host, Origin, token, body size | [`src-tauri/src/mcp/guard.rs`](../../src-tauri/src/mcp/guard.rs) |
+| `AppBackend` (calls the app's commands) | [`src-tauri/src/mcp/app_backend.rs`](../../src-tauri/src/mcp/app_backend.rs) |
+| Job tracker | [`src-tauri/src/mcp/jobs.rs`](../../src-tauri/src/mcp/jobs.rs) |
 | `--mcp` early exit (before the updater, no window) | `run()` in [`src-tauri/src/lib.rs`](../../src-tauri/src/lib.rs) |
 | Settings section | [`src/components/settings/McpSection.tsx`](../../src/components/settings/McpSection.tsx) |
 | Client snippets | [`src/lib/mcpSnippets.ts`](../../src/lib/mcpSnippets.ts) and its tests |
@@ -110,19 +119,21 @@ writes:
 
 ## Security
 
-The guard runs before a request reaches rmcp (rmcp's HTTP server has had unauthenticated DoS
-advisories, so authentication goes first):
+`guard::check` in [`src-tauri/src/mcp/guard.rs`](../../src-tauri/src/mcp/guard.rs) runs before
+a request reaches rmcp (rmcp's HTTP server has had unauthenticated DoS advisories, so
+authentication goes first). It is a pure function over the request head, with unit tests:
 
-1. The path is exactly `/mcp`. Method `POST`, plus `GET` and `DELETE` for older clients' session
-   streams. Anything else is `404` or `405`.
+1. The path is exactly `/mcp`, else `404`. Method `POST`, plus `GET` and `DELETE` for older
+   clients' session streams, else `405` with an `Allow` header.
 2. `Host` must be `127.0.0.1:<port>` or `localhost:<port>`, else `403`. This stops DNS
    rebinding, where a web page's hostname is pointed at 127.0.0.1. rmcp's `with_allowed_hosts`
    checks it again.
 3. `Origin`, when present, must be `http://127.0.0.1:<port>` or `http://localhost:<port>`, else
    `403`. Native clients send none; browsers always do.
 4. `Authorization: Bearer <token>`, compared in constant time, else `401` with
-   `WWW-Authenticate: Bearer`.
-5. Request bodies are limited to 4 MiB (`MAX_REQUEST_BODY_BYTES`).
+   `WWW-Authenticate: Bearer`. An empty token refuses every request.
+5. Request bodies are limited to 4 MiB (`MAX_REQUEST_BODY_BYTES`): a larger `Content-Length`
+   gets `413` (an unreadable one `400`), and the listener stops reading a body past the limit.
 6. No CORS headers, ever.
 
 Rules in the catalogue:
@@ -136,15 +147,26 @@ Rules in the catalogue:
 - No tool returns `settings.json`, the OpenRouter key, the MCP token or the library's file paths.
 - Docs HTML is model output and untrusted; `get_doc` says so in its description.
 
+Refusals are short `text/plain` bodies ("missing or wrong access token", "only local clients may
+connect", …).
+
 The server makes no outbound requests of its own. Tools that already contact a service in the UI
-do the same here: `import_adobe_connect_link` (the user's Adobe Connect server),
-`install_speech_model` (Hugging Face) and the AI tools (OpenRouter).
+do the same here: `import_url` (the server in the link), the Moodle tools (the user's connected
+Moodle site, and its BigBlueButton or Adobe Connect server for an import),
+`install_speech_model` (Hugging Face) and the AI tools (the app's AI provider). These tools carry
+`openWorldHint`.
+
+Two of the app's features stay out of MCP because they need the user to sign in themselves:
+connecting a Moodle site (username and password) and the sign-in window (browsing a site with
+its cookies). An agent can use Moodle sites the user already connected, and import links that
+need no sign-in.
 
 ## Catalogue
 
 Server name `wwta`, title "What Was That About". Tool names are snake_case, arguments camelCase.
 Every tool returns `structuredContent` with an `outputSchema`, plus a short text rendering.
-R = `readOnlyHint`, D = `destructiveHint`, I = `idempotentHint`.
+R = `readOnlyHint`, D = `destructiveHint`, I = `idempotentHint`, O = `openWorldHint` (contacts a
+server outside the computer). 55 tools: 27 read, 21 write, 7 AI.
 
 The tool list below follows the `tools/list` snapshot test in
 `crates/wwta-mcp/tests/snapshots/tools.json`, which fails on any rename. Update this table with
@@ -170,27 +192,33 @@ the snapshot.
 | `list_docs` R, `get_doc` R | `recordingId`; `docId` | Docs; one doc's title and HTML |
 | `list_chats` R, `get_chat` R | `recordingId?`; `threadId` | Ask conversations; one conversation's messages as text |
 | `list_speech_models` R | | Speech models, installed or not, with languages and speed estimates |
-| `export_transcript` R (I without `path`) | `recordingId`, `format`, `options?`, `path?`, `overwrite?` | Text inline, or the path written |
+| `export_transcript` R | `recordingId`, `format` (`txt`, `md`, `srt`, `vtt`, `csv`, `json`, `docx`, `pdf`), `options?`, `path?`, `overwrite?` | Text inline, or the path written (`docx` and `pdf` need a `path`; a `path` needs changes to be allowed) |
 | `list_jobs` R, `get_job` R | `kind`, `id` for `get_job` | Queued and running jobs |
 | `wait_for_job` R | `kind`, `id`, `timeoutSec?` (1–50, default 25) | The job at its next terminal state, or as it is at the timeout |
+| `list_moodle_sites` R | | The Moodle sites the user connected in the app: id, address, name, whether it needs a new sign-in. No tokens or usernames. App only |
+| `list_moodle_courses` R O | `siteId` | The user's courses on that site, most recently opened first. App only |
+| `list_moodle_recordings` R O | `siteId`, `courseId` | The course's recordings by section: item id, title, kind, duration, whether it can be imported, the recording already imported from it. App only |
 
 ### Write tools (`allowWrite`; app must run)
 
 | Tool | Input | Returns |
 |---|---|---|
 | `import_recordings` | `paths` (absolute) | Recordings; transcription queues itself when a model is installed |
-| `import_adobe_connect_link` | `url` | Recording |
+| `import_url` O | `url`, `title?` | Recording. A link to a media file, or a BigBlueButton or Adobe Connect recording; it downloads, then transcribes |
+| `import_moodle_recordings` O | `siteId`, `courseId`, `itemIds` (at most 50) | One result per item: the new recording, or why it failed |
 | `transcribe` | `recordingId`, `modelId?`, `language?` | Job (queued) |
 | `detect_speakers`, `scan_slides` | `recordingId` | Job |
-| `install_speech_model` | `modelId` | Job; downloads from Hugging Face |
+| `install_speech_model` I O | `modelId` | Job; downloads from Hugging Face |
 | `cancel_job` I | `kind`, `id` | Job |
 | `rename_recording` I | `recordingId`, `title` | Recording |
 | `edit_segment` I | `recordingId`, `segmentId`, `text` | Segment |
 | `rename_speaker` I, `merge_speakers` D | `recordingId`, `speaker`, `name`; `from`, `into` | Speakers |
 | `add_note`, `update_note` I, `delete_note` D I | `recordingId`, `text`, `fromSegment?`, `toSegment?`; `noteId` | Note, or `{deleted: true}` |
-| `create_task`, `update_task` I, `set_task_done` I, `delete_task` D I | `text`, `due?`, `priority?`, `category?`, `recordingId?`, `segmentId?`; `taskId` | Task, or `{deleted: true}` |
-| `add_action_items_to_tasks` | `recordingId`, `indexes?` | The tasks added |
-| `export_slides` | `recordingId`, `path`, `overwrite?` | `{path}` |
+| `create_task` | `text`, `due?`, `priority?`, `category?`, `recordingId?`, `segmentId?` | Task |
+| `update_task` I | `taskId`, `title?`, `details?`, `due?`, `owner?`, `priority?`, `category?` | Task |
+| `set_task_done` I, `delete_task` D I | `taskId`, `done`; `taskId` | Task, or `{deleted: true}` |
+| `add_action_items_to_tasks` I | `recordingId`, `indexes?` | The tasks added |
+| `export_slides` I | `recordingId`, `path`, `format?` (`pdf`, `images`, `md`), `layout?` (`unique`, `timeline`), `overwrite?` | `{path, bytes}` |
 
 ### AI tools (`allowAi`; app must run)
 
@@ -199,13 +227,13 @@ text to it."
 
 | Tool | Input | Returns |
 |---|---|---|
-| `analyze_recording` | `recordingId` | Analysis |
-| `fix_transcript` | `recordingId` | Fix summary |
-| `name_speakers` | `recordingId` | Speakers |
-| `ask` | `question`, `recordingId?`, `threadId?` | `{threadId, answer}`; status lines arrive as progress |
-| `generate_doc` | `recordingId`, `prompt`, `template?` | `{docId, title}` |
-| `revise_doc` | `docId`, `instruction` | `{docId, title}` |
-| `enable_semantic_search` | `recordingId` | `{indexed: true}` |
+| `analyze_recording` O | `recordingId` | Analysis |
+| `fix_transcript` O | `recordingId` | Fix summary |
+| `name_speakers` O | `recordingId` | Speakers |
+| `ask` O | `question`, `recordingId?`, `threadId?` | `{threadId, answer}`; status lines arrive as progress |
+| `generate_doc` O | `recordingId`, `prompt`, `template?` | `{docId, title}` |
+| `revise_doc` O | `docId`, `instruction` | `{docId, title}` |
+| `enable_semantic_search` I O | `recordingId` | `{indexed: true}` |
 
 ### Resources and prompts
 
@@ -224,8 +252,10 @@ Prompts are templates that tell the agent which tools to use: `summarize_recordi
 
 ### Long jobs
 
-1. A start tool (`transcribe`, `import_recordings`, `detect_speakers`, `scan_slides`,
-   `install_speech_model`) returns a job at once.
+1. A start tool (`transcribe`, `detect_speakers`, `scan_slides`, `install_speech_model`)
+   returns a job at once. The import tools (`import_recordings`, `import_url`,
+   `import_moodle_recordings`) return the new recordings; their job is kind `import` with the
+   recording's id, followed by kind `transcription`.
 2. The agent calls `wait_for_job` (at most 50 s per call, under Codex's 60 s tool limit) until the
    state is `done`, `error` or `cancelled`. With a `progressToken` the call sends
    `notifications/progress` on every change, at most twice a second.
@@ -240,15 +270,18 @@ Cancelling `wait_for_job` only stops the wait. Cancelling an AI tool cancels the
 
 ## Telemetry
 
-One event, `mcp request`, from `AppBackend`: tool name, transport (`http` or `stdio`), success,
-latency, and the client's name from `clientInfo`. Never arguments, results, ids, paths or query
-text. `DbBackend` (app closed) records nothing. `app opened` and `settings changed` carry
-`mcp_enabled`. See [Telemetry](Telemetry-reference.md).
+One event per tool call, `mcp request`, sent by the HTTP listener
+([`http.rs`](../../src-tauri/src/mcp/http.rs)) when the call's response ends: `tool` (its name),
+`transport` (`stdio` when the request carries `x-wwta-via: stdio`, else `http`), `success`,
+`latency_ms`, and `client` (the name from the session's `initialize` `clientInfo`). Names are cut
+to 64 characters of letters, digits and `-_. /@`. Never arguments, results, ids, paths or query
+text. A stdio process serving the library itself (app closed) records nothing. `app opened` and
+`settings changed` carry `mcp_enabled`. See [Telemetry](Telemetry-reference.md).
 
 ## Adding a tool
 
-1. Add the method to `Backend` in `backend.rs`, with a default only if both backends can share
-   it. Implement it in `AppBackend` by calling the existing command function, and in `DbBackend`
+1. Add the method to `Backend` in `backend.rs`. A default body that returns `McpFail::NeedsApp`
+   suits a method only the app can answer (as for `export_slides` and the Moodle methods). Implement it in `AppBackend` by calling the existing command function, and in `DbBackend`
    (a read) or as `McpFail::NeedsApp` (anything that needs the app).
 2. Add the tool to the right file in `server/` with a `schemars` input struct, an output type,
    annotations, and a description an agent can act on. Gate it on `access().write` or

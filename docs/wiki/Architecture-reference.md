@@ -255,6 +255,7 @@ mounts, and routes each event to a store.
 | `tasks://changed` | `TASKS_CHANGED` | none | Action items were added to the Tasks list outside a task command (after an automatic analysis) | `useTasks.load` |
 | `update://status` | `updater::STATUS_EVENT` | `UpdateStatus` | The updater's state changes | `useUpdates.apply` |
 | `browser://state` | `browser::STATE_EVENT` | `BrowserView`: address, title, loading flag, found items with their import state | The sign-in window's page or list changes. Sent to its toolbar only (`emit_to`). | `BrowserBar` in `src/browser/` |
+| `library://recording-changed` | `mcp::app_backend::RECORDING_CHANGED` | The recording id (string) | An agent changed a recording's notes, transcript, speakers or docs through MCP (changes the UI hears about otherwise send their own events) | `useRecording.reload` when that recording is open; `NotesView` reloads |
 | `mcp://status` | `MCP_STATUS` | `McpStatus`: state (`off`, `listening`, `portInUse`, `error`), message, URL, the executable stdio clients start, requests in the last minute | The MCP listener starts, stops or fails, or its settings change | `useMcp.apply` |
 
 The helper `events::recording_updated(app, db, id)` reloads the row and emits

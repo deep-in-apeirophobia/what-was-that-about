@@ -9,7 +9,6 @@
           "default": null,
           "description": "Indexes into the analysis's `actionItems` (0-based); default all of them.",
           "items": {
-            "format": "uint",
             "minimum": 0,
             "type": "integer"
           },
@@ -101,7 +100,6 @@
             },
             "start": {
               "description": "Where in the recording it was said, in seconds.",
-              "format": "double",
               "type": [
                 "number",
                 "null"
@@ -166,7 +164,6 @@
         "fromSegment": {
           "default": null,
           "description": "First segment the note is about; default the start of the recording.",
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
@@ -183,7 +180,6 @@
         "toSegment": {
           "default": null,
           "description": "Last segment the note is about; default `fromSegment`.",
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
@@ -214,12 +210,10 @@
           "type": "string"
         },
         "end": {
-          "format": "double",
           "type": "number"
         },
         "fromSegment": {
           "description": "First and last segment the note covers, when the recording has a transcript.",
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
@@ -240,11 +234,9 @@
         },
         "start": {
           "description": "Seconds.",
-          "format": "double",
           "type": "number"
         },
         "toSegment": {
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
@@ -342,7 +334,6 @@
               "default": [],
               "description": "Segments where it is mentioned.",
               "items": {
-                "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -351,7 +342,6 @@
             "start": {
               "default": null,
               "description": "Start of the first of those segments, in seconds.",
-              "format": "double",
               "type": [
                 "number",
                 "null"
@@ -379,21 +369,17 @@
           "properties": {
             "end": {
               "default": 0.0,
-              "format": "double",
               "type": "number"
             },
             "endSegment": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "start": {
               "default": 0.0,
-              "format": "double",
               "type": "number"
             },
             "startSegment": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -435,7 +421,6 @@
             "segments": {
               "default": [],
               "items": {
-                "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -649,7 +634,6 @@
         },
         "progress": {
           "description": "0..1",
-          "format": "float",
           "type": "number"
         },
         "stage": {
@@ -727,7 +711,6 @@
         "segmentId": {
           "default": null,
           "description": "Where in that recording it is said.",
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
@@ -815,7 +798,6 @@
         },
         "start": {
           "description": "Where in the recording it was said, in seconds.",
-          "format": "double",
           "type": [
             "number",
             "null"
@@ -971,7 +953,6 @@
         },
         "progress": {
           "description": "0..1",
-          "format": "float",
           "type": "number"
         },
         "stage": {
@@ -1019,7 +1000,6 @@
           "type": "string"
         },
         "segmentId": {
-          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
@@ -1040,11 +1020,9 @@
         "Word": {
           "properties": {
             "end": {
-              "format": "double",
               "type": "number"
             },
             "start": {
-              "format": "double",
               "type": "number"
             },
             "text": {
@@ -1062,11 +1040,9 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "end": {
-          "format": "double",
           "type": "number"
         },
         "id": {
-          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
@@ -1079,7 +1055,6 @@
         },
         "speaker": {
           "description": "Who speaks (a [`Speaker`] id of the recording), once speakers were detected.",
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
@@ -1087,7 +1062,6 @@
           ]
         },
         "start": {
-          "format": "double",
           "type": "number"
         },
         "text": {
@@ -1199,7 +1173,6 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "bytes": {
-          "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
@@ -1302,7 +1275,6 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "bytes": {
-          "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
@@ -1358,13 +1330,11 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "batches": {
-          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "changed": {
           "description": "Sentences whose text changed.",
-          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
@@ -1377,7 +1347,6 @@
         },
         "failed": {
           "description": "Batches that failed; their sentences were left as they were.",
-          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         }
@@ -1513,7 +1482,6 @@
               "default": [],
               "description": "Segments where it is mentioned.",
               "items": {
-                "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1522,7 +1490,6 @@
             "start": {
               "default": null,
               "description": "Start of the first of those segments, in seconds.",
-              "format": "double",
               "type": [
                 "number",
                 "null"
@@ -1625,21 +1592,17 @@
           "properties": {
             "end": {
               "default": 0.0,
-              "format": "double",
               "type": "number"
             },
             "endSegment": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "start": {
               "default": 0.0,
-              "format": "double",
               "type": "number"
             },
             "startSegment": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -1681,7 +1644,6 @@
             "segments": {
               "default": [],
               "items": {
-                "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1942,7 +1904,6 @@
         },
         "progress": {
           "description": "0..1",
-          "format": "float",
           "type": "number"
         },
         "stage": {
@@ -2046,7 +2007,6 @@
             },
             "progress": {
               "description": "0..1",
-              "format": "float",
               "type": "number"
             },
             "stage": {
@@ -2091,7 +2051,6 @@
           "description": "A speaker of a recording by id and display name (\"Speaker 2\" when unnamed).",
           "properties": {
             "id": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -2099,7 +2058,6 @@
               "type": "string"
             },
             "segmentCount": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             }
@@ -2121,7 +2079,6 @@
           ]
         },
         "chapters": {
-          "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
@@ -2136,7 +2093,6 @@
           "type": "array"
         },
         "durationSec": {
-          "format": "double",
           "type": [
             "number",
             "null"
@@ -2180,12 +2136,10 @@
           ]
         },
         "notes": {
-          "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
         "segmentCount": {
-          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
@@ -2194,7 +2148,6 @@
           "type": "boolean"
         },
         "slides": {
-          "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
@@ -2329,7 +2282,6 @@
             },
             "progress": {
               "description": "0..1",
-              "format": "float",
               "type": "number"
             },
             "stage": {
@@ -2388,7 +2340,6 @@
           "type": "array"
         },
         "recordings": {
-          "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
@@ -2448,7 +2399,6 @@
         "SearchHit": {
           "properties": {
             "end": {
-              "format": "double",
               "type": "number"
             },
             "highlights": {
@@ -2458,12 +2408,10 @@
                 "minItems": 2,
                 "prefixItems": [
                   {
-                    "format": "uint32",
                     "minimum": 0,
                     "type": "integer"
                   },
                   {
-                    "format": "uint32",
                     "minimum": 0,
                     "type": "integer"
                   }
@@ -2489,16 +2437,13 @@
               "type": "string"
             },
             "score": {
-              "format": "float",
               "type": "number"
             },
             "segmentId": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "start": {
-              "format": "double",
               "type": "number"
             },
             "text": {
@@ -2557,7 +2502,6 @@
         "fromSegment": {
           "default": null,
           "description": "First segment id to return (default 0).",
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
@@ -2567,7 +2511,6 @@
         "maxChars": {
           "default": null,
           "description": "Size of one page in characters: at most 100000, default 24000.",
-          "format": "uint",
           "minimum": 0,
           "type": [
             "integer",
@@ -2581,7 +2524,6 @@
           "default": null,
           "description": "Only segments of these speaker ids (see `list_speakers`).",
           "items": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -2593,7 +2535,6 @@
         "toSegment": {
           "default": null,
           "description": "Last segment id to return, inclusive (default the end).",
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
@@ -2612,17 +2553,14 @@
           "description": "One segment of a transcript, without word timings.",
           "properties": {
             "end": {
-              "format": "double",
               "type": "number"
             },
             "id": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "speaker": {
               "description": "Speaker id (see `list_speakers`), once speakers were detected.",
-              "format": "uint32",
               "minimum": 0,
               "type": [
                 "integer",
@@ -2638,7 +2576,6 @@
             },
             "start": {
               "description": "Seconds.",
-              "format": "double",
               "type": "number"
             },
             "text": {
@@ -2664,7 +2601,6 @@
         },
         "nextSegment": {
           "description": "Pass as `fromSegment` to read on; None when this page reaches the end of the range.",
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
@@ -2676,7 +2612,6 @@
         },
         "returned": {
           "description": "Segments in this page.",
-          "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
@@ -2699,7 +2634,6 @@
         },
         "totalSegments": {
           "description": "Segments of the whole recording.",
-          "format": "uint",
           "minimum": 0,
           "type": "integer"
         }
@@ -2729,7 +2663,6 @@
       "properties": {
         "courseId": {
           "description": "From `list_moodle_courses`.",
-          "format": "int64",
           "type": "integer"
         },
         "itemIds": {
@@ -2798,7 +2731,6 @@
               "type": "string"
             },
             "durationSec": {
-              "format": "double",
               "type": [
                 "number",
                 "null"
@@ -2831,7 +2763,6 @@
               ]
             },
             "segmentCount": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -2934,7 +2865,6 @@
               "type": "string"
             },
             "durationSec": {
-              "format": "double",
               "type": [
                 "number",
                 "null"
@@ -2967,7 +2897,6 @@
               ]
             },
             "segmentCount": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -3085,7 +3014,6 @@
           "type": "string"
         },
         "durationSec": {
-          "format": "double",
           "type": [
             "number",
             "null"
@@ -3118,7 +3046,6 @@
           ]
         },
         "segmentCount": {
-          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
@@ -3204,7 +3131,6 @@
         },
         "progress": {
           "description": "0..1",
-          "format": "float",
           "type": "number"
         },
         "stage": {
@@ -3265,7 +3191,6 @@
           "description": "One conversation in the Ask panel (per recording) or Ask your library (`recording_id` None).",
           "properties": {
             "compactedCount": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -3276,7 +3201,6 @@
               "type": "string"
             },
             "messageCount": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -3431,7 +3355,6 @@
             },
             "progress": {
               "description": "0..1",
-              "format": "float",
               "type": "number"
             },
             "stage": {
@@ -3506,7 +3429,6 @@
           "properties": {
             "endDate": {
               "default": null,
-              "format": "int64",
               "type": [
                 "integer",
                 "null"
@@ -3518,13 +3440,11 @@
               "type": "boolean"
             },
             "id": {
-              "format": "int64",
               "type": "integer"
             },
             "lastAccess": {
               "default": null,
               "description": "When the user last opened it (Unix seconds).",
-              "format": "int64",
               "type": [
                 "integer",
                 "null"
@@ -3539,7 +3459,6 @@
             "startDate": {
               "default": null,
               "description": "Unix seconds.",
-              "format": "int64",
               "type": [
                 "integer",
                 "null"
@@ -3587,7 +3506,6 @@
       "properties": {
         "courseId": {
           "description": "From `list_moodle_courses`.",
-          "format": "int64",
           "type": "integer"
         },
         "siteId": {
@@ -3613,7 +3531,6 @@
             "date": {
               "default": null,
               "description": "Unix seconds: when the file was added, or when the class was recorded.",
-              "format": "int64",
               "type": [
                 "integer",
                 "null"
@@ -3621,7 +3538,6 @@
             },
             "durationSec": {
               "default": null,
-              "format": "double",
               "type": [
                 "number",
                 "null"
@@ -3657,7 +3573,6 @@
             "size": {
               "default": null,
               "description": "Bytes, when known.",
-              "format": "uint64",
               "minimum": 0,
               "type": [
                 "integer",
@@ -3697,7 +3612,6 @@
             },
             "number": {
               "description": "Position in the course (0 is the general section at the top).",
-              "format": "int64",
               "type": "integer"
             }
           },
@@ -3712,7 +3626,6 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "courseId": {
-          "format": "int64",
           "type": "integer"
         },
         "notices": {
@@ -3837,12 +3750,10 @@
               "type": "string"
             },
             "end": {
-              "format": "double",
               "type": "number"
             },
             "fromSegment": {
               "description": "First and last segment the note covers, when the recording has a transcript.",
-              "format": "uint32",
               "minimum": 0,
               "type": [
                 "integer",
@@ -3863,11 +3774,9 @@
             },
             "start": {
               "description": "Seconds.",
-              "format": "double",
               "type": "number"
             },
             "toSegment": {
-              "format": "uint32",
               "minimum": 0,
               "type": [
                 "integer",
@@ -3931,7 +3840,6 @@
         "limit": {
           "default": null,
           "description": "At most 100; default 50.",
-          "format": "uint",
           "minimum": 0,
           "type": [
             "integer",
@@ -3981,7 +3889,6 @@
               "type": "string"
             },
             "durationSec": {
-              "format": "double",
               "type": [
                 "number",
                 "null"
@@ -4014,7 +3921,6 @@
               ]
             },
             "segmentCount": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -4075,7 +3981,6 @@
         },
         "total": {
           "description": "Matches over all pages.",
-          "format": "uint",
           "minimum": 0,
           "type": "integer"
         }
@@ -4115,11 +4020,9 @@
           "description": "One time a slide was on screen (seconds on the recording's timeline).",
           "properties": {
             "end": {
-              "format": "double",
               "type": "number"
             },
             "start": {
-              "format": "double",
               "type": "number"
             }
           },
@@ -4140,7 +4043,6 @@
               "type": "array"
             },
             "height": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -4153,7 +4055,6 @@
             },
             "idx": {
               "description": "Order of first appearance (0-based).",
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -4162,7 +4063,6 @@
               "type": "string"
             },
             "width": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             }
@@ -4230,7 +4130,6 @@
               "type": "boolean"
             },
             "id": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -4253,13 +4152,11 @@
               ]
             },
             "segmentCount": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "speechSec": {
               "description": "Seconds of speech and number of segments assigned to this speaker.",
-              "format": "double",
               "type": "number"
             }
           },
@@ -4278,16 +4175,13 @@
           "description": "Who speaks when, in time order (finer than segments: a segment can hold a change).",
           "properties": {
             "end": {
-              "format": "double",
               "type": "number"
             },
             "speaker": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "start": {
-              "format": "double",
               "type": "number"
             }
           },
@@ -4369,7 +4263,6 @@
             },
             "errorRate": {
               "description": "Word error rate in percent (character error rate for Chinese and Japanese).",
-              "format": "float",
               "type": [
                 "number",
                 "null"
@@ -4400,12 +4293,10 @@
               "type": "string"
             },
             "diskBytes": {
-              "format": "uint64",
               "minimum": 0,
               "type": "integer"
             },
             "downloadBytes": {
-              "format": "uint64",
               "minimum": 0,
               "type": "integer"
             },
@@ -4598,7 +4489,6 @@
             },
             "start": {
               "description": "Where in the recording it was said, in seconds.",
-              "format": "double",
               "type": [
                 "number",
                 "null"
@@ -4667,12 +4557,10 @@
               "type": "string"
             },
             "recordingCount": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "segmentCount": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             }
@@ -4732,7 +4620,6 @@
             },
             "recordingCount": {
               "description": "Recordings where a speaker is linked to this voice.",
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             }
@@ -4775,13 +4662,11 @@
       "properties": {
         "from": {
           "description": "Speaker id that goes away.",
-          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "into": {
           "description": "Speaker id that gets its segments.",
-          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
@@ -4811,7 +4696,6 @@
               "type": "boolean"
             },
             "id": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -4834,13 +4718,11 @@
               ]
             },
             "segmentCount": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "speechSec": {
               "description": "Seconds of speech and number of segments assigned to this speaker.",
-              "format": "double",
               "type": "number"
             }
           },
@@ -4859,16 +4741,13 @@
           "description": "Who speaks when, in time order (finer than segments: a segment can hold a change).",
           "properties": {
             "end": {
-              "format": "double",
               "type": "number"
             },
             "speaker": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "start": {
-              "format": "double",
               "type": "number"
             }
           },
@@ -4940,7 +4819,6 @@
               "type": "boolean"
             },
             "id": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -4963,13 +4841,11 @@
               ]
             },
             "segmentCount": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "speechSec": {
               "description": "Seconds of speech and number of segments assigned to this speaker.",
-              "format": "double",
               "type": "number"
             }
           },
@@ -4988,16 +4864,13 @@
           "description": "Who speaks when, in time order (finer than segments: a segment can hold a change).",
           "properties": {
             "end": {
-              "format": "double",
               "type": "number"
             },
             "speaker": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "start": {
-              "format": "double",
               "type": "number"
             }
           },
@@ -5047,7 +4920,6 @@
         "limit": {
           "default": null,
           "description": "At most 50; default 10.",
-          "format": "uint",
           "minimum": 0,
           "type": [
             "integer",
@@ -5058,7 +4930,6 @@
           "type": "string"
         },
         "segmentId": {
-          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         }
@@ -5083,7 +4954,6 @@
         "SearchHit": {
           "properties": {
             "end": {
-              "format": "double",
               "type": "number"
             },
             "highlights": {
@@ -5093,12 +4963,10 @@
                 "minItems": 2,
                 "prefixItems": [
                   {
-                    "format": "uint32",
                     "minimum": 0,
                     "type": "integer"
                   },
                   {
-                    "format": "uint32",
                     "minimum": 0,
                     "type": "integer"
                   }
@@ -5124,16 +4992,13 @@
               "type": "string"
             },
             "score": {
-              "format": "float",
               "type": "number"
             },
             "segmentId": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "start": {
-              "format": "double",
               "type": "number"
             },
             "text": {
@@ -5221,7 +5086,6 @@
           "type": "string"
         },
         "durationSec": {
-          "format": "double",
           "type": [
             "number",
             "null"
@@ -5254,7 +5118,6 @@
           ]
         },
         "segmentCount": {
-          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
@@ -5310,7 +5173,6 @@
         },
         "speaker": {
           "description": "Speaker id (from `list_speakers`).",
-          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         }
@@ -5337,7 +5199,6 @@
               "type": "boolean"
             },
             "id": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -5360,13 +5221,11 @@
               ]
             },
             "segmentCount": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "speechSec": {
               "description": "Seconds of speech and number of segments assigned to this speaker.",
-              "format": "double",
               "type": "number"
             }
           },
@@ -5385,16 +5244,13 @@
           "description": "Who speaks when, in time order (finer than segments: a segment can hold a change).",
           "properties": {
             "end": {
-              "format": "double",
               "type": "number"
             },
             "speaker": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "start": {
-              "format": "double",
               "type": "number"
             }
           },
@@ -5524,7 +5380,6 @@
         },
         "progress": {
           "description": "0..1",
-          "format": "float",
           "type": "number"
         },
         "stage": {
@@ -5571,7 +5426,6 @@
         "limit": {
           "default": null,
           "description": "At most 100; default 20.",
-          "format": "uint",
           "minimum": 0,
           "type": [
             "integer",
@@ -5609,7 +5463,6 @@
         "SearchHit": {
           "properties": {
             "end": {
-              "format": "double",
               "type": "number"
             },
             "highlights": {
@@ -5619,12 +5472,10 @@
                 "minItems": 2,
                 "prefixItems": [
                   {
-                    "format": "uint32",
                     "minimum": 0,
                     "type": "integer"
                   },
                   {
-                    "format": "uint32",
                     "minimum": 0,
                     "type": "integer"
                   }
@@ -5650,16 +5501,13 @@
               "type": "string"
             },
             "score": {
-              "format": "float",
               "type": "number"
             },
             "segmentId": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "start": {
-              "format": "double",
               "type": "number"
             },
             "text": {
@@ -5792,7 +5640,6 @@
         },
         "start": {
           "description": "Where in the recording it was said, in seconds.",
-          "format": "double",
           "type": [
             "number",
             "null"
@@ -5893,7 +5740,6 @@
         },
         "progress": {
           "description": "0..1",
-          "format": "float",
           "type": "number"
         },
         "stage": {
@@ -5968,12 +5814,10 @@
           "type": "string"
         },
         "end": {
-          "format": "double",
           "type": "number"
         },
         "fromSegment": {
           "description": "First and last segment the note covers, when the recording has a transcript.",
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
@@ -5994,11 +5838,9 @@
         },
         "start": {
           "description": "Seconds.",
-          "format": "double",
           "type": "number"
         },
         "toSegment": {
-          "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
@@ -6165,7 +6007,6 @@
         },
         "start": {
           "description": "Where in the recording it was said, in seconds.",
-          "format": "double",
           "type": [
             "number",
             "null"
@@ -6234,7 +6075,6 @@
         "timeoutSec": {
           "default": null,
           "description": "Seconds to wait at most: 1 to 50, default 25.",
-          "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",
@@ -6277,7 +6117,6 @@
         },
         "progress": {
           "description": "0..1",
-          "format": "float",
           "type": "number"
         },
         "stage": {

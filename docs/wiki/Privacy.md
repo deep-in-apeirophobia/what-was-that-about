@@ -41,7 +41,7 @@ OpenRouter passes the request to the company that runs the model. Their privacy 
 
 With **Settings → Connect your agents (MCP)** turned on, AI agents on this computer, such as Claude Code or Codex, can read your library through the app. The app's server only accepts connections from this computer and asks HTTP clients for an access token. It sends nothing anywhere itself.
 
-What an agent reads is then sent by the agent to the company that runs its AI model, under that company's terms. That can include whole transcripts. The app doesn't control this, so connect only agents you trust with your recordings. **Agents may change things** and **Agents may use the AI features** limit what they can do. If you allow the AI features, an agent's requests use your OpenRouter key and send transcript text to OpenRouter as described above. [Connecting agents](Connecting-agents.md) has the details.
+What an agent reads is then sent by the agent to the company that runs its AI model, under that company's terms. That can include whole transcripts. The app doesn't control this, so connect only agents you trust with your recordings. **Agents may change things** and **Agents may use the AI features** limit what they can do. If you allow the AI features, an agent's requests use your OpenRouter key and send transcript text to OpenRouter as described above. With **Agents may change things** on, an agent can also have the app import a recording from a link or from a Moodle site you connected, and the app then contacts that server as it does when you import yourself. An agent can't connect a new Moodle site or use the sign-in window. [Connecting agents](Connecting-agents.md) has the details.
 
 ## What the statistics contain
 

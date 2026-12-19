@@ -87,9 +87,11 @@ impl<B: Backend> WwtaServer<B> {
     pub fn new(backend: Arc<B>) -> Self {
         Self {
             backend,
-            read: Self::read_tools() + Self::job_tools() + Self::moodle_read_tools(),
-            write: Self::write_tools() + Self::job_write_tools() + Self::moodle_write_tools(),
-            ai: Self::ai_tools(),
+            read: plain_schemas(Self::read_tools() + Self::job_tools() + Self::moodle_read_tools()),
+            write: plain_schemas(
+                Self::write_tools() + Self::job_write_tools() + Self::moodle_write_tools(),
+            ),
+            ai: plain_schemas(Self::ai_tools()),
         }
     }
 
@@ -150,6 +152,51 @@ impl<B: Backend> WwtaServer<B> {
         } else {
             Err(McpFail::Disabled(WRITE_OFF))
         }
+    }
+}
+
+/// Drops schemars' numeric `format`s (`uint32`, `double`, …) from the tools' schemas. They
+/// aren't JSON Schema formats, and clients that validate with Ajv (Claude Code, MCP
+/// Inspector) print a warning for each one. `minimum: 0` keeps unsigned numbers unsigned.
+fn plain_schemas<S>(mut router: ToolRouter<S>) -> ToolRouter<S> {
+    for route in router.map.values_mut() {
+        let tool = &mut route.attr;
+        let mut input = (*tool.input_schema).clone();
+        strip_numeric_formats(&mut input);
+        tool.input_schema = Arc::new(input);
+        if let Some(out) = &tool.output_schema {
+            let mut out = (**out).clone();
+            strip_numeric_formats(&mut out);
+            tool.output_schema = Some(Arc::new(out));
+        }
+    }
+    router
+}
+
+fn strip_numeric_formats(schema: &mut serde_json::Map<String, serde_json::Value>) {
+    use serde_json::Value;
+    let numeric = |f: &str| {
+        matches!(f, "int" | "uint" | "float" | "double")
+            || f.strip_prefix("uint")
+                .or_else(|| f.strip_prefix("int"))
+                .is_some_and(|bits| matches!(bits, "8" | "16" | "32" | "64" | "128"))
+    };
+    if schema
+        .get("format")
+        .and_then(Value::as_str)
+        .is_some_and(numeric)
+    {
+        schema.remove("format");
+    }
+    fn walk(v: &mut Value, f: &dyn Fn(&mut serde_json::Map<String, Value>)) {
+        match v {
+            Value::Object(m) => f(m),
+            Value::Array(a) => a.iter_mut().for_each(|x| walk(x, f)),
+            _ => {}
+        }
+    }
+    for v in schema.values_mut() {
+        walk(v, &strip_numeric_formats);
     }
 }
 

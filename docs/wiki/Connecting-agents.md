@@ -29,9 +29,9 @@ The picker uses HTTP for most agents. Claude Desktop only supports the command: 
 
 | Always (reading) | With **Agents may change things** (on by default) | With **Agents may use the AI features** (off by default) |
 |---|---|---|
-| List and search recordings, read transcripts, summaries, chapters, topics, notes, tasks, docs, chats, speakers and slides; check on running jobs; export a transcript as text | Import files or an Adobe Connect link, transcribe, detect speakers, find slides, install a speech model, rename recordings and speakers, correct sentences, add and edit notes and tasks, export to a file | Analyze, fix the transcript, Ask, make and change Docs, name speakers, turn on semantic search |
+| List and search recordings, read transcripts, summaries, chapters, topics, notes, tasks, docs, chats, speakers and slides; check on running jobs; export a transcript as text; with the app open, list the courses and recordings of Moodle sites you connected | Import files, links (a media file, BigBlueButton or Adobe Connect) or recordings from a connected Moodle course, transcribe, detect speakers, find slides, install a speech model, rename recordings and speakers, correct sentences, add and edit notes and tasks, export to a file | Analyze, fix the transcript, Ask, make and change Docs, name speakers, turn on semantic search |
 
-Agents can't delete recordings, change your settings, or read your OpenRouter key or the access token.
+Agents can't delete recordings, change your settings, or read your OpenRouter key, the access token or your Moodle sign-in. They also can't connect a Moodle site or use the sign-in window, because both need you to sign in yourself: connect the site in the app first (**Moodle course…**), and agents can then use it.
 
 The AI switch runs the app's own AI features with your OpenRouter key, so those calls cost money and send transcript text to OpenRouter, as when you use them yourself. Most agents don't need it: they can read the transcript and do the work themselves.
 
