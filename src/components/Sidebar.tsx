@@ -1,10 +1,11 @@
 import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import clsx from "clsx";
-import { AudioLines, Import, RotateCw, CircleHelp, History, Library, Link2, ListTodo, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
+import { AudioLines, GraduationCap, Import, RotateCw, CircleHelp, History, Library, Link2, ListTodo, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDay, formatDuration } from "../lib/format";
 import { isTauri } from "../lib/api";
 import { shortcut } from "../lib/platform";
 import { selectSidebarCollapsed, useApp, type Route } from "../store/app";
+import { useMoodle } from "../store/moodle";
 import { useLibrary } from "../store/library";
 import { hasReadyModel, useModels } from "../store/models";
 import { useUpdates } from "../store/updates";
@@ -167,9 +168,10 @@ function MainAction({
   );
 }
 
-/** Search everything, or import files or an Adobe Connect recording, from any page. */
+/** Search everything, or import files, an Adobe Connect recording or a Moodle course, from any page. */
 function QuickActions({ collapsed }: { collapsed: boolean }) {
   const openLink = () => useApp.getState().setLinkDialogOpen(true);
+  const openMoodle = () => void useMoodle.getState().openDialog();
   const openSearch = () => useApp.getState().setSearchOpen(true);
   const item = clsx(
     "flex h-8 items-center gap-2 rounded-lg text-[13px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg [&_svg]:size-4 [&_svg]:shrink-0",
@@ -205,6 +207,7 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
             { heading: "Import" },
             { key: "files", label: "Audio or video files…", icon: <Plus />, onSelect: () => void importViaDialog() },
             { key: "connect", label: "Adobe Connect link…", icon: <Link2 />, onSelect: openLink },
+            { key: "moodle", label: "Moodle course…", icon: <GraduationCap />, onSelect: openMoodle },
           ]}
           trigger={(p) => (
             <IconButton {...p} label="Import" size="md">
@@ -226,6 +229,10 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
           <button type="button" onClick={openLink} className={item}>
             <Link2 />
             Adobe Connect link…
+          </button>
+          <button type="button" onClick={openMoodle} className={item}>
+            <GraduationCap />
+            Moodle course…
           </button>
         </div>
       )}

@@ -66,6 +66,7 @@ import { compareNotes } from "./notes";
 import { findActiveIndex } from "./segments";
 import { actionItemLine, addDays, CATEGORIES, isoDay, itemKey, parseDay, PRIORITIES } from "./tasks";
 import * as mockSpeakers from "./mockSpeakers";
+import { moodleHandlers } from "./mockMoodle";
 import { passesFilter, speakerName } from "./speakers";
 
 const EV = {
@@ -1434,6 +1435,16 @@ export const handlers: Record<string, Handler> = {
     };
   },
   track_ui: () => undefined,
+
+  ...moodleHandlers({
+    importAs: async (title, ext) => {
+      const name = title.replace(/[\\/]/g, "-");
+      const [rec] = (await handlers.import_files({ paths: [`/home/you/Downloads/${name}.${ext}`] })) as Recording[];
+      return rec;
+    },
+    exists: (id) => recs.has(id),
+    seededId: "rec-hafez",
+  }),
 
   import_url: async (args) => {
     const url = String(args.url ?? "");
