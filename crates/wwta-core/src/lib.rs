@@ -12,6 +12,7 @@ pub mod ggml;
 pub mod hardware;
 pub mod llm;
 pub mod models;
+pub mod page_media;
 pub mod remote;
 pub mod search;
 pub mod slides;

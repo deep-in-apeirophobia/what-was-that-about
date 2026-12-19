@@ -162,6 +162,9 @@ export const api = {
    *  for links that hide the file type. */
   importUrl: (url: string, options?: ImportUrlOptions) =>
     invoke<Recording>("import_url", { url, options: options ?? null }),
+  /** Open the sign-in window (or bring it to the front): a browser for sites that need a
+   *  login, which lists the recordings on a page and imports them with its cookies. */
+  openBrowser: () => invoke<void>("browser_open"),
   /** For recordings in status "needsDecode": the UI decoded the file with Web Audio
    *  and sends mono float32 PCM. Body is sent as raw bytes for speed. */
   submitDecodedAudio: (id: string, samples: Float32Array, sampleRate: number) =>

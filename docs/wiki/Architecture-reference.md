@@ -95,7 +95,9 @@ Some build facts worth knowing early (all from the workspace config):
 The app is one operating-system process with one window (label `main`, defined in
 [`tauri.conf.json`](../../src-tauri/tauri.conf.json)). The window's web view is the system's own:
 WebKitGTK on Linux, WebView2 on Windows, WKWebView on macOS. The web view runs the React app; the
-Rust side runs the following threads and tasks.
+Rust side runs the following threads and tasks. A second window, `browser`, opens on request: the
+[sign-in window](Sign-in-window-reference.md), with the app's toolbar and a web view for an
+outside site.
 
 | Where it runs | What runs there | Source |
 |---|---|---|
@@ -139,7 +141,8 @@ database is a single `Mutex<Db>`: lock it, do the query, drop the guard. Don't h
 
 Debug builds also read two environment variables for headless end-to-end runs:
 `WWTA_E2E_IMPORT` (files to import on startup) and `WWTA_E2E_EVAL_FIFO` (a FIFO; text written
-to it is evaluated as JavaScript in the main web view).
+to it is evaluated as JavaScript in the main web view, or in the web view named on a first line
+`@<label>`).
 
 ## AppState
 
@@ -217,6 +220,7 @@ The commands, grouped the way `api.ts` groups them:
 | AI | `list_llm_models`, `test_api_key`, `analyze`, `fix_transcript`, `revert_transcript_fixes`, `index_embeddings`, `ask`, `list_chat_threads`, `list_chat_messages`, `rename_chat_thread`, `delete_chat_thread`, `add_chat_attachment_file`, `add_chat_attachment`, `discard_chat_attachment`, `generate_doc`, `revise_doc`, `delete_doc`, `cancel_llm` | `commands.rs` → `ai.rs`, `attachments.rs` |
 | Speakers | `detect_speakers`, `cancel_speakers`, `set_speaker_count`, `merge_speakers`, `split_speaker`, `set_segment_speaker`, `rename_speaker`, `name_speakers`, `clear_speakers`, `list_speaker_profiles`, `rename_speaker_profile`, `delete_speaker_profile` | `commands.rs` |
 | Slides | `slides_tool_status`, `set_ffmpeg_path`, `get_slides`, `slide_preview_frame`, `scan_slides`, `cancel_slide_scan`, `add_slide_at`, `set_slide_hidden`, `delete_slide`, `export_slides`, `relink_source` | `slides.rs` |
+| Sign-in window | `browser_open` (main window); `browser_state`, `browser_navigate`, `browser_go`, `browser_set_bar`, `browser_clear`, `browser_import` (its toolbar only) | `browser.rs`, see [Sign-in window](Sign-in-window-reference.md) |
 
 To add a command: write the function, add it to `generate_handler!`, add a wrapper to `api` in
 `api.ts`, and add a handler with the same name to the browser mock in
@@ -244,6 +248,7 @@ mounts, and routes each event to a store.
 | `slides://progress` | `SLIDES_PROGRESS` | `SlideProgress`: recording id, stage (`running`, `done`, `error`, `cancelled`), fraction, message, slide count | A slide scan advances or ends | `useSlides.applyProgress` |
 | `tasks://changed` | `TASKS_CHANGED` | none | Action items were added to the Tasks list outside a task command (after an automatic analysis) | `useTasks.load` |
 | `update://status` | `updater::STATUS_EVENT` | `UpdateStatus` | The updater's state changes | `useUpdates.apply` |
+| `browser://state` | `browser::STATE_EVENT` | `BrowserView`: address, title, loading flag, found items with their import state | The sign-in window's page or list changes. Sent to its toolbar only (`emit_to`). | `BrowserBar` in `src/browser/` |
 
 The helper `events::recording_updated(app, db, id)` reloads the row and emits
 `library://recording-updated`. Call it after any change to a recording, so every open view stays
@@ -417,6 +422,8 @@ Everything the app stores lives in Tauri's app data directory for the identifier
   hardware-profile.json     marks that the hardware profile was sent (once per version)
   telemetry.json            random install id for usage statistics
   telemetry-queue.jsonl     usage events waiting to be sent
+  browser-profile/          the sign-in window's cookies and site storage (Linux; on Windows it is
+                            in the local app data folder; macOS 14+ uses a separate data store)
 ```
 
 Two more locations are separate from the data directory:
@@ -443,9 +450,16 @@ The SQLite schema is described in [Data and search](Data-and-search-reference.md
   [`docproto.rs`](../../src-tauri/src/docproto.rs) from their own `wwta-doc://` origin with a CSP
   that blocks all network access, in an iframe with `sandbox="allow-scripts"`. They reach the
   transcript and player only through a small `window.WWTA` bridge. See
-  [Docs sandbox](Docs-sandbox-reference.md).
+  [Docs sandbox](Docs-sandbox-reference.md). The protocol answers only the `main` web view.
+- **The sign-in window's site view** shows outside web pages. No capability names it, and
+  `guard_commands` in [`lib.rs`](../../src-tauri/src/lib.rs) refuses every command it sends. It
+  may load only web pages, never the app's own URLs, and the app's pages don't render inside a
+  frame. Results come back only when the app asks. See the threat model in
+  [Sign-in window](Sign-in-window-reference.md#threat-model).
 - **Capabilities.** [`capabilities/default.json`](../../src-tauri/capabilities/default.json) grants
   the main window the core, dialog, opener, log and sentry plugin permissions.
+  [`capabilities/browser.json`](../../src-tauri/capabilities/browser.json) lets the sign-in
+  window's toolbar (web view `browser-ui`) listen for events, and nothing else.
 
 ## Platform notes
 
@@ -479,6 +493,7 @@ The SQLite schema is described in [Data and search](Data-and-search-reference.md
 | [`src-tauri/src/ai.rs`](../../src-tauri/src/ai.rs) | Analyze, fix, embeddings, Ask agent, docs |
 | [`src-tauri/src/slides.rs`](../../src-tauri/src/slides.rs) | Slide commands and scans |
 | [`src-tauri/src/docproto.rs`](../../src-tauri/src/docproto.rs) | `wwta-doc://` protocol, doc CSP, `window.WWTA` bridge |
+| [`src-tauri/src/browser.rs`](../../src-tauri/src/browser.rs) | The sign-in window: layout, reading the page, cookies, imports |
 | [`src-tauri/src/media_server.rs`](../../src-tauri/src/media_server.rs) | Linux loopback media server |
 | [`src-tauri/src/linux_dpi.rs`](../../src-tauri/src/linux_dpi.rs) | WebKitGTK font-DPI guard |
 | [`src-tauri/src/sysinfo.rs`](../../src-tauri/src/sysinfo.rs) | GPU probe child process, memory, measured speeds |

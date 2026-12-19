@@ -2,6 +2,7 @@
 
 mod ai;
 mod attachments;
+mod browser;
 mod commands;
 mod docproto;
 mod events;
@@ -72,6 +73,14 @@ pub fn run() {
             _ => tauri::webview::PermissionResponse::Default,
         })
         .register_uri_scheme_protocol("wwta-doc", |ctx, req| {
+            // Docs are shown only in the main window; the sign-in window's site view could
+            // otherwise frame one and read what it shows.
+            if ctx.webview_label() != "main" {
+                return tauri::http::Response::builder()
+                    .status(tauri::http::StatusCode::FORBIDDEN)
+                    .body(std::borrow::Cow::Borrowed(&b""[..]))
+                    .unwrap();
+            }
             docproto::handle(ctx.app_handle(), req)
         })
         .setup(move |app| {
@@ -116,6 +125,7 @@ pub fn run() {
                     "GDK reported no font DPI; set {dpi} so WebKit lays pages out correctly"
                 );
             }
+            app.manage(browser::Browser::default());
             app.manage(AppState {
                 paths,
                 db: Mutex::new(db),
@@ -152,15 +162,24 @@ pub fn run() {
                     }
                 });
             }
-            // Debug builds only: evaluate JS lines written to the FIFO named by
-            // WWTA_E2E_EVAL_FIFO in the main webview (headless end-to-end runs).
+            // Debug builds only: evaluate JS written to the FIFO named by WWTA_E2E_EVAL_FIFO
+            // (headless end-to-end runs). It runs in the main webview, or in the webview named
+            // on a first line `@<label>` (such as `@browser-site`); the result is logged as
+            // `e2e eval <label>: <json>`.
             #[cfg(debug_assertions)]
             if let Ok(fifo) = std::env::var("WWTA_E2E_EVAL_FIFO") {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     while let Ok(text) = std::fs::read_to_string(&fifo) {
-                        if let Some(w) = handle.get_webview_window("main") {
-                            let _ = w.eval(text);
+                        let (label, js) = match text.strip_prefix('@') {
+                            Some(rest) => rest.split_once('\n').unwrap_or((rest, "")),
+                            None => ("main", text.as_str()),
+                        };
+                        let label = label.trim().to_string();
+                        if let Some(w) = handle.get_webview(&label) {
+                            let _ = w.eval_with_callback(js, move |r| {
+                                log::info!("e2e eval {label}: {r}");
+                            });
                         }
                     }
                 });
@@ -185,7 +204,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(guard_commands(tauri::generate_handler![
             commands::get_system_info,
             commands::get_hardware_report,
             commands::send_hardware_profile,
@@ -274,9 +293,31 @@ pub fn run() {
             commands::check_for_updates,
             commands::apply_update,
             commands::mark_update_healthy,
-        ])
+            browser::browser_open,
+            browser::browser_state,
+            browser::browser_navigate,
+            browser::browser_go,
+            browser::browser_set_bar,
+            browser::browser_clear,
+            browser::browser_import,
+        ]))
         .run(context)
         .expect("error while running the application");
+}
+
+/// Refuse every app command from the sign-in window's site view, whatever its origin. Tauri
+/// already refuses commands from remote pages; this also covers the site view while it shows
+/// a local page (its start page, or an app URL a site framed on Windows).
+fn guard_commands<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if browser::is_untrusted(invoke.message.webview_ref().label()) {
+            invoke.resolver.reject("not allowed");
+            return true;
+        }
+        handler(invoke)
+    }
 }
 
 /// Detect the GPU off the main thread, then record the launch with coarse machine facts.

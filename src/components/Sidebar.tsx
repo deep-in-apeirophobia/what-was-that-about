@@ -1,11 +1,12 @@
 import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import clsx from "clsx";
-import { AudioLines, Import, RotateCw, CircleHelp, History, Library, Link2, ListTodo, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
+import { AudioLines, Import, RotateCw, CircleHelp, History, Library, Link2, ListTodo, LogIn, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { formatDay, formatDuration } from "../lib/format";
-import { isTauri } from "../lib/api";
+import { api, isTauri } from "../lib/api";
 import { shortcut } from "../lib/platform";
 import { selectSidebarCollapsed, useApp, type Route } from "../store/app";
 import { useLibrary } from "../store/library";
+import { attempt } from "../store/toasts";
 import { hasReadyModel, useModels } from "../store/models";
 import { useUpdates } from "../store/updates";
 import { useTasks } from "../store/tasks";
@@ -167,9 +168,11 @@ function MainAction({
   );
 }
 
-/** Search everything, or import files or a recording from a link, from any page. */
+/** Search everything, or import files, a recording from a link, or recordings from a site
+ *  that needs a login (the sign-in window), from any page. */
 function QuickActions({ collapsed }: { collapsed: boolean }) {
   const openLink = () => useApp.getState().setLinkDialogOpen(true);
+  const openBrowser = () => void attempt("Couldn't open the sign-in window", () => api.openBrowser());
   const openSearch = () => useApp.getState().setSearchOpen(true);
   const item = clsx(
     "flex h-8 items-center gap-2 rounded-lg text-[13px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg [&_svg]:size-4 [&_svg]:shrink-0",
@@ -205,6 +208,7 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
             { heading: "Import" },
             { key: "files", label: "Audio or video files…", icon: <Plus />, onSelect: () => void importViaDialog() },
             { key: "link", label: "Import from link…", icon: <Link2 />, onSelect: openLink },
+            { key: "browser", label: "Sign in to a site…", icon: <LogIn />, onSelect: openBrowser },
           ]}
           trigger={(p) => (
             <IconButton {...p} label="Import" size="md">
@@ -226,6 +230,10 @@ function QuickActions({ collapsed }: { collapsed: boolean }) {
           <button type="button" onClick={openLink} className={item}>
             <Link2 />
             Import from link…
+          </button>
+          <button type="button" onClick={openBrowser} className={item}>
+            <LogIn />
+            Sign in to a site…
           </button>
         </div>
       )}
