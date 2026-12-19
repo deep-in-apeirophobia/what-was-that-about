@@ -177,10 +177,12 @@ jobs:
           "$cli" agent detect
           "$cli" agent probe --command "$cli" --arg fake-acp-agent --tool-roundtrip | tee probe.txt
           grep -q "reply in .* ms: ready" probe.txt
+          grep -q "tool roundtrip: ok" probe.txt
           if [ "$RUNNER_OS" = Windows ]; then
             printf '@echo off\r\n"%s" fake-acp-agent %%*\r\n' "$(cygpath -w "$PWD/$cli")" > fake-agent.cmd
             "$cli" agent probe --command "$(cygpath -w "$PWD/fake-agent.cmd")" --tool-roundtrip | tee probe.txt
             grep -q "reply in .* ms: ready" probe.txt
+          grep -q "tool roundtrip: ok" probe.txt
             sleep 1
             if tasklist //FI "IMAGENAME eq wwta.exe" | grep -qi "wwta.exe"; then
               tasklist //FI "IMAGENAME eq wwta.exe"; echo "::error::an agent process was left running"; exit 1

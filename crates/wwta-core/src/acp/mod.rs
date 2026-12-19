@@ -189,10 +189,6 @@ impl AcpError {
             AcpError::Refused | AcpError::Cancelled | AcpError::Protocol(_) => "other",
         }
     }
-
-    pub(crate) fn not_implemented() -> Self {
-        AcpError::Protocol("not implemented".into())
-    }
 }
 
 /// What a new session gets.
