@@ -165,6 +165,7 @@ properties are counts, flags, ids of models or settings, buckets, timings or err
 | `recording imported` | `commands.rs` | Source kind, file format, duration (rounded seconds and bucket), size bucket, whether the web view had to decode it |
 | `recording needs webview decode`, `recording import failed` | `commands.rs` | Format or error kind, source kind; for a Connect link, whether it hit a login page |
 | `recording deleted` | `commands.rs` | none |
+| `sign-in window opened`, `sign-in window closed` | `browser.rs` | On close, counts of items found per kind (`found_media`, `found_bbb`, `found_connect`, `found_stream`, `found_player`) and imported (`imported_media`, `imported_bbb`, `imported_connect`). Never links or hosts. See [Sign-in window](Sign-in-window-reference.md#telemetry). |
 | `transcription completed` | `worker.rs` | Model, engine, CPU or GPU, GPU backend, audio length (rounded seconds and bucket), processing time, real-time factor, segment count, format, model load time, options, requested and detected language, the speed estimate and whether it was measured |
 | `transcription cancelled`, `transcription failed` | `worker.rs` | Model, format, error kind |
 | `speakers detected` | `worker.rs` | Model, number of speakers, audio length, processing time |

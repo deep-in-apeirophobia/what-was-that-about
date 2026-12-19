@@ -42,6 +42,7 @@
 - [Models and hardware](Models-and-hardware-reference.md)
 - [Speakers](Speakers-reference.md)
 - [Adobe Connect](Adobe-Connect-reference.md)
+- [Sign-in window](Sign-in-window-reference.md)
 - [AI and agent](AI-and-agent-reference.md)
 - [Docs sandbox](Docs-sandbox-reference.md)
 - [Slides and exports](Slides-and-exports-reference.md)

@@ -109,6 +109,11 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
 - Import audio or video by drag and drop (mp3, m4a/aac, wav, flac, ogg/vorbis, opus, webm, mp4,
   mkv, flv…), or Adobe Connect recordings (see below). Formats the native decoder can't read
   are decoded through the web view as a fallback.
+- Recordings behind a login: **Sign in to a site…** opens a small browser window. Sign in to
+  your portal, open the lecture's page, and the window lists the recordings on it (videos,
+  audio, media links, Adobe Connect and BigBlueButton links) for import with that window's
+  cookies. The sites get no access to the app
+  ([details](docs/wiki/Importing-recordings.md#from-a-site-that-needs-a-login)).
 - Local transcription with sentence-level segments and word timings (Silero VAD + DTW alignment
   for Whisper), Persian digits for spoken numbers, Chinese and Japanese transcripts without
   stray spaces, editable segments.
@@ -135,7 +140,8 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
 
 ### Adobe Connect recordings
 
-Three ways to bring in a Connect meeting:
+Four ways to bring in a Connect meeting. The easiest: open the recording in **Sign in to a
+site…** and choose **Import**. The others:
 
 1. **Link:** click **Adobe Connect link…** and paste the recording's address. If the recording
    requires a login, open it in your browser first and copy the address from there (it then
