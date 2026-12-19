@@ -4,7 +4,9 @@
 //! The file format is frozen: older installed executables read what newer apps write.
 
 use std::io;
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use wwta_core::types::McpSettings;
@@ -64,6 +66,71 @@ pub fn remove(data_dir: &Path) {
     let _ = std::fs::remove_file(path(data_dir));
 }
 
+/// The endpoint of an app that is running and accepting connections: the file is present,
+/// its process is alive and something listens on its port. A file left by a crash names a
+/// dead process (or a reused pid with nothing on the port) and gives None.
+pub fn live(data_dir: &Path) -> Option<Endpoint> {
+    let endpoint = read(data_dir)?;
+    (pid_alive(endpoint.pid) && accepts(&endpoint, PROBE_TIMEOUT)).then_some(endpoint)
+}
+
+/// How long [`live`] waits for the app's port. Loopback answers at once, open or closed.
+pub const PROBE_TIMEOUT: Duration = Duration::from_millis(300);
+
+/// Something accepts TCP connections on the endpoint's port.
+pub fn accepts(endpoint: &Endpoint, timeout: Duration) -> bool {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, endpoint.port));
+    TcpStream::connect_timeout(&addr, timeout).is_ok()
+}
+
+/// The process exists (it may belong to another user).
+#[cfg(unix)]
+pub fn pid_alive(pid: u32) -> bool {
+    // 0 and negative pids name process groups for kill(2)
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
+    // signal 0: error checking only, nothing is sent
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// The process exists and hasn't exited (it may belong to another user).
+#[cfg(windows)]
+pub fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, STILL_ACTIVE,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    if pid == 0 {
+        return false;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            // an elevated process of the same user still exists
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &mut code) != 0;
+        CloseHandle(handle);
+        // a process handle stays valid after exit; the exit code tells
+        ok && code == STILL_ACTIVE as u32
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn pid_alive(_pid: u32) -> bool {
+    true
+}
+
 /// The `mcp` part of `settings.json` (defaults when the file or the field is missing).
 pub fn read_settings(data_dir: &Path) -> McpSettings {
     std::fs::read(data_dir.join("settings.json"))
@@ -106,6 +173,38 @@ mod tests {
         assert_eq!(e.url(), "http://127.0.0.1:47821/mcp");
         remove(dir.path());
         assert_eq!(read(dir.path()), None);
+    }
+
+    #[test]
+    fn liveness() {
+        assert!(pid_alive(std::process::id()));
+        assert!(!pid_alive(0));
+        assert!(!pid_alive(u32::MAX));
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let dead = child.id();
+        child.wait().unwrap();
+        assert!(!pid_alive(dead), "an exited (and reaped) process");
+
+        let dir = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut e = Endpoint {
+            port: listener.local_addr().unwrap().port(),
+            pid: std::process::id(),
+            app_version: "0.1.0".into(),
+            started_at: "2026-12-19T10:00:00Z".into(),
+        };
+        assert_eq!(live(dir.path()), None, "no file");
+        write(dir.path(), &e).unwrap();
+        assert_eq!(live(dir.path()), Some(e.clone()));
+        drop(listener);
+        assert_eq!(live(dir.path()), None, "nothing listens");
+        e.pid = dead;
+        write(dir.path(), &e).unwrap();
+        assert_eq!(live(dir.path()), None, "dead process");
     }
 
     #[test]
