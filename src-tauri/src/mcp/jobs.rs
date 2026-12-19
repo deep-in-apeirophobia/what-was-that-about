@@ -352,11 +352,22 @@ impl JobTracker {
                 // duration is still being decoded.
                 "transcribing" => {}
                 "new" if v["durationSec"].is_null() => {}
+                // Decoded (the waveform and duration are stored). Its transcription is queued
+                // right after, or the recording is marked new again when no model fits.
+                "new" => self.set(job(JobKind::Import, id, "done", Some("done"), 1.0)),
                 _ => {
                     self.set(job(JobKind::Import, id, "done", Some("done"), 1.0));
                     self.import_ended(id, status, error);
                 }
             }
+            return;
+        }
+        // the import finished just before: this settles the transcription it was to queue
+        if self
+            .get(&key(JobKind::Transcription, id))
+            .is_some_and(|j| j.stage.as_deref() == Some(AFTER_IMPORT) && !j.is_terminal())
+        {
+            self.import_ended(id, status, error);
             return;
         }
         if self.is_active(JobKind::Transcription, id) {
@@ -445,8 +456,14 @@ mod tests {
         t.on_transcription(&json!({ "recordingId": "r", "stage": "decoding", "progress": 0.4 }));
         let imp = t.get(&key(JobKind::Import, "r")).unwrap();
         assert_eq!((imp.state.as_str(), imp.progress), ("running", 0.4));
-        // the decoded file is queued: import done, transcription queued
-        t.on_recording_updated(&json!({ "id": "r", "status": "queued" }));
+        // decoded (the duration is stored), then queued
+        t.on_recording_updated(&json!({ "id": "r", "status": "new", "durationSec": 12.0 }));
+        assert_eq!(state(&t, JobKind::Import, "r").as_deref(), Some("done"));
+        assert_eq!(
+            state(&t, JobKind::Transcription, "r").as_deref(),
+            Some("queued")
+        );
+        t.on_recording_updated(&json!({ "id": "r", "status": "queued", "durationSec": 12.0 }));
         t.on_transcription(&json!({ "recordingId": "r", "stage": "queued", "progress": 0.0 }));
         assert_eq!(state(&t, JobKind::Import, "r").as_deref(), Some("done"));
         let tr = t.get(&key(JobKind::Transcription, "r")).unwrap();
@@ -458,8 +475,15 @@ mod tests {
     fn import_without_a_model_leaves_transcription_idle() {
         let t = JobTracker::default();
         t.import_started("r", true);
+        // decoded: the transcription may still be queued
         t.on_recording_updated(&json!({ "id": "r", "status": "new", "durationSec": 3.0 }));
         assert_eq!(state(&t, JobKind::Import, "r").as_deref(), Some("done"));
+        assert_eq!(
+            state(&t, JobKind::Transcription, "r").as_deref(),
+            Some("queued")
+        );
+        // marked new again: no model handles the language
+        t.on_recording_updated(&json!({ "id": "r", "status": "new", "durationSec": 3.0 }));
         assert_eq!(
             state(&t, JobKind::Transcription, "r").as_deref(),
             Some("idle")
