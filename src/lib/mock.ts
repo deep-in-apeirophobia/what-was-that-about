@@ -4,7 +4,9 @@
 // interactive docs, notes, search, tags, related segments and AI transcript fixes.
 
 import type {
+  AgentInfo,
   AgentProbe,
+  AgentSettings,
   Analysis,
   AskResult,
   AttachmentUpload,
@@ -960,10 +962,156 @@ function getModel(id: string): ModelInfo {
   return m;
 }
 
-function requireKey(): void {
-  if (!settings.openrouterApiKey.trim()) {
-    throw new Error("No OpenRouter API key. Add one in Settings to use AI features.");
+/** Throws the error the real backend gives when the chosen AI provider can't run. */
+function requireAi(): void {
+  if (settings.aiProvider !== "agent") {
+    if (!settings.openrouterApiKey.trim()) throw new Error("No OpenRouter API key. Add one in Settings to use AI features.");
+    return;
   }
+  const a = settings.agent;
+  if (!a.preset) throw new Error("agent not installed: choose an agent in Settings");
+  if (a.preset === "custom") {
+    if (!a.command.trim()) throw new Error("agent not installed: enter the agent's command in Settings");
+    return;
+  }
+  const st = MOCK_AGENTS.find((p) => p.id === a.preset);
+  if (!st || (!st.found && !(a.allowNpx && st.npxAvailable))) throw new Error(`agent not installed: ${st?.installHint ?? "install it first"}`);
+  if (a.preset === "codex" && !codexSignedIn) throw new Error(`agent needs sign-in: ${st.loginHint}`);
+}
+
+const aiAvailable = (): boolean => {
+  try {
+    requireAi();
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** The model an AI result is credited to: the OpenRouter id, or "agent:<preset>[/<model>]". */
+const aiModelLabel = (): string =>
+  settings.aiProvider !== "agent"
+    ? settings.llmModel
+    : settings.agent.preset === "custom" || !settings.agent.model
+      ? `agent:${settings.agent.preset}`
+      : `agent:${settings.agent.preset}/${settings.agent.model}`;
+
+// ---- local agents -------------------------------------------------------------------
+
+// One preset installed, one that can run with npx (and needs sign-in), two missing.
+const MOCK_AGENTS: PresetStatus[] = [
+  {
+    id: "claude",
+    name: "Claude Code",
+    found: "/home/you/.npm-global/bin/claude-agent-acp",
+    npxAvailable: false,
+    installHint: "npm i -g @agentclientprotocol/claude-agent-acp",
+    loginHint: "run `claude` in a terminal and log in, then press Test again",
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    found: null,
+    npxAvailable: true,
+    installHint: "npm i -g @agentclientprotocol/codex-acp",
+    loginHint: "run `codex login` in a terminal, then press Test again",
+  },
+  {
+    id: "gemini",
+    name: "Gemini CLI",
+    found: null,
+    npxAvailable: false,
+    installHint: "npm i -g @google/gemini-cli",
+    loginHint: "run `gemini` in a terminal and sign in, then press Test again",
+  },
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    found: null,
+    npxAvailable: false,
+    installHint: "Install Antigravity and make sure `antigravity` is on PATH",
+    loginHint: "open Antigravity and sign in, then press Test again",
+  },
+];
+let codexSignedIn = false;
+
+const MOCK_AGENT_INFO: Record<"claude" | "codex", AgentInfo> = {
+  claude: {
+    name: "Claude Code",
+    version: "0.118.0",
+    image: true,
+    audio: false,
+    systemPrompt: "append",
+    models: [
+      { id: "opus", name: "Opus" },
+      { id: "sonnet", name: "Sonnet" },
+      { id: "haiku", name: "Haiku" },
+    ],
+    currentModel: "sonnet",
+    authMethods: [],
+    contextSize: 200_000,
+  },
+  codex: {
+    name: "Codex",
+    version: "0.9.2",
+    image: true,
+    audio: false,
+    systemPrompt: "none",
+    models: [
+      { id: "gpt-5.5-codex", name: "GPT-5.5 Codex" },
+      { id: "gpt-5.5", name: "GPT-5.5" },
+      { id: "gpt-5.5-mini", name: "GPT-5.5 mini" },
+    ],
+    currentModel: "gpt-5.5-codex",
+    authMethods: [
+      { id: "chatgpt", name: "Sign in with ChatGPT", description: "Opens your browser to log in to ChatGPT.", terminal: false },
+      { id: "openai-api-key", name: "Use OPENAI_API_KEY", description: "Add OPENAI_API_KEY under Environment variables.", terminal: true },
+    ],
+    contextSize: 272_000,
+  },
+};
+
+const probeFail = (errorKind: NonNullable<AgentProbe["errorKind"]>, message: string, info: AgentInfo | null = null, hint: string | null = null): AgentProbe => ({
+  ok: false,
+  info,
+  errorKind,
+  message,
+  hint,
+  replyMs: null,
+});
+
+async function probeMockAgent(a: AgentSettings): Promise<AgentProbe> {
+  if (a.preset === "") return probeFail("missing", "Choose an agent first.");
+  if (a.preset === "custom") {
+    const program = a.command.trim();
+    if (!program) return probeFail("missing", "Enter the agent's program first.");
+    await sleep(900);
+    if (/crash/i.test(program)) return probeFail("crashed", "The agent stopped unexpectedly.");
+    if (/hang|slow/i.test(program)) return probeFail("timeout", "The agent didn't respond. Details are in the log.");
+    const name = program.split(/[\\/]/).pop() || program;
+    return {
+      ok: true,
+      info: { name, version: "1.0.0", image: false, audio: false, systemPrompt: "none", models: [], currentModel: null, authMethods: [], contextSize: null },
+      errorKind: null,
+      message: null,
+      hint: null,
+      replyMs: 1650,
+    };
+  }
+  const st = MOCK_AGENTS.find((p) => p.id === a.preset)!;
+  const viaNpx = !st.found && a.allowNpx && st.npxAvailable;
+  if (!st.found && !viaNpx) {
+    await sleep(250);
+    const what = st.id === "claude" || st.id === "codex" ? `${st.name}'s ACP adapter` : st.name;
+    const npx = st.npxAvailable ? ", or allow running it with npx" : "";
+    return probeFail("missing", `${what} isn't installed. Install it with \`${st.installHint}\`${npx}.`);
+  }
+  await sleep(viaNpx ? 2600 : 1400);
+  if (st.id === "codex" && !codexSignedIn) {
+    return probeFail("auth", `Sign in to Codex first: ${st.loginHint}.`, MOCK_AGENT_INFO.codex);
+  }
+  const info = MOCK_AGENT_INFO[st.id as "claude" | "codex"];
+  return { ok: true, info: { ...info, authMethods: [...info.authMethods] }, errorKind: null, message: null, hint: null, replyMs: viaNpx ? 4100 : 2380 };
 }
 
 // ---- model installs -----------------------------------------------------------------
@@ -1088,7 +1236,7 @@ async function runTranscription(s: RecState, model: ModelInfo): Promise<void> {
   touch(s);
   if (settings.detectSpeakers && speakerModelReady()) await runSpeakers(s);
 
-  if (settings.autoAnalyze && settings.openrouterApiKey.trim()) {
+  if (settings.autoAnalyze && aiAvailable()) {
     await sleep(1600);
     if (!recs.has(id) || s.rec.status !== "ready") return;
     s.analysis = bankAnalysis(s.bank, s.segments);
@@ -1738,19 +1886,19 @@ export const handlers: Record<string, Handler> = {
     return "Key works — $4.82 of credit remaining (mock).";
   },
   analyze: async (args) => {
-    requireKey();
+    requireAi();
     const s = getRec(str(args, "id"));
     if (!s.segments.length) throw new Error("Transcribe the recording before analyzing it.");
     await sleep(1800);
     s.analysis = bankAnalysis(s.bank, s.segments);
-    s.analysis.model = settings.llmModel;
+    s.analysis.model = aiModelLabel();
     if (s.spk.speakers.length) mockSpeakers.aiName(s.segments, s.spk);
     if (settings.autoAddTasks && addActionItems(s, null).length) emit("tasks://changed", null);
     touch(s);
     return s.analysis;
   },
   fix_transcript: async (args) => {
-    requireKey();
+    requireAi();
     const s = getRec(str(args, "id"));
     if (!s.segments.length) throw new Error("Transcribe the recording before fixing it.");
     if (fixJobs.has(s.rec.id)) throw new Error("This transcript is already being fixed.");
@@ -1777,7 +1925,7 @@ export const handlers: Record<string, Handler> = {
     return reverted.map((x) => ({ ...x }));
   },
   index_embeddings: async (args) => {
-    requireKey();
+    requireAi();
     const s = getRec(str(args, "id"));
     if (!s.segments.length) throw new Error("Nothing to index yet.");
     await sleep(1400);
@@ -1785,7 +1933,7 @@ export const handlers: Record<string, Handler> = {
     touch(s);
   },
   ask: async (args) => {
-    requireKey();
+    requireAi();
     const recordingId = optStr(args, "recordingId");
     const threadId = optStr(args, "threadId");
     const question = str(args, "question").trim();
@@ -1801,14 +1949,19 @@ export const handlers: Record<string, Handler> = {
     if (existing && existing.thread.recordingId !== recordingId) throw new Error("This conversation belongs to another recording.");
     const s = recordingId ? getRec(recordingId) : null;
     if (s && !s.segments.length) throw new Error("This recording has no transcript yet.");
-    const model = MOCK_LLM_MODELS.find((m) => m.id === settings.llmModel);
+    const agent = settings.aiProvider === "agent";
+    const agentInfo = agent && (settings.agent.preset === "claude" || settings.agent.preset === "codex") ? MOCK_AGENT_INFO[settings.agent.preset] : null;
+    const model = agent
+      ? { inputModalities: [agentInfo?.image ? "image" : "", agentInfo?.audio ? "audio" : ""] }
+      : MOCK_LLM_MODELS.find((m) => m.id === settings.llmModel);
     const status = (text: string) => emit(EV.llm, { requestId, delta: null, done: false, error: null, status: text });
     const askedAt = nowIso();
     await sleep(300);
 
     // files the model can't take become text first, like the real backend
     for (const a of attachments) {
-      if (a.kind === "image" && !model?.inputModalities.includes("image")) {
+      // on a local agent no other model is called: an image it can't see goes as its stand-in line
+      if (a.kind === "image" && !model?.inputModalities.includes("image") && !agent) {
         status(`Describing the image with ${MOCK_LUNA}…`);
         await sleep(900);
         a.text = `A screenshot of a slide titled “Roadmap”, with three bullet points and a bar chart (mock description of ${a.name}).`;
@@ -1876,7 +2029,7 @@ export const handlers: Record<string, Handler> = {
       role: "assistant",
       content: answer,
       createdAt: nowIso(),
-      model: settings.llmModel,
+      model: aiModelLabel(),
       attachments: [],
       contextNote: null,
     };
@@ -1966,7 +2119,7 @@ export const handlers: Record<string, Handler> = {
     pendingAttachments.delete(str(args, "id"));
   },
   generate_doc: async (args) => {
-    requireKey();
+    requireAi();
     const s = getRec(str(args, "id"));
     const prompt = str(args, "prompt").trim();
     const requestId = str(args, "requestId");
@@ -1993,7 +2146,7 @@ export const handlers: Record<string, Handler> = {
       title: docTitle(kind),
       prompt,
       html,
-      model: settings.llmModel,
+      model: aiModelLabel(),
       createdAt: nowIso(),
       updatedAt: nowIso(),
       speakers: Array.isArray(args.speakers) ? (args.speakers as number[]) : [],
@@ -2002,7 +2155,7 @@ export const handlers: Record<string, Handler> = {
     return doc;
   },
   revise_doc: async (args) => {
-    requireKey();
+    requireAi();
     const docId = str(args, "docId");
     const instruction = str(args, "instruction").trim();
     const requestId = str(args, "requestId");
@@ -2014,7 +2167,7 @@ export const handlers: Record<string, Handler> = {
     const html = doc.html.replace(/--accent: hsl\(\d+/, `--accent: hsl(${hue}`) + `\n<!-- revised: ${instruction.replace(/-->/g, "")} -->`;
     await agentSteps(requestId, ["Reading the draft (lines 1–200)…", "Editing the draft…", "Checking the doc…"]);
     await stream(requestId, ["Done."], 10);
-    const updated: Doc = { ...doc, html, updatedAt: nowIso(), model: settings.llmModel };
+    const updated: Doc = { ...doc, html, updatedAt: nowIso(), model: aiModelLabel() };
     owner.docs = owner.docs.map((d) => (d.id === docId ? updated : d));
     return updated;
   },
@@ -2052,7 +2205,7 @@ export const handlers: Record<string, Handler> = {
       for (const other of recs.values()) mockSpeakers.nameFromProfiles(other.segments, other.spk);
     }),
   name_speakers: async (args) => {
-    requireKey();
+    requireAi();
     await sleep(900);
     return speakerChange(args, (s) => {
       if (!s.spk.speakers.length) throw new Error("Detect speakers before naming them.");
@@ -2215,13 +2368,16 @@ export const handlers: Record<string, Handler> = {
     return withAudio(s);
   },
 
-  // local agents (placeholders until the agent settings UI lands)
-  detect_agents: async (): Promise<PresetStatus[]> => [],
-  probe_agent: async (): Promise<AgentProbe> => {
-    await sleep(300);
-    return { ok: false, info: null, errorKind: "other", message: "Local agents aren't available yet.", hint: null, replyMs: null };
+  // ---- local agents
+  detect_agents: async (): Promise<PresetStatus[]> => {
+    await sleep(400);
+    return MOCK_AGENTS.map((p) => ({ ...p }));
   },
-  authenticate_agent: async () => {
-    throw new Error("Local agents aren't available yet.");
+  probe_agent: async (args): Promise<AgentProbe> => probeMockAgent(args.agent as AgentSettings),
+  authenticate_agent: async (args) => {
+    const method = str(args, "methodId");
+    await sleep(1200);
+    if (settings.agent.preset !== "codex" || method !== "chatgpt") throw new Error("This agent signs in from a terminal.");
+    codexSignedIn = true;
   },
 };

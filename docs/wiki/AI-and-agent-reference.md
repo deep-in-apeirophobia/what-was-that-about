@@ -2,12 +2,21 @@
 
 [Wiki home](Home.md) › Developer reference. For a shorter, plain-language version, read [How the AI features work](How-the-AI-features-work.md).
 
-All AI features (Analyze, Fix transcript, Ask, Docs, semantic search) go through
-[OpenRouter](https://openrouter.ai), a service that routes requests to many hosted language
-models behind one OpenAI-style API. This page explains the client, how each feature builds
-its requests, how the app keeps requests inside a model's context window, and how the
-tool-using agent behind Ask and Docs works. If you change a prompt, a token budget or a
-tool, start here.
+The chat-model AI features (Analyze, Fix transcript, speaker naming, Ask, Docs, summaries)
+run on one of two backends, chosen by the `aiProvider` setting:
+
+- **OpenRouter** (`"openrouter"`, the default): [OpenRouter](https://openrouter.ai), a
+  service that routes requests to many hosted language models behind one OpenAI-style API.
+- **Local agent** (`"agent"`): a coding agent on the user's computer (Claude Code, Codex,
+  Gemini CLI, Antigravity or a custom one) driven over the Agent Client Protocol. Its
+  client, tool bridge and turn loop are described in [Local agents](Local-agents-reference.md).
+
+Both sit behind `llm::Backend`; the prompts, parsers, tools, citations and storage below are
+shared. Semantic search (embeddings) always uses OpenRouter, since ACP has no embeddings.
+
+This page explains the OpenRouter client, how each feature builds its requests, how the app
+keeps requests inside a model's context window, and how the tool-using agent behind Ask and
+Docs works. If you change a prompt, a token budget or a tool, start here.
 
 The AI code is split in two layers:
 
@@ -22,19 +31,27 @@ The AI code is split in two layers:
 flowchart LR
     UI["React UI<br/>(api.ts invoke)"] -->|"analyze / ask / generate_doc / fix_transcript"| CMD["commands.rs"]
     CMD --> AI["src-tauri ai.rs"]
-    AI --> AGENT["agent::Agent<br/>(Ask, Docs)"]
-    AI --> LLM["llm::Client"]
+    AI --> RUN["agent::run_with<br/>(Ask, Docs)"]
+    AI --> BACKEND["llm::Backend"]
+    RUN --> AGENT["agent::Agent<br/>(OpenRouter)"]
+    RUN --> TURN["acp::turn::run_turn<br/>(local agent)"]
     AGENT --> TOOLS["agent::tools::ToolBox"]
+    TURN --> TOOLS
     TOOLS --> DB[("SQLite library")]
-    AGENT --> LLM
+    AGENT --> LLM["llm::Client"]
+    BACKEND --> LLM
+    BACKEND --> ACP["acp::AgentClient"]
+    TURN --> ACP
     LLM -->|"HTTPS"| OR["OpenRouter API"]
+    ACP -->|"ACP over stdio"| LOCAL["Agent process"]
     AI -->|"llm://stream events"| UI
     AI --> DB
 ```
 
 The UI calls a Tauri command. [commands.rs](../../src-tauri/src/commands.rs) hands it to a
 function in `ai.rs`, which reads what it needs from the database, builds the prompt (or
-starts the agent) and talks to OpenRouter through `llm::Client`. While a request runs,
+starts the agent) and talks to the backend through `llm::Backend` (OpenRouter through
+`llm::Client`, a local agent through `acp::AgentClient`). While a request runs,
 `ai.rs` sends progress and streamed answer text to the UI as `llm://stream` events. Results
 are saved to the database before the command returns.
 
@@ -514,10 +531,13 @@ feature.
 Only what a feature needs is sent to OpenRouter, and only when the user starts it: transcript
 text, notes and chat, the search text (where semantic search is on), plus attached images and
 audio (audio only when the chat model accepts it). The app never sends a recording's
-audio on its own.
+audio on its own. With a local agent the same content goes to the agent, which sends it to
+its own provider; only semantic search still reaches OpenRouter. See
+[Privacy](Privacy.md#what-a-local-agent-gets).
 
 Analytics (`track_ai`) record the kind of request, model, latency, token counts, cost, and
-counts such as tool calls, compactions and draft edits. Prompts, answers, transcripts and doc
+counts such as tool calls, compactions and draft edits. For a local agent, `model` is
+`agent:<preset>` or `agent:<preset>/<model id>` and `provider` is `"agent"`. Prompts, answers, transcripts and doc
 HTML are never included. Failures other than cancellation, auth, credits, rate limits and
 network errors are reported to Sentry.
 
@@ -525,7 +545,8 @@ network errors are reported to Sentry.
 
 | File | What's there |
 |---|---|
-| [crates/wwta-core/src/llm.rs](../../crates/wwta-core/src/llm.rs) | OpenRouter client (complete, streamed chat, embeddings, model list), prompts for analysis, condensing, fixing, summaries and image descriptions, `CitationRewriter` |
+| [crates/wwta-core/src/llm.rs](../../crates/wwta-core/src/llm.rs) | OpenRouter client (complete, streamed chat, embeddings, model list), prompts for analysis, condensing, fixing, summaries and image descriptions, `CitationRewriter`, `Backend` |
+| [crates/wwta-core/src/acp/](../../crates/wwta-core/src/acp) | The local agent backend: see [Local agents](Local-agents-reference.md) |
 | [crates/wwta-core/src/context.rs](../../crates/wwta-core/src/context.rs) | Token estimates, input budgets, 10-minute sections, grouping, which messages to fold, `clip_middle` |
 | [crates/wwta-core/src/agent/mod.rs](../../crates/wwta-core/src/agent/mod.rs) | `Agent` loop, `Context`, pruning and compaction, `Host` trait, Ask and Docs system prompts |
 | [crates/wwta-core/src/agent/tools.rs](../../crates/wwta-core/src/agent/tools.rs) | `ToolBox`: tool definitions, dispatch, aliases, paging, speaker filter, coverage, follow-ups |
@@ -542,6 +563,7 @@ network errors are reported to Sentry.
 ## See also
 
 - [AI features (user guide)](AI-features.md)
+- [Local agents](Local-agents-reference.md)
 - [Docs sandbox](Docs-sandbox-reference.md)
 - [Data and search](Data-and-search-reference.md)
 - [Architecture](Architecture-reference.md)

@@ -8,6 +8,8 @@ flowchart LR
         audio["Recordings"] -->|"speech model, offline"| text["Transcripts, notes, chats"]
     end
     text -->|"only when you use<br/>an AI feature"| or["OpenRouter"]
+    text -->|"or, with Local agent,<br/>through your agent"| ag["Your local agent<br/>(Claude Code, Codex, …)"]
+    ag -->|"your account"| vendor["The agent's provider<br/>(Anthropic, OpenAI, Google, …)"]
     app["The app itself"] -->|"asks for speech models"| hf["Hugging Face"]
     app -->|"asks for updates"| gh["GitHub"]
     app -->|"anonymous counts"| ph["PostHog"]
@@ -17,7 +19,9 @@ flowchart LR
 | Service | When | What it gets | Turn it off |
 |---|---|---|---|
 | Hugging Face | You install a speech model | A normal download request | Install the files [by hand](Speech-models.md#installing-without-internet) |
-| OpenRouter | You use an AI feature | See below | Don't add a key |
+| OpenRouter | You use an AI feature with **OpenRouter** as the provider, or semantic search with either provider | See below | Don't add a key |
+| Your local agent (Claude Code, Codex, …) | You use an AI feature with **Local agent** selected | The same text OpenRouter would get, sent by the agent to its own provider under your account | Switch the provider back to OpenRouter, or don't pick an agent |
+| npm | You turn on **Run with npx** for an agent that isn't installed, and it starts | A normal download of the agent's adapter, made by `npx` | Leave **Run with npx** off and install the adapter yourself |
 | GitHub | 20 seconds after launch, then every 6 hours | A normal download request, nothing about you or your library | **Settings → Update automatically** |
 | PostHog | During use | Anonymous usage counts | **Settings → Share anonymous usage statistics** |
 | Sentry | After a crash or an unexpected error | The error. Tokens and paths in common places, such as your home folder, are removed, but part of an unusual path can remain | **Settings → Send crash reports** |
@@ -33,11 +37,30 @@ The app never sends the audio of your recordings on its own. Sound you add to a 
 
 OpenRouter passes the request to the company that runs the model. Their privacy terms apply to it.
 
+## What a local agent gets
+
+With **Settings → AI features → AI provider → Local agent**, the app starts the coding agent you picked (Claude Code, Codex, Gemini CLI, Antigravity or your own) on this computer and gives it what OpenRouter would otherwise get:
+
+- the transcript text a feature needs, your notes, and your chat with its earlier messages
+- images you attach to a question
+- audio you attach, only if the agent says it accepts audio. Otherwise the app transcribes it here and sends the text, as it does for OpenRouter
+
+The agent then sends this to its own provider (Anthropic for Claude Code, OpenAI for Codex, Google for Gemini CLI and Antigravity, or whoever runs a custom agent) under the account you signed in to the agent with. That provider's terms and data settings for your account apply, not OpenRouter's.
+
+Other things to know:
+
+- The agent may keep its own history of these sessions on this computer, as it does for your coding sessions. Claude Code, for example, writes them under `~/.claude/projects/`. The app starts the agent in an empty folder, `agent-workdir` inside the app's data folder, so its project files land there.
+- The agent loads its own configuration: your global instructions (such as `CLAUDE.md`), its settings and any MCP servers you set up for it. They can change its answers.
+- The app refuses the agent's requests to read files, write files, run commands or browse. It answers every permission request itself and grants only its own tools (searching and reading the recording or library the question is about). An agent you have set up to skip permission prompts entirely would not ask; the app never selects such a mode.
+- **Run with npx** lets `npx` download the agent's adapter from npm the first time it starts. Nothing is downloaded while it is off.
+- OpenRouter gets nothing in this mode, except your search words and transcript text for [semantic search](Search-and-topics.md#search-by-meaning) if you turned that on, since local agents can't make embeddings.
+- The app shows no prompt before it first sends something to the agent. Choosing **Local agent** and an agent is the consent, as adding an OpenRouter key is.
+
 ## What the statistics contain
 
 Included: a random install id, the app version, your operating system, CPU, memory and graphics card, which models and languages you use, file formats, recording lengths in seconds, speeds, AI response times and costs, and counts of things like searches, notes and exports.
 
-Never included: audio, transcripts, notes, tasks, chats, attachments, generated docs, titles, file names, search text or API keys.
+Never included: audio, transcripts, notes, tasks, chats, attachments, generated docs, titles, file names, search text or API keys. With a local agent, the statistics name the agent preset (such as `claude`) and the model id you chose, never the agent's output, its error log or the path it was found at.
 
 Events wait in a file while you are offline. Turning statistics off deletes that file. The [telemetry reference](Telemetry-reference.md) lists every event.
 
@@ -51,4 +74,4 @@ Everything is in one folder:
 | Linux | `~/.local/share/com.whatwasthatabout.desktop` |
 | macOS | `~/Library/Application Support/com.whatwasthatabout.desktop` |
 
-It isn't encrypted, and the OpenRouter key is in `settings.json` as plain text. On Linux and macOS only your user account can read that file. To back up your library, close the app and copy the folder. [How storage works](How-storage-works.md) describes what's inside.
+It isn't encrypted. The OpenRouter key, and any environment variables you give a local agent (which may include its API keys), are in `settings.json` as plain text. On Linux and macOS only your user account can read that file. To back up your library, close the app and copy the folder. [How storage works](How-storage-works.md) describes what's inside.
