@@ -8,7 +8,25 @@ There are two kinds of AI work in the app.
 
 **Look things up.** For Ask and Docs, the model gets a question and a set of tools, such as search and read. It uses them until it can answer, like a person with access to your library. This setup is called an *agent*.
 
-Both go to the model you chose, through [OpenRouter](https://openrouter.ai).
+Both go to the model you chose, through [OpenRouter](https://openrouter.ai), or to a coding agent on your computer if you chose **Local agent** (next section).
+
+## OpenRouter or a local agent
+
+```mermaid
+flowchart LR
+    app["App"] -->|"HTTPS"| or["OpenRouter"] --> m["The model you chose"]
+    app -->|"Agent Client Protocol,<br/>over the agent's input and output"| ag["Coding agent on this computer<br/>(Claude Code, Codex, …)"]
+    ag -->|"your account"| p["The agent's provider"]
+    ag -.->|"asks for a tool"| relay["Tool relay<br/>(the app, started by the agent)"]
+    relay -.->|"local connection"| app
+```
+
+With a local agent the app starts the agent as a separate program and talks to it with the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), the protocol code editors use to drive coding agents. The prompts and the way replies are read are the same as with OpenRouter.
+
+- **Fill in a form** becomes one agent session with no tools: the app sends the prompt and collects the reply.
+- **Look things up** works differently. The agent runs its own loop, so the app hands it the same tools (search, read and so on) as a small private tool server that only that one session can reach. When the agent calls a tool, the app runs it exactly as it would for OpenRouter, with the same speaker limit and the same citations.
+
+The agent is told to use only the app's tools. It also has its own built-in tools for files, commands and the web; the app refuses every request to use them. Agents manage their own context, so "Staying inside the model's memory" below applies to OpenRouter only. [Using a local agent](Using-a-local-agent.md) covers setting one up; the [local agents reference](Local-agents-reference.md) has the details.
 
 ## Asking a question
 
@@ -98,6 +116,8 @@ The transcript goes out in batches of up to 80 sentences, four at a time, with t
 
 ## Images and voice messages
 
+With a local agent, an image goes to the agent if it says it accepts images; otherwise it is replaced by a line saying an image was attached, and nothing is sent to OpenRouter. Voice messages go as sound only to agents that accept audio, and are otherwise transcribed here as below.
+
 ```mermaid
 flowchart TD
     f["Attached file"] --> q{"Can the model<br/>take this kind?"}
@@ -112,7 +132,7 @@ The text is saved with the message, so this happens once. Voice messages over fi
 
 ## Testing without a key
 
-Set `WWTA_OPENROUTER_BASE` to the address of a server that speaks OpenRouter's protocol. The agent's tests do this with a small scripted server, so `cargo test -p wwta-core` covers the loop without a network connection.
+Set `WWTA_OPENROUTER_BASE` to the address of a server that speaks OpenRouter's protocol. The agent's tests do this with a small scripted server, so `cargo test -p wwta-core` covers the loop without a network connection. Local agents have a scripted fake agent for the same purpose (`wwta fake-acp-agent`, and `WWTA_ACP_AGENT` in debug builds); see the [local agents reference](Local-agents-reference.md#testing).
 
 ## Where it is in the code
 
@@ -122,6 +142,7 @@ Set `WWTA_OPENROUTER_BASE` to the address of a server that speaks OpenRouter's p
 | [`agent/tools.rs`](../../crates/wwta-core/src/agent/tools.rs) | The tools |
 | [`llm.rs`](../../crates/wwta-core/src/llm.rs) | Talking to OpenRouter, prompts, reading the replies |
 | [`context.rs`](../../crates/wwta-core/src/context.rs) | Estimating tokens, splitting long transcripts |
+| [`acp/`](../../crates/wwta-core/src/acp) | The local agent client, the tool bridge and the agent's turn loop |
 | [`ai.rs`](../../src-tauri/src/ai.rs) | Ties it to the library and the interface |
 
 ## Every detail
