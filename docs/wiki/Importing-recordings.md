@@ -14,13 +14,36 @@ Adobe Connect archives and flv files are the exception. The app keeps only their
 
 Several files can wait in line. The app prepares two at a time and transcribes one at a time.
 
+## From a link
+
+Choose **Import from link…** and paste the address. The dialog says what kind of recording it recognizes. Three kinds work:
+
+- **An audio or video file**, linked directly: an address that ends in `.mp3`, `.mp4`, `.webm` and so on.
+- **A BigBlueButton recording** (below).
+- **An Adobe Connect recording** (below).
+
+The app downloads the recording in the background and transcribes it when the download is done.
+
+## BigBlueButton recordings
+
+Paste one of these:
+
+- the address of the playback page, such as `https://bbb.example.org/playback/presentation/2.3/…`
+- in Moodle, the link of the recording in a BigBlueButton activity (it contains `bbb_view.php` and `href=`)
+
+The recording is named after the meeting. The app downloads the meeting's sound, then the slides: each slide appears once in the [Slides](Slides.md) tab, with every time it was shown, marked "From the recording". You don't need ffmpeg for that. If someone shared their screen, the app downloads the screen share too, and **Find slides** looks for slides in it.
+
+Some BigBlueButton servers protect their recordings, so only people who are signed in can watch them. The app can't download those from a pasted link, and it tells you so.
+
+Only recordings in BigBlueButton's usual "presentation" format can be imported.
+
 ## Adobe Connect meetings
 
 ![The dialog for importing an Adobe Connect recording from its link](images/connect.png)
 
 There are three ways in.
 
-**By link.** Choose **Adobe Connect link…** and paste the recording's address. If the recording needs a login, open it in your browser first and copy the address from there. It then contains `?session=…`, which lets the app download the meeting as you.
+**By link.** Choose **Import from link…** and paste the recording's address. If the recording needs a login, open it in your browser first and copy the address from there. It then contains `?session=…`, which lets the app download the meeting as you.
 
 **By archive.** Add `/output/download.zip?download=zip` to the recording link, download the ZIP and drop it onto the app. The extracted folder works too.
 

@@ -294,8 +294,10 @@ Step by step:
    `library/<id>/`, and a row with status `new`. With the **copy into library** setting on, the
    file is copied to `library/<id>/source.<ext>`; otherwise the original path is used. Adobe
    Connect archives and FLV files are "containers": they play from the decoded WAV instead. The
-   files are added to Tauri's asset scope so the web view may load them. `import_link` does the
-   same for an Adobe Connect link, downloading the archive in the background first.
+   files are added to Tauri's asset scope so the web view may load them. `import_url`
+   ([`remote_import.rs`](../../src-tauri/src/remote_import.rs)) does the same for a link (a media
+   file, an Adobe Connect or a [BigBlueButton](BigBlueButton-reference.md) recording),
+   downloading it in the background first.
 2. **Decode.** `prepare_and_queue` runs `worker::prepare_audio` on the blocking pool (at most two
    at once). It decodes the file to 16 kHz mono with `wwta_core::audio::decode_to_16k_mono`,
    writes `pcm16k.wav` (the cached audio every later step reuses) and `peaks.u8` (waveform peaks,
@@ -404,6 +406,7 @@ Everything the app stores lives in Tauri's app data directory for the identifier
   library/<recording-id>/   one folder per recording
     source.<ext>            copy of the original file (only with "copy into library")
     source.zip              Adobe Connect archive downloaded from a link
+    deskshare.<ext>         BigBlueButton screen share downloaded with the recording (slide scans read it)
     pcm16k.wav              decoded 16 kHz mono audio (transcription, playback fallback)
     peaks.u8                waveform peaks, 50 per second, one byte each
     slides/                 slide images, preview frames, scan scratch files

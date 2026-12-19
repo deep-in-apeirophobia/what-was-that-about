@@ -107,8 +107,8 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
 ## Features
 
 - Import audio or video by drag and drop (mp3, m4a/aac, wav, flac, ogg/vorbis, opus, webm, mp4,
-  mkv, flv…), or Adobe Connect recordings (see below). Formats the native decoder can't read
-  are decoded through the web view as a fallback.
+  mkv, flv…), or from a link: a media file, an Adobe Connect or a BigBlueButton recording (see
+  below). Formats the native decoder can't read (such as Opus) are decoded through the web view.
 - Local transcription with sentence-level segments and word timings (Silero VAD + DTW alignment
   for Whisper), Persian digits for spoken numbers, Chinese and Japanese transcripts without
   stray spaces, editable segments.
@@ -126,18 +126,46 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
 - Speakers: a small on-device speaker model labels who spoke when. Rename, merge or split
   speakers, show or play only one of them, and let the app recognize a remembered voice in
   other recordings ([details](docs/wiki/Speakers.md)).
-- Slides: find the slides shown in a video (or an Adobe Connect screen share) with ffmpeg,
-  each with every time it was on screen, and export them as a PDF, images or Markdown with
-  what was said next to each one ([details](docs/wiki/Slides.md)).
+- Slides: find the slides shown in a video (or an Adobe Connect or BigBlueButton screen share)
+  with ffmpeg, each with every time it was on screen, or take a BigBlueButton recording's own
+  slides with their times. Export them as a PDF, images or Markdown with what was said next to
+  each one ([details](docs/wiki/Slides.md)).
 - Export as PDF, Word, Markdown, plain text, CSV, JSON or SRT/WebVTT subtitles, with a live
   preview. Choose whether timestamps, speaker names, the AI summary, your notes and slides go in.
   PDFs embed the Vazirmatn font (OFL, `assets/fonts/`), so Persian text prints correctly.
+
+### Importing from a link
+
+**Import from link…** in the sidebar takes three kinds of link:
+
+- **A media file:** a direct link to an mp3, mp4, webm or other file the app reads.
+- **A BigBlueButton recording:** see below.
+- **An Adobe Connect recording:** see below.
+
+### BigBlueButton recordings
+
+Paste the address of the recording's playback page
+(`https://<server>/playback/presentation/2.3/<record id>`; older `2.0/playback.html?meetingId=…`
+links work too), a link to one of its files (`https://<server>/presentation/<record id>/…`), or the
+play link of a recording in a Moodle BigBlueButton activity (`…/mod/bigbluebuttonbn/bbb_view.php?…&href=…`).
+The app reads `metadata.xml` for the meeting name, which becomes the title, and downloads the
+meeting audio: `video/webcams.webm`, else `video/webcams.mp4`, else `audio/audio.webm`, `.ogg` or
+`.opus` for old recordings. Only BBB's "presentation" playback format is supported.
+
+The slides come with it: the app reads `shapes.svg`, which says which slide image was shown when,
+downloads each image once and lists it with every time it was on screen, without running slide
+detection. If the meeting had a screen share (`deskshare/deskshare.webm`), it is downloaded too,
+and **Find slides** in the Slides tab scans it.
+
+Servers with BBB's "protected recordings" turned on answer a pasted link with a login page or an
+error; the app says so and stops. See the
+[BigBlueButton reference](docs/wiki/BigBlueButton-reference.md) for the details.
 
 ### Adobe Connect recordings
 
 Three ways to bring in a Connect meeting:
 
-1. **Link:** click **Adobe Connect link…** and paste the recording's address. If the recording
+1. **Link:** click **Import from link…** and paste the recording's address. If the recording
    requires a login, open it in your browser first and copy the address from there (it then
    contains `?session=…`); the app downloads the source archive with that session.
 2. **Source archive:** add `/output/download.zip?download=zip` to the recording link, download

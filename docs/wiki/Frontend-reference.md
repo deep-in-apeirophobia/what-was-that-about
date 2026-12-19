@@ -53,7 +53,7 @@ flowchart TD
 Walk-through:
 
 - [`App.tsx`](../../src/App.tsx) mounts the app-wide hooks, the sidebar, the current view and the
-  overlays (search palette, Adobe Connect link dialog, shortcut help, onboarding, the drop
+  overlays (search palette, the **Import from link…** dialog, shortcut help, onboarding, the drop
   overlay and toasts).
 - There is **no URL router**. The current page is a `Route` value in the `useApp` store
   ([`store/app.ts`](../../src/store/app.ts)): `library`, `recording` (with an id), `topics`,

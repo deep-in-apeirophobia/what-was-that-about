@@ -162,8 +162,8 @@ properties are counts, flags, ids of models or settings, buckets, timings or err
 | `app opened` | `lib.rs` | Installed model ids; counts of recordings, notes and open tasks; CPU cores; RAM (GB); default model; transcription language; AI model (only if an OpenRouter key is set); `ai_enabled`; AI language; theme |
 | `settings changed` | `commands.rs` | Names of the changed settings, plus the model choices, languages, GPU and quantization choices, theme, and whether an OpenRouter key is set (never the key) |
 | `hardware profile` | `commands.rs` (`send_hardware_profile`) | CPU threads, RAM, GPUs (name, memory, discrete), Whisper runtime, GPU use, language, estimated speed and fit of each model |
-| `recording imported` | `commands.rs` | Source kind, file format, duration (rounded seconds and bucket), size bucket, whether the web view had to decode it |
-| `recording needs webview decode`, `recording import failed` | `commands.rs` | Format or error kind, source kind; for a Connect link, whether it hit a login page |
+| `recording imported` | `commands.rs` | Source kind (`file`, `media_link`, `adobe_connect_link` or `bbb_link`; a recording the web view decoded keeps the kind it was imported with), file format, duration (rounded seconds and bucket), size bucket, whether the web view had to decode it |
+| `recording needs webview decode`, `recording import failed` | `commands.rs`, `remote_import.rs` | Format or error kind, source kind; for a link, whether it hit a login page. A BigBlueButton link that fails before the recording exists (refused or not found) is reported too. Never the link, the server's name or the meeting name |
 | `recording deleted` | `commands.rs` | none |
 | `transcription completed` | `worker.rs` | Model, engine, CPU or GPU, GPU backend, audio length (rounded seconds and bucket), processing time, real-time factor, segment count, format, model load time, options, requested and detected language, the speed estimate and whether it was measured |
 | `transcription cancelled`, `transcription failed` | `worker.rs` | Model, format, error kind |

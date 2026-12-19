@@ -21,7 +21,7 @@ flowchart LR
 | GitHub | 20 seconds after launch, then every 6 hours | A normal download request, nothing about you or your library | **Settings → Update automatically** |
 | PostHog | During use | Anonymous usage counts | **Settings → Share anonymous usage statistics** |
 | Sentry | After a crash or an unexpected error | The error. Tokens and paths in common places, such as your home folder, are removed, but part of an unusual path can remain | **Settings → Send crash reports** |
-| Your Adobe Connect server | You import a recording by link | The link you pasted | Import the ZIP instead |
+| The server in a link you import (Adobe Connect, BigBlueButton or any other) | You import a recording by link | Requests for the recording's files, with the session in the link (Connect's `?session=`) or the cookies of a sign-in, if any | Download the recording yourself and import the file |
 
 Builds you compile yourself send nothing to PostHog or Sentry unless you add keys at build time. They don't update themselves either.
 

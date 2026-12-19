@@ -280,6 +280,7 @@ crates/
     slides/               slide detection, ffmpeg, slide store and export
     speakers.rs           speaker clustering
     adobe_connect.rs, flv.rs   Adobe Connect archives
+    remote.rs, bbb.rs     imports from links; BigBlueButton recordings
     tasks.rs, types.rs    tasks; types shared with the UI
   wwta-cli/src/main.rs  the wwta command-line tool
   wwta-update/src/      self-update format, client and the wwta-release publisher
