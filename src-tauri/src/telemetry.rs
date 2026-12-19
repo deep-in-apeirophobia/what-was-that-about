@@ -738,8 +738,9 @@ fn scrub_raw_envelope(raw: &[u8]) -> Option<Vec<u8>> {
 
 /// Sentry's own transport, behind a last check. `before_send` doesn't see everything:
 /// tauri-plugin-sentry forwards UI events that Sentry's types can't parse (those with source-map
-/// `debug_meta`) as raw bytes. Here those are scrubbed too, and nothing is sent at all while
-/// crash reports are off.
+/// `debug_meta`) as raw bytes. Here those are scrubbed too, and while crash reports are off
+/// nothing more is handed to the HTTP transport. An envelope already in its queue can still be
+/// sent: it was captured while crash reports were on.
 struct ScrubbingTransport {
     inner: Arc<dyn sentry::Transport>,
     /// In Sentry's crash-reporter process: its settings.json. That process is a second copy of

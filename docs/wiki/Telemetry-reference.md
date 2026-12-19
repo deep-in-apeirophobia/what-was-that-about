@@ -19,7 +19,7 @@ SDK of its own: it can only ask the backend to record a few allow-listed events.
 | Code | `Analytics` struct in `telemetry.rs` | `init_sentry`, `scrub_event`, `report_error` in `telemetry.rs`, the `sentry` crate and `tauri-plugin-sentry` |
 | Compiled in when | `POSTHOG_KEY` is set at build time (`POSTHOG_HOST` optional, default `https://us.i.posthog.com`) | `SENTRY_DSN` is set at build time |
 | Setting | `Settings.analytics_enabled` (default on) | `Settings.crash_reports_enabled` (default on) |
-| Turning it off | Takes effect at once and deletes the unsent queue | Stops sending at once; turning it on takes effect after a restart |
+| Turning it off | Takes effect at once and deletes the unsent queue | Stops new reports at once (one already queued for sending can still go out); turning it on takes effect after a restart |
 
 The keys are read with `option_env!` when the app is compiled. CI passes them from repository
 variables and secrets; for a local build you can put them in a `.env` file (see `.env.example`
