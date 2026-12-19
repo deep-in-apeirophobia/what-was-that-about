@@ -133,7 +133,7 @@ pub fn model_label(s: &Settings) -> String {
         m if m.is_empty() || matches!(preset, "custom" | "none" | "other") => {
             format!("agent:{preset}")
         }
-        m => format!("agent:{preset}/{m}"),
+        m => format!("agent:{preset}/{}", wwta_core::acp::safe_model_id(m)),
     }
 }
 
@@ -1654,6 +1654,12 @@ async fn ask_inner(
         let as_file = send_file_now(&caps, a, speech);
         parts.extend(attachment_parts(ai, &caps, a, as_file, &question).await?);
     }
+    // a local agent that can't take images got only a line saying one was attached (no other
+    // model describes it on this path): say so under the answer
+    let context_note = (ai.backend.is_agent()
+        && !caps.image
+        && attachments.iter().any(|a| a.kind == "image"))
+    .then(|| "The agent can't see images, so it only knew that an image was attached.".to_string());
 
     // earlier messages, the oldest folded into the thread summary when they'd crowd out
     // what the agent reads with its tools
@@ -1782,7 +1788,7 @@ async fn ask_inner(
         created_at: now_iso(),
         model: Some(ai.model.clone()),
         attachments: vec![],
-        context_note: None,
+        context_note,
     };
     db.add_chat(&answered)?;
     Ok(AskResult {
@@ -2035,6 +2041,11 @@ mod tests {
         assert_eq!(model_label(&custom), "agent:custom");
         assert_eq!(model_label(&agent_settings("", "")), "agent:none");
         assert_eq!(model_label(&agent_settings("my agent", "m")), "agent:other");
+        // a model id the agent offered that looks like a path never goes into telemetry
+        assert_eq!(
+            model_label(&agent_settings("claude", r"C:\Users\a\m.gguf")),
+            "agent:claude/other"
+        );
         assert_eq!(provider_of("agent:claude"), "agent");
         // the label matches what the backend reports for the same agent
         let a = agent_settings("custom", "");

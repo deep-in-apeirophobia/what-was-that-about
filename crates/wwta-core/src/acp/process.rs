@@ -222,6 +222,7 @@ fn login_shell_path() -> &'static [PathBuf] {
 fn read_login_path(shell: &Path) -> Option<Vec<PathBuf>> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
+    use std::sync::{mpsc, Arc, Mutex};
     const MARK: &str = "__WWTA_PATH__";
     let mut child = std::process::Command::new(shell)
         .args(["-lc", &format!("printf '\\n{MARK}%s' \"$PATH\"")])
@@ -231,6 +232,25 @@ fn read_login_path(shell: &Path) -> Option<Vec<PathBuf>> {
         .process_group(0)
         .spawn()
         .ok()?;
+    // Read on a thread of its own: a profile may start a background process that keeps the
+    // pipe open after the shell exits (reading to the end would then never return), or print
+    // more than the pipe holds (the shell would block until someone reads).
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let (done, eof) = mpsc::channel::<()>();
+    if let Some(mut stdout) = child.stdout.take() {
+        let out = out.clone();
+        let _ = std::thread::Builder::new()
+            .name("wwta-login-path".into())
+            .spawn(move || {
+                let mut buf = [0u8; 4096];
+                while let Ok(n @ 1..) = stdout.read(&mut buf) {
+                    out.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .extend_from_slice(&buf[..n]);
+                }
+                let _ = done.send(());
+            });
+    }
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     loop {
         match child.try_wait() {
@@ -246,9 +266,15 @@ fn read_login_path(shell: &Path) -> Option<Vec<PathBuf>> {
             }
         }
     }
-    let mut out = String::new();
-    child.stdout.take()?.read_to_string(&mut out).ok()?;
-    let path = out.rsplit_once(MARK)?.1.trim();
+    // The shell is gone, so what it printed is in the pipe: wait a moment for the reader.
+    let wait = deadline
+        .saturating_duration_since(std::time::Instant::now())
+        .max(Duration::from_millis(200));
+    let _ = eof.recv_timeout(wait);
+    let out = String::from_utf8_lossy(&out.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
+    let path = out.rsplit_once(MARK)?.1;
+    // only the line after the mark (a background process may print more)
+    let path = path.lines().next().unwrap_or("").trim();
     Some(std::env::split_paths(path).collect())
 }
 
@@ -553,8 +579,10 @@ impl ProcessTree {
     /// still kills the tree.
     pub async fn shutdown(mut self, grace: Duration) {
         let _ = tokio::time::timeout(grace, self.child.wait()).await;
+        // The guard keeps the group until the end: if this future is dropped while it waits,
+        // dropping the guard still sends SIGTERM and then SIGKILL.
         #[cfg(unix)]
-        if let Some(pgid) = self.guard.pgid.take() {
+        if let Some(pgid) = self.guard.pgid {
             if group_alive(pgid) {
                 kill_group(pgid, SIGTERM);
                 let until = tokio::time::Instant::now() + grace;
@@ -565,6 +593,7 @@ impl ProcessTree {
                     kill_group(pgid, SIGKILL);
                 }
             }
+            self.guard.pgid = None;
         }
         self.kill();
         let _ = tokio::time::timeout(Duration::from_millis(200), self.child.wait()).await;
@@ -734,6 +763,26 @@ mod tests {
             let in_b = make(b.path(), "other", true);
             assert_eq!(find_in("other", &dirs, &[]), Some(in_b));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_path_survives_a_profile_that_leaves_a_process_on_stdout() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        // a "shell" whose profile starts a background process that keeps stdout open
+        let shell = d.path().join("fake-shell");
+        std::fs::write(
+            &shell,
+            "#!/bin/sh\nsleep 5 &\nprintf '\\n__WWTA_PATH__/opt/a:/opt/b'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let t = std::time::Instant::now();
+        let path = read_login_path(&shell).unwrap();
+        // returns long before the background `sleep` (which ends by itself) closes the pipe
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+        assert_eq!(path, [PathBuf::from("/opt/a"), PathBuf::from("/opt/b")]);
     }
 
     #[test]

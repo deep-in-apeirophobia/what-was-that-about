@@ -38,7 +38,7 @@ There are two paths:
 
 | Item | Where | What it does |
 |---|---|---|
-| `llm::Backend` | [`llm.rs`](../../crates/wwta-core/src/llm.rs) | `enum Backend { OpenRouter(Client), Agent(AgentClient) }`. `complete(model, messages, json_mode, max_tokens)` dispatches; the agent arm ignores `model` and `max_tokens`, and callers stop it by dropping the future. `is_agent()`, `model_label()`: the label stored with results and sent in telemetry, `agent:<preset>` or `agent:<preset>/<model>`, and always just `agent:custom` for a custom command, so no program name or path is ever included. `Clone + Send + Sync`, so the fix batches' spawned tasks keep working. |
+| `llm::Backend` | [`llm.rs`](../../crates/wwta-core/src/llm.rs) | `enum Backend { OpenRouter(Client), Agent(AgentClient) }`. `complete(model, messages, json_mode, max_tokens)` dispatches; the agent arm ignores `model` and `max_tokens`, and callers stop it by dropping the future. `is_agent()`, `model_label()`: the label stored with results and sent in telemetry, `agent:<preset>` or `agent:<preset>/<model>`, and always just `agent:custom` for a custom command, so no program name or path is ever included. The model id comes from the agent, so `acp::safe_model_id` turns one that could be a path or free text into `other`. `Clone + Send + Sync`, so the fix batches' spawned tasks keep working. |
 | `agent::run_with` | [`agent/mod.rs`](../../crates/wwta-core/src/agent/mod.rs) | Takes a `RunRequest` and a `Host`, returns `RunOutcome`. The OpenRouter arm is `Agent::new(...).run(host)` unchanged; the agent arm is `acp::turn::run_turn`. |
 | `Ai::new` | [`ai.rs`](../../src-tauri/src/ai.rs) | Builds the backend from `settings.ai_provider`: an OpenRouter client from the key, or `state.agent_client()`. |
 | `Settings::ai_ready()` | [`types.rs`](../../crates/wwta-core/src/types.rs) | A key with OpenRouter, a non-empty `agent.preset` with a local agent. The UI's `hasApiKey`/`aiReady` in [`settings.ts`](../../src/store/settings.ts) mirror it; `hasOpenRouterKey` gates semantic search, which stays on OpenRouter. |
@@ -62,10 +62,11 @@ agent: {
 ```
 
 `save_settings` drops the running `AgentClient` when `aiProvider` or `agent` changes, or
-`llmEffort` changes while a local agent is the provider (`state::agent_changed`). The old process
-is shut down in the background, and a request still running on it fails with "agent stopped
-unexpectedly". The next request starts the agent as now configured, so a switch takes effect
-without a restart.
+`llmEffort` changes while a local agent is the provider (`state::agent_changed`). The old client
+is closed (`AgentClient::close`): its process is shut down in the background, and the client
+never starts it again, so a request still running on it fails with "agent stopped
+unexpectedly", and so do its later steps (the rest of a Fix transcript's batches). The next
+request starts the agent as now configured, so a switch takes effect without a restart.
 
 ## Presets and finding the program
 
@@ -90,7 +91,8 @@ Presets are compiled in ([`acp/presets.rs`](../../crates/wwta-core/src/acp/prese
    `%ProgramFiles%\nodejs` and `%APPDATA%\fnm\aliases\default`. On Unix: `~/.local/bin`,
    `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
 4. On Unix, the login shell's `PATH` (`$SHELL -lc`, 2-second limit, read once per run), because
-   GUI apps, notably on macOS, don't inherit it.
+   GUI apps, notably on macOS, don't inherit it. Its output is read on a thread of its own, so a
+   profile that leaves a background process holding the pipe can't hold up the lookup.
 
 `process::resolve(program)` adds the npm-shim handling below. `presets::detect()` runs `find` for
 every preset and returns `PresetStatus` (`found` path, `npx_available`, install and login hints)
@@ -192,9 +194,13 @@ session, when the agent offers them.
 `session/request_permission` is answered without asking the user:
 
 - A request for one of the bridge's tools gets `allow_once` (never `allow_always`, so nothing
-  persists in the agent's settings). `turn::is_our_tool` decides. When the agent reports the
-  tool's name, only the name counts, since a title is often built from the tool's input and could
-  be made to look like ours. A name (or, without one, the title) is ours when it is:
+  persists in the agent's settings). `turn::is_our_tool` decides. A request that carries only a
+  `toolCallId` (Codex asks this way) is judged by the name, title and raw input of the
+  `tool_call` the agent reported earlier with that id. A raw input that names another MCP server
+  (`server`, `serverName` or `server_name`) is refused, whatever the name says. When the agent
+  reports the tool's name, only the name counts, since a title is often built from the tool's
+  input and could be made to look like ours. A name (or, without one, the title) is ours when it
+  is, with `<tool>` always one of this run's tool names:
   - `mcp__wwta__<tool>` (Claude's form);
   - one of this run's tool names exactly;
   - `wwta` plus a separator (`__`, `.`, `/`, `:`, `_` or `-`) plus one of them, optionally after a
@@ -255,7 +261,8 @@ there is one; token counts are 0.
   few as blocks after their `[user]` line, the rest as stand-ins.
 
 No other model is called on the agent path: an image the agent can't take becomes its stand-in
-text, not a description from OpenRouter.
+text, not a description from OpenRouter, and the answer gets a note saying so (the chat
+message's `contextNote`).
 
 ## Ask and Docs: the tool bridge
 
@@ -329,7 +336,7 @@ to Sentry; other agent errors do, with this text only.
 | Command | Returns | Used by |
 |---|---|---|
 | `detect_agents` | `PresetStatus[]` | The agent cards in Settings and onboarding |
-| `probe_agent(agent)` | `AgentProbe { ok, info, errorKind, message, hint, replyMs }`; `errorKind` is `missing`, `auth`, `crashed`, `timeout` or `other`; `message` is the error text and `hint` the install or sign-in text | **Test**: start, handshake, the prompt "Reply with the single word: ready", with the settings being edited (not necessarily saved), in a process of its own with `NO_BROWSER=1`, 5 minutes at most |
+| `probe_agent(agent)` | `AgentProbe { ok, info, errorKind, message, hint, replyMs }`; `errorKind` is `missing`, `auth`, `crashed`, `timeout` or `other`; `message` is the error text and `hint` the install or sign-in text | **Test**: start, handshake, the prompt "Reply with the single word: ready" (an empty reply fails as `other`), with the settings being edited (not necessarily saved), in a process of its own with `NO_BROWSER=1`, 5 minutes at most |
 | `authenticate_agent(methodId)` | nothing | **Sign in** for `authMethods` the agent runs itself (`terminal: false`, such as Codex's ChatGPT login), on the saved agent |
 
 The UI is [`src/components/settings/AgentSection.tsx`](../../src/components/settings/AgentSection.tsx)

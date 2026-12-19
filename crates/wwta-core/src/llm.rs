@@ -1478,7 +1478,9 @@ impl Backend {
                 let cfg = a.config();
                 match (cfg.preset.as_str(), cfg.model.as_deref()) {
                     ("custom", _) | (_, None | Some("")) => format!("agent:{}", cfg.preset),
-                    (preset, Some(model)) => format!("agent:{preset}/{model}"),
+                    (preset, Some(model)) => {
+                        format!("agent:{preset}/{}", crate::acp::safe_model_id(model))
+                    }
                 }
             }
         }

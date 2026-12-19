@@ -6,6 +6,7 @@
 //! What `Agent::run` does that this does not: context pruning and compaction. The agent
 //! manages its own context, so `RunOutcome::summary`/`folded` stay None/0.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -125,9 +126,18 @@ where
     turn.outcome(answer)
 }
 
+/// What a `tool_call` update said about a call.
+struct CallIdentity {
+    name: Option<String>,
+    title: String,
+    raw_input: Option<Value>,
+}
+
 /// Why waiting for the next session event stopped.
 enum Waited {
     Event(Result<SessionEvent, AcpError>),
+    /// A tool call from the bridge was run.
+    ToolCall,
     Cancelled,
     Idle,
     TooLong,
@@ -141,6 +151,9 @@ struct Turn {
     answer: String,
     /// This run's tool names, for the permission policy.
     names: Vec<String>,
+    /// What `tool_call` updates said about each call (name, title, raw input), so a later
+    /// permission request that names only the `toolCallId` can be judged.
+    calls_seen: HashMap<String, CallIdentity>,
     max_calls: u32,
     /// Calls past `max_calls` were answered with [`ANSWER_NOW`].
     limit_hit: bool,
@@ -153,6 +166,7 @@ impl Turn {
             cost: None,
             answer: String::new(),
             names,
+            calls_seen: HashMap::new(),
             max_calls: req.max_rounds.unwrap_or(MAX_ROUNDS),
             limit_hit: false,
         }
@@ -253,7 +267,9 @@ impl Turn {
         let mut idle = Instant::now() + limits.idle;
         loop {
             let waited = {
-                // kept across tool calls, so no event is lost while one runs
+                // Session::next is cancel-safe (nothing is lost when it is dropped), and each
+                // call starts its own inactivity wait: start it again after every tool call,
+                // which counts as activity
                 let next = session.next();
                 tokio::pin!(next);
                 let mut poll = tokio::time::interval(limits.poll);
@@ -263,6 +279,7 @@ impl Turn {
                         Some(call) = calls.recv() => {
                             self.on_call(call, host).await;
                             idle = Instant::now() + limits.idle;
+                            break Waited::ToolCall;
                         }
                         _ = poll.tick() => {
                             if cancel.load(Ordering::Relaxed) {
@@ -276,6 +293,7 @@ impl Turn {
             };
             let event = match waited {
                 Waited::Event(ev) => ev?,
+                Waited::ToolCall => continue,
                 Waited::Cancelled => {
                     session.cancel().await;
                     return Err(AcpError::Cancelled.into());
@@ -296,13 +314,39 @@ impl Turn {
                     self.answer.push_str(&delta);
                 }
                 // any tool call: what came before was a preface, not the answer
-                SessionEvent::ToolCall { .. } => self.reset(host),
+                SessionEvent::ToolCall {
+                    id,
+                    name,
+                    title,
+                    raw_input,
+                } => {
+                    if !id.is_empty() {
+                        self.calls_seen.insert(
+                            id,
+                            CallIdentity {
+                                name,
+                                title,
+                                raw_input,
+                            },
+                        );
+                    }
+                    self.reset(host)
+                }
                 SessionEvent::Permission {
                     request,
+                    tool_call_id,
                     tool_name,
                     title,
                     raw_input,
                 } => {
+                    // what the request leaves out comes from the call it is about
+                    let seen = tool_call_id.and_then(|id| self.calls_seen.get(&id));
+                    let tool_name = tool_name.or_else(|| seen.and_then(|s| s.name.clone()));
+                    let title = match title.trim() {
+                        "" => seen.map(|s| s.title.clone()).unwrap_or_default(),
+                        _ => title,
+                    };
+                    let raw_input = raw_input.or_else(|| seen.and_then(|s| s.raw_input.clone()));
                     let allow = is_our_tool(
                         tool_name.as_deref(),
                         &title,
@@ -464,12 +508,21 @@ fn prompt_messages(ctx: &Context) -> Vec<Msg> {
 ///   or `<tool> (wwta MCP Server)` (Gemini);
 /// - with neither name nor a matching title, a raw input that is exactly an MCP invocation
 ///   of server `wwta`: `{server, tool, arguments}` (as Codex reports MCP calls).
+///
+/// A raw input that names another MCP server is refused whatever the name or title says: a
+/// tool of the user's own servers may be called `search` too.
 pub(crate) fn is_our_tool(
     tool_name: Option<&str>,
     title: &str,
     raw_input: Option<&Value>,
     names: &[String],
 ) -> bool {
+    if raw_input
+        .and_then(server_of)
+        .is_some_and(|s| s != SERVER_NAME)
+    {
+        return false;
+    }
     if let Some(name) = tool_name.map(str::trim).filter(|n| !n.is_empty()) {
         return names_our_tool(name, names);
     }
@@ -485,16 +538,23 @@ fn names_our_tool(s: &str, names: &[String]) -> bool {
     });
     static GEMINI: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)^([a-z0-9_-]+)\s*\(wwta(?: mcp server)?\)$").unwrap());
-    if s.strip_prefix("mcp__wwta__")
-        .is_some_and(|rest| !rest.is_empty())
-    {
-        return true;
-    }
     let ours = |n: &str| names.iter().any(|x| x == n);
+    if let Some(rest) = s.strip_prefix("mcp__wwta__") {
+        return ours(rest);
+    }
     ours(s)
         || [&*QUALIFIED, &*GEMINI]
             .iter()
             .any(|re| re.captures(s).is_some_and(|c| ours(&c[1])))
+}
+
+/// The MCP server a raw input names, if any.
+fn server_of(v: &Value) -> Option<&str> {
+    let o = v.as_object()?;
+    ["server", "serverName", "server_name"]
+        .iter()
+        .find_map(|k| o.get(*k))
+        .and_then(Value::as_str)
 }
 
 fn invokes_our_tool(v: &Value, names: &[String]) -> bool {
@@ -574,6 +634,7 @@ mod tests {
         assert!(!ours(None, "search (wwta; rm -rf ~)"));
         assert!(!ours(None, "Tool: other/search"));
         assert!(!ours(None, "wwta.delete_everything"));
+        assert!(!ours(Some("mcp__wwta__delete_everything"), ""));
         assert!(!ours(None, ""));
     }
 
@@ -595,6 +656,10 @@ mod tests {
         // a named tool never falls back to its input
         let v = json!({ "server": "wwta", "tool": "search" });
         assert!(!is_our_tool(Some("Bash"), "", Some(&v), &n));
+        // a tool of another server with one of our names is not ours
+        let v = json!({ "serverName": "my-notes", "tool": "search", "arguments": {} });
+        assert!(!is_our_tool(Some("search"), "search", Some(&v), &n));
+        assert!(!is_our_tool(None, "search", Some(&v), &n));
     }
 
     // ------------------------------------------------------------ scripted session
@@ -657,15 +722,18 @@ mod tests {
                                 let full = format!("mcp__wwta__{name}");
                                 let _ = ev_tx.send(SessionEvent::ToolCall {
                                     id: id.clone(),
-                                    name: Some(full.clone()),
+                                    name: Some(full),
                                     title: name.clone(),
+                                    raw_input: Some(args.clone()),
                                 });
                                 if ask_permission {
+                                    // as Codex asks: only the id of the call reported above
                                     let _ = ev_tx.send(SessionEvent::Permission {
                                         request: PermissionId(id.clone()),
-                                        tool_name: Some(full),
-                                        title: name.clone(),
-                                        raw_input: Some(args.clone()),
+                                        tool_call_id: Some(id.clone()),
+                                        tool_name: None,
+                                        title: String::new(),
+                                        raw_input: None,
                                     });
                                     if !permit_rx.recv().await.unwrap_or(false) {
                                         continue;
@@ -685,7 +753,8 @@ mod tests {
                             }
                             FakeStep::ForeignPermission { title } => {
                                 let _ = ev_tx.send(SessionEvent::Permission {
-                                    request: PermissionId(id),
+                                    request: PermissionId(id.clone()),
+                                    tool_call_id: Some(id),
                                     tool_name: Some("Bash".into()),
                                     raw_input: Some(json!({ "command": title })),
                                     title,

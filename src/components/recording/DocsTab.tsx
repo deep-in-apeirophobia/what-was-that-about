@@ -237,7 +237,10 @@ export function DocsTab() {
                 {speakers.length > 0 ? (
                   <SpeakerScopePicker recordingId={recording.id} value={scope} onChange={setScope} className="min-w-0" />
                 ) : (
-                  <span className="text-[11.5px] text-faint">Creating a doc uses OpenRouter. Saved docs work offline and can play this recording.</span>
+                  <span className="text-[11.5px] text-faint">
+                    Creating a doc uses {settings?.aiProvider === "agent" ? "your local agent" : "OpenRouter"}. Saved docs work offline and can play this
+                    recording.
+                  </span>
                 )}
                 <Button type="submit" size="sm" variant="primary" icon={<Wand2 className="size-3.5" />} disabled={!ready}>
                   {picked ? `Generate ${picked.label.toLowerCase()}` : "Generate"}

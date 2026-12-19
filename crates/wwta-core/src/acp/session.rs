@@ -247,6 +247,7 @@ impl Session {
                 let call = &params["toolCall"];
                 Ok(Some(SessionEvent::Permission {
                     request: PermissionId(key),
+                    tool_call_id: call["toolCallId"].as_str().map(String::from),
                     tool_name: call["name"].as_str().map(String::from),
                     title: call["title"].as_str().unwrap_or("").to_string(),
                     raw_input: call.get("rawInput").filter(|v| !v.is_null()).cloned(),
@@ -299,6 +300,7 @@ impl Session {
                 id: str_of("toolCallId").unwrap_or_default(),
                 name: str_of("name"),
                 title: str_of("title").unwrap_or_default(),
+                raw_input: u.get("rawInput").filter(|v| !v.is_null()).cloned(),
             }),
             "tool_call_update" => Some(SessionEvent::ToolCallUpdate {
                 id: str_of("toolCallId").unwrap_or_default(),

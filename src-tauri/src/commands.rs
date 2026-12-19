@@ -1905,6 +1905,11 @@ async fn run_probe(client: &wwta_core::acp::AgentClient) -> AgentProbe {
     // after a session it also knows the agent's models and context size
     let info = client.info().await.unwrap_or(info);
     match reply {
+        // Ask and Docs fail on an empty answer, so a test does too
+        Ok((text, _)) if text.trim().is_empty() => AgentProbe::failed(
+            &wwta_core::acp::AcpError::Protocol("the agent's reply was empty".into()),
+            Some(info),
+        ),
         Ok(_) => AgentProbe {
             ok: true,
             info: Some(info),

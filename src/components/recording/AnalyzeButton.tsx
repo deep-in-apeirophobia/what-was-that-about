@@ -5,7 +5,9 @@ import { formatPrice } from "../../lib/format";
 import type { RecordingDetail } from "../../lib/types";
 import { useLibrary } from "../../store/library";
 import { EFFORTS, llmModelName, useLlmModels } from "../../store/llmModels";
+import { goToSettings } from "../../store/app";
 import { hasApiKey, useSettings } from "../../store/settings";
+import { presetName } from "../settings/AgentSection";
 import { LlmModelSearch } from "../LlmModelSearch";
 import { Button } from "../ui/Button";
 import { ITEM_SELECTOR, MenuHeading, MenuRow, MenuSeparator, focusOnPointer, menuRowClass } from "../ui/Menu";
@@ -84,7 +86,8 @@ export function AnalyzeButton({
         onOpenChange={(open) => {
           if (open) {
             setView("main");
-            useLlmModels.getState().load();
+            // a local agent has its own models: don't ask OpenRouter for its list
+            if (useSettings.getState().settings?.aiProvider !== "agent") useLlmModels.getState().load();
           }
         }}
         onEscape={() => {
@@ -116,6 +119,10 @@ export function AnalyzeButton({
               fixFirst={fixFirst}
               fixOnRun={fixOnRun}
               onModels={() => setView("models")}
+              onAgent={() => {
+                close();
+                goToSettings("agent-preset", false, true);
+              }}
               onFix={() => {
                 close();
                 void fixTranscript(id);
@@ -137,6 +144,7 @@ function MainView({
   fixFirst,
   fixOnRun,
   onModels,
+  onAgent,
   onFix,
   onAnalyze,
 }: {
@@ -146,6 +154,8 @@ function MainView({
   /** the main button fixes too */
   fixOnRun: boolean;
   onModels: () => void;
+  /** with a local agent: open its settings (its model is chosen there) */
+  onAgent: () => void;
   onFix: () => void;
   onAnalyze: () => void;
 }) {
@@ -156,13 +166,33 @@ function MainView({
   // Also lands here when coming back from the model search.
   useEffect(() => modelRow.current?.focus(), []);
   if (!settings) return null;
-  const info = models?.find((m) => m.id === settings.llmModel);
-  // Unknown models (not in the list, or the list isn't loaded) may take an effort.
+  const agent = settings.aiProvider === "agent";
+  const info = agent ? undefined : models?.find((m) => m.id === settings.llmModel);
+  // Unknown models (not in the list, or the list isn't loaded) may take an effort; an agent
+  // uses it when it offers the choice.
   const showEffort = !info || info.reasoning !== false;
 
   return (
     <>
       <MenuHeading>AI model</MenuHeading>
+      {agent ? (
+        <button
+          ref={modelRow}
+          type="button"
+          role="menuitem"
+          onClick={onAgent}
+          title="A local agent runs every AI feature. Its model is chosen in Settings."
+          onMouseMove={focusOnPointer}
+          className={clsx(menuRowClass, "text-fg focus:bg-hover")}
+        >
+          <Cpu className="size-4 shrink-0 text-muted" />
+          <span className="min-w-0 flex-1 truncate font-medium">
+            {presetName(settings.agent.preset)}
+            <span className="font-normal text-muted"> · {settings.agent.model || "agent default"}</span>
+          </span>
+          <ChevronRight className="size-3.5 shrink-0 text-faint" />
+        </button>
+      ) : (
       <button
         ref={modelRow}
         type="button"
@@ -178,6 +208,7 @@ function MainView({
         {info && <span className="shrink-0 text-[11.5px] text-faint">{formatPrice(info.promptPrice)} in</span>}
         <ChevronRight className="size-3.5 shrink-0 text-faint" />
       </button>
+      )}
       {showEffort && (
         <>
           <MenuHeading>Reasoning effort</MenuHeading>

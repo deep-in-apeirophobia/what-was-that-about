@@ -300,7 +300,10 @@ function AgentChoice({ onNext }: { onNext: () => void }) {
   // installed agents first; ones that can run with npx after them
   const usable = (statuses ?? []).filter((s) => s.found || s.npxAvailable).sort((a, b) => Number(!!b.found) - Number(!!a.found));
   const [picked, setPicked] = useState<PresetStatus["id"] | null>(null);
-  const current = picked ?? (usable.some((s) => s.id === settings?.agent.preset) ? (settings?.agent.preset as PresetStatus["id"]) : (usable[0]?.id ?? null));
+  // An agent that runs with npx is downloaded from npm when it starts, so it is used only once
+  // the user picks its card (which says so); the default is an installed one.
+  const saved = usable.find((s) => s.id === settings?.agent.preset && (s.found || settings?.agent.allowNpx));
+  const current = picked ?? saved?.id ?? usable.find((s) => s.found)?.id ?? null;
   const status = usable.find((s) => s.id === current);
   const agent: AgentSettings = {
     ...(settings?.agent ?? { preset: "", command: "", args: [], env: [], allowNpx: false, model: "" }),

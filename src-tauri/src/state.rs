@@ -215,9 +215,10 @@ impl AgentSlot {
     }
 }
 
-/// Stop a replaced agent in the background. A request still running on it fails.
+/// Stop a replaced agent in the background, for good. A request still running on it fails,
+/// and so do its later steps (they never start the old agent again).
 fn retire(old: AgentClient) {
-    tauri::async_runtime::spawn(async move { old.shutdown().await });
+    tauri::async_runtime::spawn(async move { old.close().await });
 }
 
 /// The program and leading arguments an agent runs to start our tool relay: this

@@ -29,7 +29,7 @@ The app looks for these programs on your `PATH` and in the usual install folders
 
 ### Run with npx
 
-For Claude Code and Codex, if the adapter isn't installed but `npx` (part of Node.js) is, the card says **Not installed · can run with npx** and Settings shows a **Run with npx** switch. With it on, `npx` downloads the adapter from npm the first time the agent starts, and the first test can take a minute or two. It is off by default; nothing is downloaded until you turn it on.
+For Claude Code and Codex, if the adapter isn't installed but `npx` (part of Node.js) is, the card says **Not installed · can run with npx** and Settings shows a **Run with npx** switch. With it on, `npx` downloads the adapter from npm the first time the agent starts, and the first test can take a minute or two. It is off by default; nothing is downloaded until you turn it on. In the first-run setup the same choice is a card that says "Runs with npx"; the app never picks it for you, and choosing it and pressing **Test** or **Use** turns the switch on.
 
 ## Set it up
 

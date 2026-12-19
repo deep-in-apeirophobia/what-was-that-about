@@ -235,6 +235,8 @@ pub enum SessionEvent {
         /// The tool's name when the agent reports one (e.g. `mcp__wwta__search`).
         name: Option<String>,
         title: String,
+        /// The tool's input when the agent reports it (`rawInput`).
+        raw_input: Option<Value>,
     },
     ToolCallUpdate {
         id: String,
@@ -243,6 +245,9 @@ pub enum SessionEvent {
     /// The agent asks to run something; answer with [`Session::permit`].
     Permission {
         request: PermissionId,
+        /// The `toolCallId` the request is about: agents such as Codex send only that (and
+        /// a kind and status) for a call they reported earlier with a `tool_call`.
+        tool_call_id: Option<String>,
         tool_name: Option<String>,
         title: String,
         raw_input: Option<Value>,
@@ -286,6 +291,25 @@ impl From<wire::StopReason> for StopReason {
 
 pub use presets::PresetStatus;
 
+/// A model id as it may appear in a stored result's label and in telemetry: model ids come
+/// from the agent, so anything that could be a file path or free text (an absolute or home
+/// path, a backslash, spaces, or over 64 characters) becomes "other". Ids like `sonnet`,
+/// `gpt-5.5-codex` or `openai/gpt-6:free` pass.
+pub fn safe_model_id(model: &str) -> &str {
+    let ok = !model.is_empty()
+        && model.len() <= 64
+        && !model.starts_with(['/', '.', '~'])
+        && !model.contains("//")
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:@/+-".contains(c));
+    if ok {
+        model
+    } else {
+        "other"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,6 +349,30 @@ mod tests {
         assert!(e.to_string().starts_with("agent needs sign-in"));
         assert_eq!(AcpError::Timeout("initialize").kind(), "timeout");
         assert_eq!(AcpError::Cancelled.to_string(), "cancelled");
+    }
+
+    #[test]
+    fn model_ids_that_could_be_paths_are_not_passed_on() {
+        for ok in [
+            "sonnet",
+            "gpt-5.5-codex",
+            "openai/gpt-6:free",
+            "claude-opus-5@2026",
+        ] {
+            assert_eq!(safe_model_id(ok), ok);
+        }
+        for bad in [
+            r"C:\Users\Alice\models\private.gguf",
+            "/home/alice/model.gguf",
+            "~/models/x",
+            "./x",
+            "my model",
+            "a//b",
+            "",
+            &"x".repeat(65),
+        ] {
+            assert_eq!(safe_model_id(bad), "other", "{bad}");
+        }
     }
 
     #[test]

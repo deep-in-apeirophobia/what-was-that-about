@@ -75,6 +75,8 @@ pub(super) struct Inner {
     stderr: Arc<StdMutex<VecDeque<u8>>>,
     /// Arguments that worked when the configured ones didn't (Gemini's old flag).
     args_override: StdMutex<Option<Vec<String>>>,
+    /// [`AgentClient::close`] was called: never start the agent again.
+    closed: AtomicBool,
 }
 
 fn lock<T>(m: &StdMutex<T>) -> MutexGuard<'_, T> {
@@ -118,6 +120,7 @@ impl AgentClient {
                 context_size: StdMutex::new(None),
                 stderr: Arc::new(StdMutex::new(VecDeque::new())),
                 args_override: StdMutex::new(None),
+                closed: AtomicBool::new(false),
             }),
         }
     }
@@ -241,17 +244,20 @@ impl AgentClient {
         let (id, options) = inner.new_session(&conn, &req).await?;
         let (tx, rx) = mpsc::unbounded_channel();
         lock(&conn.rpc.sessions).insert(id.clone(), tx);
-        if !conn.rpc.alive() {
-            return Err(AcpError::Crashed);
-        }
-        let options = inner.apply_options(&conn, &id, options).await;
-        conn.set_models(&options);
         let prefix = match conn.caps.system_prompt {
             SystemPromptSupport::None => req.system.filter(|s| !s.trim().is_empty()),
             _ => None,
         };
         let login_hint = presets::login_hint(&inner.cfg.preset);
-        Ok(Session::new(id, conn, slot, rx, prefix, login_hint))
+        // From here the session owns the cleanup (forget it, `session/close`, free the slot),
+        // also when this future is dropped while the options are being set.
+        let session = Session::new(id.clone(), conn.clone(), slot, rx, prefix, login_hint);
+        if !conn.rpc.alive() {
+            return Err(AcpError::Crashed);
+        }
+        let options = inner.apply_options(&conn, &id, options).await;
+        conn.set_models(&options);
+        Ok(session)
     }
 
     /// Stop the agent and every process it started, if running: close its stdin, give it 1 s
@@ -263,6 +269,15 @@ impl AgentClient {
         if let Some(c) = conn {
             c.shutdown().await;
         }
+    }
+
+    /// Stop the agent like [`AgentClient::shutdown`], for good: every later request on this
+    /// client and its clones fails with [`AcpError::Crashed`] instead of starting the agent
+    /// again. For a client whose settings were replaced, so a request still running on it
+    /// (a Fix with batches left) can't send more of the transcript to the old agent.
+    pub async fn close(&self) {
+        self.inner.closed.store(true, Ordering::SeqCst);
+        self.shutdown().await;
     }
 
     /// What the running agent has said about itself so far (`initialize`, the last
@@ -334,6 +349,9 @@ impl Inner {
     /// The running connection, started if needed.
     async fn conn(self: &Arc<Self>) -> Result<Arc<Conn>, AcpError> {
         let mut g = self.conn.lock().await;
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(AcpError::Crashed);
+        }
         if let Some(c) = g.as_ref() {
             if c.rpc.alive() {
                 return Ok(c.clone());
@@ -419,7 +437,7 @@ impl Inner {
         let rpc = Arc::new(Rpc::new(out_tx));
         let mut tasks = vec![
             tokio::spawn(read_loop(rpc.clone(), r)),
-            tokio::spawn(write_loop(out_rx, w)),
+            tokio::spawn(write_loop(rpc.clone(), out_rx, w)),
         ];
         if let Some(e) = stderr {
             tasks.push(tokio::spawn(stderr_loop(e, self.stderr.clone())));
@@ -1021,12 +1039,17 @@ async fn read_loop(rpc: Arc<Rpc>, r: BoxRead) {
     rpc.die();
 }
 
-async fn write_loop(mut rx: mpsc::UnboundedReceiver<Out>, mut w: BoxWrite) {
+/// Writes queued messages to the agent's stdin. When that fails (the agent closed its stdin
+/// or exited), the connection is dead: pending requests fail now instead of timing out, and
+/// the next request starts the agent again.
+async fn write_loop(rpc: Arc<Rpc>, mut rx: mpsc::UnboundedReceiver<Out>, mut w: BoxWrite) {
     while let Some(out) = rx.recv().await {
         match out {
             Out::Line(mut s) => {
                 s.push('\n');
                 if w.write_all(s.as_bytes()).await.is_err() || w.flush().await.is_err() {
+                    log::debug!("agent: writing to its input failed");
+                    rpc.die();
                     break;
                 }
             }
@@ -1657,6 +1680,29 @@ mod tests {
         assert_eq!(seen(&log, "initialize").len(), 2);
         client.shutdown().await;
         assert!(!client.is_running());
+    }
+
+    #[tokio::test]
+    async fn a_closed_client_never_starts_the_agent_again() {
+        let (client, log) = fake(json!({ "script": [{ "steps": [{ "text": "ok" }] }] }))
+            .client(fake_config(), false);
+        let clone = client.clone();
+        client
+            .complete(&[Msg::user("Q")], false, &NO)
+            .await
+            .unwrap();
+        client.close().await;
+        assert!(!clone.is_running());
+        let e = clone
+            .complete(&[Msg::user("Q")], false, &NO)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(e.downcast_ref::<AcpError>(), Some(AcpError::Crashed)),
+            "{e}"
+        );
+        assert!(matches!(clone.info().await, Err(AcpError::Crashed)));
+        assert_eq!(seen(&log, "initialize").len(), 1);
     }
 
     #[tokio::test]
