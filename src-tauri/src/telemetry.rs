@@ -79,6 +79,15 @@ pub fn error_kind(msg: &str) -> &'static str {
     let m = msg.to_ascii_lowercase();
     if m.contains("cancel") {
         "cancelled"
+    // a local agent's errors (wwta_core::acp::AcpError), before the broader words below
+    } else if m.contains("agent not installed") {
+        "agent_missing"
+    } else if m.contains("agent needs sign-in") {
+        "agent_auth"
+    } else if m.contains("agent stopped unexpectedly") {
+        "agent_crashed"
+    } else if m.contains("agent timed out") {
+        "agent_timeout"
     } else if m.contains("401") || m.contains("api key") {
         "auth"
     } else if m.contains("402") || m.contains("credits") {
@@ -469,5 +478,25 @@ mod tests {
         assert_eq!(error_kind("cancelled"), "cancelled");
         assert_eq!(format_of(Path::new("/x/y/Lecture.M4A")), "m4a");
         assert_eq!(format_of(Path::new("/x/y/noext")), "none");
+    }
+
+    #[test]
+    fn agent_error_kinds() {
+        use wwta_core::acp::AcpError;
+        let kind = |e: AcpError| error_kind(&format!("{:#}", anyhow::Error::from(e)));
+        let hint = "Install it with `npm i -g @agentclientprotocol/claude-agent-acp`".to_string();
+        assert_eq!(kind(AcpError::Missing { hint }), "agent_missing");
+        let hint = "run `claude` in a terminal and log in".to_string();
+        let methods = vec![];
+        assert_eq!(kind(AcpError::Auth { hint, methods }), "agent_auth");
+        assert_eq!(kind(AcpError::Crashed), "agent_crashed");
+        assert_eq!(kind(AcpError::Timeout("initialize")), "agent_timeout");
+        assert_eq!(kind(AcpError::Cancelled), "cancelled");
+        assert_eq!(kind(AcpError::Refused), "other");
+        // with context in front, as `{e:#}` prints a chain
+        let e = anyhow::Error::from(AcpError::Crashed).context("analysis failed");
+        assert_eq!(error_kind(&format!("{e:#}")), "agent_crashed");
+        // the speech-model wording keeps its kind
+        assert_eq!(error_kind("the model is not installed"), "missing_model");
     }
 }
