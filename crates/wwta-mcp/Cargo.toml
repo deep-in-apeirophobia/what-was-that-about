@@ -39,3 +39,5 @@ tokio = { workspace = true, features = ["net"] }
 tempfile = "3"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "server", "service"] }
+# The integration tests use FakeBackend (src/testing.rs, feature test-util).
+wwta-mcp = { path = ".", features = ["test-util"] }
