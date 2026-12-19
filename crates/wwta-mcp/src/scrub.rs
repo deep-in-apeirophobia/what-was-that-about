@@ -12,8 +12,10 @@ pub fn paths(s: &str) -> String {
     static RES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     let res = RES.get_or_init(|| {
         vec![
+            // folders may hold spaces ("What Was That About", a user's full name): take
+            // everything up to the last backslash, then the file name
             (
-                Regex::new(r#"(?i)\b[A-Z]:\\[^\s'"<>|]+"#).unwrap(),
+                Regex::new(r#"(?i)\b[A-Z]:\\(?:[^\\\r\n'"<>|:]*\\)*[^\s'"<>|:\\]*"#).unwrap(),
                 "<path>",
             ),
             (
@@ -22,7 +24,7 @@ pub fn paths(s: &str) -> String {
             ),
             (
                 Regex::new(
-                    r#"(?:/home/|/Users/|/root/|/tmp/|/var/|/mnt/|/media/|/run/|/private/|/Volumes/|/opt/|/srv/)[^\s'"<>]*"#,
+                    r#"(?:/home/|/Users/|/root/|/tmp/|/var/|/mnt/|/media/|/run/|/private/|/Volumes/|/opt/|/srv/)(?:[^/\r\n'"<>]*/)*[^\s'"<>/]*"#,
                 )
                 .unwrap(),
                 "<path>",
@@ -63,5 +65,15 @@ mod tests {
             "GET https://c.example/p1/?session=<redacted> failed"
         );
         assert_eq!(paths("decoding failed"), "decoding failed");
+        assert_eq!(
+            paths(
+                r"can't read C:\Users\Sam Smith\AppData\Local\What Was That About\library\r1\a.wav"
+            ),
+            "can't read <path>"
+        );
+        assert_eq!(
+            paths("no file /Users/Sam Smith/Music/talk 1.mp3 here"),
+            "no file <path> 1.mp3 here"
+        );
     }
 }
