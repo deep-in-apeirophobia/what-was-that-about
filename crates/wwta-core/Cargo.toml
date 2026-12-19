@@ -37,11 +37,17 @@ regex = "1"
 uuid = { version = "1", features = ["v4"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 quick-xml = "0.42"
+# BigBlueButton slides are PNGs; the slide store keeps JPEGs (the PDF export embeds them as they are).
+png = "0.18"
+jpeg-encoder = "0.7"
 # PDF export: krilla writes the file; rustybuzz shapes Persian text, unicode-bidi orders mixed lines.
 krilla = { version = "0.8", default-features = false, features = ["raster-images"] }
 rustybuzz = "0.20"
 unicode-bidi = "0.3"
 oxideav-speex = "0.0.12"
+# Opus (WebM, Ogg, MP4): Symphonia demuxes, this decodes. Pure Rust with no unsafe code; without
+# the default `registry` feature it has no dependencies.
+oxideav-opus = { version = "0.1.2", default-features = false }
 # Ruffle's pure-Rust Nellymoser decoder (MIT); not published on crates.io.
 nellymoser-rs = { git = "https://github.com/ruffle-rs/nellymoser", rev = "d933486153d362d1bea58541ed8aacfa8575b4c3" }
 sherpa-onnx = { workspace = true, optional = true }

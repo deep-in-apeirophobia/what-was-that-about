@@ -101,6 +101,9 @@ pub struct AppState {
     pub llm_jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// Running slide scans: recording id -> cancel flag
     pub slide_jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// Imports waiting for the web view to decode them: recording id -> telemetry source tag
+    /// (`"bbb_link"`, …), so `recording imported` names where they came from.
+    pub decode_sources: Mutex<HashMap<String, &'static str>>,
     /// Anonymous usage analytics (no-op when disabled or not configured)
     pub analytics: Arc<crate::telemetry::Analytics>,
     /// Cached OpenRouter model list

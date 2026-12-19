@@ -162,9 +162,12 @@ properties are counts, flags, ids of models or settings, buckets, timings or err
 | `app opened` | `lib.rs` | Installed model ids; counts of recordings, notes and open tasks; CPU cores; RAM (GB); default model; transcription language; AI model (only if an OpenRouter key is set); `ai_enabled` (`Settings::ai_ready()`: a key with OpenRouter, a chosen agent with a local agent); AI language; theme |
 | `settings changed` | `commands.rs` | Names of the changed settings, plus the model choices, languages, GPU and quantization choices, theme, whether an OpenRouter key is set (never the key), `ai_provider` (`openrouter` or `agent`) and `agent_preset` (`claude`, `codex`, `gemini`, `antigravity`, `custom` or empty; never the program path, arguments or environment) |
 | `hardware profile` | `commands.rs` (`send_hardware_profile`) | CPU threads, RAM, GPUs (name, memory, discrete), Whisper runtime, GPU use, language, estimated speed and fit of each model |
-| `recording imported` | `commands.rs` | Source kind, file format, duration (rounded seconds and bucket), size bucket, whether the web view had to decode it |
-| `recording needs webview decode`, `recording import failed` | `commands.rs` | Format or error kind, source kind; for a Connect link, whether it hit a login page |
+| `recording imported` | `commands.rs` | Source kind (`file`, `media_link`, `adobe_connect_link` or `bbb_link`; a recording the web view decoded keeps the kind it was imported with), file format, duration (rounded seconds and bucket), size bucket, whether the web view had to decode it |
+| `recording needs webview decode`, `recording import failed` | `commands.rs`, `remote_import.rs` | Format or error kind, source kind; for a link, whether it hit a login page. A BigBlueButton link that fails before the recording exists (refused or not found) is reported too. Never the link, the server's name or the meeting name |
 | `recording deleted` | `commands.rs` | none |
+| `sign-in window opened`, `sign-in window closed` | `browser.rs` | On close, counts of items found per kind (`found_media`, `found_bbb`, `found_connect`, `found_stream`, `found_player`) and imported (`imported_media`, `imported_bbb`, `imported_connect`). Never links or hosts. See [Sign-in window](Sign-in-window-reference.md#telemetry). |
+| `moodle site checked`, `moodle sign-in failed`, `moodle site connected`, `moodle site removed` | `moodle.rs` | Login type, whether the app service is on, https, Moodle's error code, Moodle major version, whether a private token was sent and the BigBlueButton function exists, whether it was a repeat sign-in; never the address, name or token |
+| `moodle course listed`, `moodle items imported` | `moodle.rs` | Counts of sections, items, importable and already imported items, failures, and items per kind ([details](Moodle-reference.md#analytics)) |
 | `transcription completed` | `worker.rs` | Model, engine, CPU or GPU, GPU backend, audio length (rounded seconds and bucket), processing time, real-time factor, segment count, format, model load time, options, requested and detected language, the speed estimate and whether it was measured |
 | `transcription cancelled`, `transcription failed` | `worker.rs` | Model, format, error kind |
 | `speakers detected` | `worker.rs` | Model, number of speakers, audio length, processing time |
@@ -218,7 +221,7 @@ see what the app runs on and which speech models are fast enough there. Consent 
   minidump is a small snapshot of the crashed process). Sentry's crash reporter re-runs the same
   executable as a helper process; code before `sentry::init` also runs there, which is why the
   updater's early step checks for `_SENTRY_CRASH_REPORTER_SERVER` and does nothing in that case;
-- `before_send` = `scrub_event` and a `before_breadcrumb` hook that scrubs breadcrumb messages.
+- `before_send` = `scrub_event` and a `before_breadcrumb` hook that scrubs breadcrumb messages and drops every breadcrumb of the sign-in window (`browser`, `browser-ui`, `browser-site`), whose navigation crumbs would carry the user's own sites.
 
 Besides crashes and panics, the app reports some handled failures with `report_error`: failed
 imports, failed transcriptions, failed speaker detection, failed model installs (except network
@@ -270,8 +273,8 @@ error category. When you add an event, keep it that way.
 ## What is never sent
 
 From the README and the code above: audio, transcripts, notes, task text, chat messages,
-attachments, generated docs, recording titles, file names or paths, search text, and API keys are
-never part of usage statistics. Crash reports can contain parts of a path that `scrub` misses. The search event sends only the query's length; the note event only its length; the
+attachments, generated docs, recording titles, file names or paths, search text, API keys, and
+Moodle site addresses, course names, usernames and tokens are never part of usage statistics. Crash reports can contain parts of a path that `scrub` misses. The search event sends only the query's length; the note event only its length; the
 import events only the file extension; the settings event only whether a key is set.
 
 ## Rules for adding telemetry

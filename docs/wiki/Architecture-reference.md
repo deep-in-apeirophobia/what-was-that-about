@@ -95,7 +95,9 @@ Some build facts worth knowing early (all from the workspace config):
 The app is one operating-system process with one window (label `main`, defined in
 [`tauri.conf.json`](../../src-tauri/tauri.conf.json)). The window's web view is the system's own:
 WebKitGTK on Linux, WebView2 on Windows, WKWebView on macOS. The web view runs the React app; the
-Rust side runs the following threads and tasks.
+Rust side runs the following threads and tasks. A second window, `browser`, opens on request: the
+[sign-in window](Sign-in-window-reference.md), with the app's toolbar and a web view for an
+outside site.
 
 | Where it runs | What runs there | Source |
 |---|---|---|
@@ -142,7 +144,8 @@ database is a single `Mutex<Db>`: lock it, do the query, drop the guard. Don't h
 
 Debug builds also read two environment variables for headless end-to-end runs:
 `WWTA_E2E_IMPORT` (files to import on startup) and `WWTA_E2E_EVAL_FIFO` (a FIFO; text written
-to it is evaluated as JavaScript in the main web view).
+to it is evaluated as JavaScript in the main web view, or in the web view named on a first line
+`@<label>`).
 
 ## AppState
 
@@ -214,14 +217,16 @@ The commands, grouped the way `api.ts` groups them:
 | System and settings | `get_system_info`, `get_hardware_report`, `send_hardware_profile`, `get_settings`, `save_settings`, `track_ui` | `commands.rs` |
 | Updates | `get_update_status`, `check_for_updates`, `apply_update`, `mark_update_healthy` | `commands.rs` → `updater.rs` |
 | Speech models | `list_models`, `install_model`, `cancel_model_install`, `import_model_files`, `delete_model` | `commands.rs` |
-| Library and playback | `list_recordings`, `get_recording`, `import_files`, `import_link`, `submit_decoded_audio`, `rename_recording`, `delete_recording`, `transcribe`, `cancel_transcription`, `update_segment_text`, `get_waveform`, `media_url`, `prepare_playback_wav` | `commands.rs` |
+| Library and playback | `list_recordings`, `get_recording`, `import_files`, `import_link`, `import_url`, `submit_decoded_audio`, `rename_recording`, `delete_recording`, `transcribe`, `cancel_transcription`, `update_segment_text`, `get_waveform`, `media_url`, `prepare_playback_wav` | `commands.rs` |
 | Export | `export_transcript`, `preview_export`, `pdf_unsupported` | `commands.rs` |
 | Notes and tasks | `add_note`, `update_note`, `delete_note`, `list_all_notes`, `list_tasks`, `add_action_items`, `create_task`, `update_task`, `set_task_done`, `delete_task`, `restore_task` | `commands.rs` |
 | Search and topics | `search`, `related_segments`, `list_tags`, `segments_for_tag` | `commands.rs` |
 | Local agents | `detect_agents`, `probe_agent`, `authenticate_agent` | `commands.rs` → `wwta_core::acp` |
 | AI | `list_llm_models`, `test_api_key`, `analyze`, `fix_transcript`, `revert_transcript_fixes`, `index_embeddings`, `ask`, `list_chat_threads`, `list_chat_messages`, `rename_chat_thread`, `delete_chat_thread`, `add_chat_attachment_file`, `add_chat_attachment`, `discard_chat_attachment`, `generate_doc`, `revise_doc`, `delete_doc`, `cancel_llm` | `commands.rs` → `ai.rs`, `attachments.rs` |
 | Speakers | `detect_speakers`, `cancel_speakers`, `set_speaker_count`, `merge_speakers`, `split_speaker`, `set_segment_speaker`, `rename_speaker`, `name_speakers`, `clear_speakers`, `list_speaker_profiles`, `rename_speaker_profile`, `delete_speaker_profile` | `commands.rs` |
+| Moodle | `moodle_check_site`, `moodle_add_site`, `moodle_list_sites`, `moodle_remove_site`, `moodle_list_courses`, `moodle_list_recordings`, `moodle_import` | `moodle.rs` (see [Moodle](Moodle-reference.md)) |
 | Slides | `slides_tool_status`, `set_ffmpeg_path`, `get_slides`, `slide_preview_frame`, `scan_slides`, `cancel_slide_scan`, `add_slide_at`, `set_slide_hidden`, `delete_slide`, `export_slides`, `relink_source` | `slides.rs` |
+| Sign-in window | `browser_open` (main window); `browser_state`, `browser_navigate`, `browser_go`, `browser_set_bar`, `browser_clear`, `browser_import` (its toolbar only) | `browser.rs`, see [Sign-in window](Sign-in-window-reference.md) |
 
 To add a command: write the function, add it to `generate_handler!`, add a wrapper to `api` in
 `api.ts`, and add a handler with the same name to the browser mock in
@@ -249,6 +254,7 @@ mounts, and routes each event to a store.
 | `slides://progress` | `SLIDES_PROGRESS` | `SlideProgress`: recording id, stage (`running`, `done`, `error`, `cancelled`), fraction, message, slide count | A slide scan advances or ends | `useSlides.applyProgress` |
 | `tasks://changed` | `TASKS_CHANGED` | none | Action items were added to the Tasks list outside a task command (after an automatic analysis) | `useTasks.load` |
 | `update://status` | `updater::STATUS_EVENT` | `UpdateStatus` | The updater's state changes | `useUpdates.apply` |
+| `browser://state` | `browser::STATE_EVENT` | `BrowserView`: address, title, loading flag, found items with their import state | The sign-in window's page or list changes. Sent to its toolbar only (`emit_to`). | `BrowserBar` in `src/browser/` |
 
 The helper `events::recording_updated(app, db, id)` reloads the row and emits
 `library://recording-updated`. Call it after any change to a recording, so every open view stays
@@ -299,8 +305,12 @@ Step by step:
    `library/<id>/`, and a row with status `new`. With the **copy into library** setting on, the
    file is copied to `library/<id>/source.<ext>`; otherwise the original path is used. Adobe
    Connect archives and FLV files are "containers": they play from the decoded WAV instead. The
-   files are added to Tauri's asset scope so the web view may load them. `import_link` does the
-   same for an Adobe Connect link, downloading the archive in the background first.
+   files are added to Tauri's asset scope so the web view may load them. `import_url`
+   ([`remote_import.rs`](../../src-tauri/src/remote_import.rs)) does the same for a link (a media
+   file, an Adobe Connect or a [BigBlueButton](BigBlueButton-reference.md) recording),
+   downloading it in the background first. At most three link downloads run at once; the rest
+   show "Waiting for other downloads…". Deleting a recording cancels its download, and the
+   download task removes what it wrote.
 2. **Decode.** `prepare_and_queue` runs `worker::prepare_audio` on the blocking pool (at most two
    at once). It decodes the file to 16 kHz mono with `wwta_core::audio::decode_to_16k_mono`,
    writes `pcm16k.wav` (the cached audio every later step reuses) and `peaks.u8` (waveform peaks,
@@ -344,8 +354,10 @@ stateDiagram-v2
 ```
 
 A cancelled or interrupted job never leaves a half-written transcript: segments are only replaced
-at the end. On startup, `Db::reset_interrupted` sets recordings left `queued` or `transcribing` back to
-`ready` (if they have segments) or `new`.
+at the end. On startup, `remote_import::mark_interrupted_downloads` first turns recordings whose
+link download didn't finish (source file missing from their folder) into `error`, removing
+partial `.part` files. Then `Db::reset_interrupted` sets recordings left `queued` or `transcribing`
+back to `ready` (if they have segments) or `new`.
 
 ### From transcript to AI
 
@@ -406,11 +418,14 @@ Everything the app stores lives in Tauri's app data directory for the identifier
                             embeddings, speakers, slides (wwta-core/src/db.rs)
   settings.json             Settings, written atomically (temp file + rename), mode 0600 on Unix.
                             Holds the OpenRouter key and the local agent's extra environment
+                            variables
+  moodle-sites.json         Connected Moodle sites with their tokens, mode 0600 on Unix
   models/<model-id>/        one folder per installed speech or speaker model
     installed.json          manifest: which files make up the installed model
   library/<recording-id>/   one folder per recording
     source.<ext>            copy of the original file (only with "copy into library")
     source.zip              Adobe Connect archive downloaded from a link
+    deskshare.<ext>         BigBlueButton screen share downloaded with the recording (slide scans read it)
     pcm16k.wav              decoded 16 kHz mono audio (transcription, playback fallback)
     peaks.u8                waveform peaks, 50 per second, one byte each
     slides/                 slide images, preview frames, scan scratch files
@@ -423,6 +438,8 @@ Everything the app stores lives in Tauri's app data directory for the identifier
   hardware-profile.json     marks that the hardware profile was sent (once per version)
   telemetry.json            random install id for usage statistics
   telemetry-queue.jsonl     usage events waiting to be sent
+  browser-profile/          the sign-in window's cookies and site storage (Linux; on Windows it is
+                            in the local app data folder; macOS 14+ uses a separate data store)
 ```
 
 Two more locations are separate from the data directory:
@@ -449,13 +466,20 @@ The SQLite schema is described in [Data and search](Data-and-search-reference.md
   [`docproto.rs`](../../src-tauri/src/docproto.rs) from their own `wwta-doc://` origin with a CSP
   that blocks all network access, in an iframe with `sandbox="allow-scripts"`. They reach the
   transcript and player only through a small `window.WWTA` bridge. See
-  [Docs sandbox](Docs-sandbox-reference.md).
+  [Docs sandbox](Docs-sandbox-reference.md). The protocol answers only the `main` web view.
+- **The sign-in window's site view** shows outside web pages. No capability names it, and
+  `guard_commands` in [`lib.rs`](../../src-tauri/src/lib.rs) refuses every command it sends. It
+  may load only web pages, never the app's own URLs, and the app's pages don't render inside a
+  frame. Results come back only when the app asks. See the threat model in
+  [Sign-in window](Sign-in-window-reference.md#threat-model).
 - **Local agents.** The agent process runs as the user. The app advertises no file or terminal
   capabilities to it, refuses every permission request that is not for its own tools, and
   exposes those tools only through a loopback server that accepts one connection with a
   one-time token. See [Local agents](Local-agents-reference.md#permission-policy).
 - **Capabilities.** [`capabilities/default.json`](../../src-tauri/capabilities/default.json) grants
   the main window the core, dialog, opener, log and sentry plugin permissions.
+  [`capabilities/browser.json`](../../src-tauri/capabilities/browser.json) lets the sign-in
+  window's toolbar (web view `browser-ui`) listen for events, and nothing else.
 
 ## Platform notes
 
@@ -489,10 +513,12 @@ The SQLite schema is described in [Data and search](Data-and-search-reference.md
 | [`src-tauri/src/ai.rs`](../../src-tauri/src/ai.rs) | Analyze, fix, embeddings, Ask agent, docs |
 | [`src-tauri/src/slides.rs`](../../src-tauri/src/slides.rs) | Slide commands and scans |
 | [`src-tauri/src/docproto.rs`](../../src-tauri/src/docproto.rs) | `wwta-doc://` protocol, doc CSP, `window.WWTA` bridge |
+| [`src-tauri/src/browser.rs`](../../src-tauri/src/browser.rs) | The sign-in window: layout, reading the page, cookies, imports |
 | [`src-tauri/src/media_server.rs`](../../src-tauri/src/media_server.rs) | Linux loopback media server |
 | [`src-tauri/src/linux_dpi.rs`](../../src-tauri/src/linux_dpi.rs) | WebKitGTK font-DPI guard |
 | [`src-tauri/src/sysinfo.rs`](../../src-tauri/src/sysinfo.rs) | GPU probe child process, memory, measured speeds |
 | [`src-tauri/src/updater.rs`](../../src-tauri/src/updater.rs) | Self-update, asset overlay, `update://status` |
+| [`src-tauri/src/moodle.rs`](../../src-tauri/src/moodle.rs) | Moodle connector commands and the sites file |
 | [`src-tauri/src/telemetry.rs`](../../src-tauri/src/telemetry.rs) | PostHog analytics and Sentry |
 | [`src-tauri/tauri.conf.json`](../../src-tauri/tauri.conf.json) | Window, CSP, asset scope, bundle targets |
 | [`crates/wwta-core/src/lib.rs`](../../crates/wwta-core/src/lib.rs) | The core library's module list |

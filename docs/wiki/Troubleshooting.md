@@ -24,6 +24,10 @@
 
 **The app can't read a file.** Convert it to MP3, M4A or WAV and import that.
 
+**A BigBlueButton link says the server protects its recordings.** The server only lets signed-in people download them, and a pasted link doesn't carry your sign-in. Ask the person who runs the course or the server for a copy of the recording.
+
+**A BigBlueButton link says no audio was found.** The recording isn't in BigBlueButton's "presentation" format, or it isn't published yet.
+
 **An Adobe Connect link doesn't import.** The recording probably needs a login. Open it in your browser, sign in and copy the address from there, with its `?session=…` part. Or [download the ZIP](Importing-recordings.md#adobe-connect-meetings) yourself.
 
 ## Playback

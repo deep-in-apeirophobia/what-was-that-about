@@ -2,6 +2,7 @@
 
 mod ai;
 mod attachments;
+mod browser;
 mod commands;
 mod docproto;
 mod events;
@@ -9,6 +10,8 @@ mod events;
 mod linux_dpi;
 #[cfg(target_os = "linux")]
 mod media_server;
+mod moodle;
+mod remote_import;
 mod slides;
 mod state;
 mod sysinfo;
@@ -79,12 +82,21 @@ pub fn run() {
             _ => tauri::webview::PermissionResponse::Default,
         })
         .register_uri_scheme_protocol("wwta-doc", |ctx, req| {
+            // Docs are shown only in the main window; the sign-in window's site view could
+            // otherwise frame one and read what it shows.
+            if ctx.webview_label() != "main" {
+                return tauri::http::Response::builder()
+                    .status(tauri::http::StatusCode::FORBIDDEN)
+                    .body(std::borrow::Cow::Borrowed(&b""[..]))
+                    .unwrap();
+            }
             docproto::handle(ctx.app_handle(), req)
         })
         .setup(move |app| {
             let data = app.path().app_data_dir()?;
             let paths = Paths::new(data)?;
             let db = Db::open(&paths.data.join("library.sqlite"))?;
+            remote_import::mark_interrupted_downloads(&db, &paths)?;
             db.reset_interrupted()?;
             let scope = app.asset_protocol_scope();
             for r in db.list_recordings()? {
@@ -123,6 +135,8 @@ pub fn run() {
                     "GDK reported no font DPI; set {dpi} so WebKit lays pages out correctly"
                 );
             }
+            app.manage(browser::Browser::default());
+            app.manage(moodle::MoodleState::load(&paths.data));
             app.manage(AppState {
                 paths,
                 db: Mutex::new(db),
@@ -134,6 +148,7 @@ pub fn run() {
                 model_status: Mutex::default(),
                 llm_jobs: Mutex::default(),
                 slide_jobs: Mutex::default(),
+                decode_sources: Mutex::default(),
                 llm_models: tokio::sync::Mutex::new(None),
                 analytics,
                 agent: Mutex::default(),
@@ -159,15 +174,24 @@ pub fn run() {
                     }
                 });
             }
-            // Debug builds only: evaluate JS lines written to the FIFO named by
-            // WWTA_E2E_EVAL_FIFO in the main webview (headless end-to-end runs).
+            // Debug builds only: evaluate JS written to the FIFO named by WWTA_E2E_EVAL_FIFO
+            // (headless end-to-end runs). It runs in the main webview, or in the webview named
+            // on a first line `@<label>` (such as `@browser-site`); the result is logged as
+            // `e2e eval <label>: <json>`.
             #[cfg(debug_assertions)]
             if let Ok(fifo) = std::env::var("WWTA_E2E_EVAL_FIFO") {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     while let Ok(text) = std::fs::read_to_string(&fifo) {
-                        if let Some(w) = handle.get_webview_window("main") {
-                            let _ = w.eval(text);
+                        let (label, js) = match text.strip_prefix('@') {
+                            Some(rest) => rest.split_once('\n').unwrap_or((rest, "")),
+                            None => ("main", text.as_str()),
+                        };
+                        let label = label.trim().to_string();
+                        if let Some(w) = handle.get_webview(&label) {
+                            let _ = w.eval_with_callback(js, move |r| {
+                                log::info!("e2e eval {label}: {r}");
+                            });
                         }
                     }
                 });
@@ -192,7 +216,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(guard_commands(tauri::generate_handler![
             commands::get_system_info,
             commands::get_hardware_report,
             commands::send_hardware_profile,
@@ -208,6 +232,14 @@ pub fn run() {
             commands::get_recording,
             commands::import_files,
             commands::import_link,
+            remote_import::import_url,
+            moodle::moodle_check_site,
+            moodle::moodle_add_site,
+            moodle::moodle_list_sites,
+            moodle::moodle_remove_site,
+            moodle::moodle_list_courses,
+            moodle::moodle_list_recordings,
+            moodle::moodle_import,
             commands::submit_decoded_audio,
             commands::rename_recording,
             commands::delete_recording,
@@ -283,7 +315,14 @@ pub fn run() {
             commands::detect_agents,
             commands::probe_agent,
             commands::authenticate_agent,
-        ])
+            browser::browser_open,
+            browser::browser_state,
+            browser::browser_navigate,
+            browser::browser_go,
+            browser::browser_set_bar,
+            browser::browser_clear,
+            browser::browser_import,
+        ]))
         .build(context)
         .expect("error while building the application")
         .run(|app, event| {
@@ -303,6 +342,21 @@ pub fn run() {
                 }
             }
         });
+}
+
+/// Refuse every app command from the sign-in window's site view, whatever its origin. Tauri
+/// already refuses commands from remote pages; this also covers the site view while it shows
+/// a local page (its start page, or an app URL a site framed on Windows).
+fn guard_commands<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if browser::is_untrusted(invoke.message.webview_ref().label()) {
+            invoke.resolver.reject("not allowed");
+            return true;
+        }
+        handler(invoke)
+    }
 }
 
 /// Detect the GPU off the main thread, then record the launch with coarse machine facts.

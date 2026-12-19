@@ -724,7 +724,8 @@ export interface Slide {
   width: number;
   height: number;
   hash: string;
-  origin: "detected" | "manual";
+  /** "imported": came with the recording (BigBlueButton's own slide list). */
+  origin: "detected" | "manual" | "imported";
   hidden: boolean;
   appearances: SlideAppearance[];
   createdAt: string;
@@ -733,7 +734,7 @@ export interface Slide {
 export interface SlideScan {
   recordingId: string;
   crop: Crop | null;
-  source: "video" | "connect-screenshare";
+  source: "video" | "connect-screenshare" | "bbb-deskshare";
   frames: number;
   createdAt: string;
 }
@@ -821,3 +822,100 @@ export type ExportPreview = { shown: number; total: number } & (
   | { kind: "text"; text: string }
   | { kind: "document"; doc: ExportDoc }
 );
+
+// ---- Moodle connector (wwta-core/src/moodle.rs, src-tauri/src/moodle.rs)
+
+/** How a Moodle site signs users in to apps (`typeoflogin`): in the app, or single sign-on
+ *  in a browser. Only "app" is supported. */
+export type MoodleLoginKind = "app" | "browser" | "embedded" | "unknown";
+
+/** A site's public config, read before signing in. */
+export interface MoodleSiteCheck {
+  /** The site's root address, as the site reports it. */
+  url: string;
+  siteName: string;
+  mobileService: boolean;
+  login: MoodleLoginKind;
+  maintenance: boolean;
+  https: boolean;
+  /** From a pasted course address (`/course/view.php?id=263`). */
+  courseId: number | null;
+  loginViaEmail: boolean;
+  identityProviders: string[];
+  /** Why the app can't sign in; null means go ahead. */
+  problem: string | null;
+  /** Worth knowing, doesn't stop sign-in (no https). */
+  warning: string | null;
+}
+
+/** A connected site. Tokens stay in the backend. */
+export interface MoodleSite {
+  id: string;
+  url: string;
+  siteName: string;
+  username: string;
+  fullName: string;
+  release: string;
+  addedAt: string;
+  /** The site stopped accepting the sign-in. */
+  needsSignIn: boolean;
+  /** The app can open the site's web pages (BigBlueButton and Adobe Connect need this). */
+  webSessions: boolean;
+}
+
+export interface MoodleCourse {
+  id: number;
+  name: string;
+  shortName: string;
+  /** Unix seconds. */
+  startDate: number | null;
+  endDate: number | null;
+  lastAccess: number | null;
+  hidden: boolean;
+}
+
+export type MoodleItemKind = "file" | "mediaLink" | "youTube" | "aparat" | "bigBlueButton" | "adobeConnect";
+
+/** One recording found in a course. */
+export interface MoodleItem {
+  /** Stable within the site; the library remembers it on the imported recording. */
+  id: string;
+  cmid: number;
+  /** The activity's name. */
+  activity: string;
+  /** Title the recording gets in the library. */
+  title: string;
+  kind: MoodleItemKind;
+  /** The activity's page on the site. */
+  webUrl: string | null;
+  mimeType: string | null;
+  size: number | null;
+  /** Unix seconds: when the file was added, or when the class was recorded. */
+  date: number | null;
+  durationSec: number | null;
+  importable: boolean;
+  /** Why it can't be imported, or something to know about it. */
+  note: string | null;
+  /** Already in the library as this recording. */
+  recordingId: string | null;
+}
+
+export interface MoodleSection {
+  id: number;
+  number: number;
+  name: string;
+  items: MoodleItem[];
+}
+
+export interface MoodleCourseRecordings {
+  courseId: number;
+  sections: MoodleSection[];
+  /** Problems that hid some recordings. */
+  notices: string[];
+}
+
+export interface MoodleImportResult {
+  itemId: string;
+  recording: Recording | null;
+  error: string | null;
+}

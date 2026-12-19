@@ -145,6 +145,36 @@ impl Db {
         Ok(old.into_iter().filter(|p| !kept.contains(p)).collect())
     }
 
+    /// Replace the slides that came with the recording (origin `imported`, e.g. BigBlueButton's
+    /// own slide list). Detected and hand-added slides stay; returns the removed image paths.
+    pub fn replace_imported_slides(
+        &mut self,
+        recording_id: &str,
+        slides: &[Slide],
+    ) -> Result<Vec<String>> {
+        let tx = self.conn.transaction()?;
+        let old: Vec<String> = {
+            let mut st = tx.prepare(
+                "SELECT image_path FROM slides WHERE recording_id = ?1 AND origin = 'imported'",
+            )?;
+            let v = st
+                .query_map([recording_id], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            v
+        };
+        tx.execute(
+            "DELETE FROM slides WHERE recording_id = ?1 AND origin = 'imported'",
+            [recording_id],
+        )?;
+        for s in slides {
+            insert_slide(&tx, s)?;
+        }
+        end_at_next_start(&tx, recording_id)?;
+        renumber(&tx, recording_id)?;
+        tx.commit()?;
+        Ok(old)
+    }
+
     pub fn slides(&self, recording_id: &str) -> Result<Vec<Slide>> {
         let mut st = self
             .conn
@@ -311,6 +341,42 @@ mod tests {
         assert_eq!(db.recording("r").unwrap().audio_path, "/lib/v.mp4");
         db.relink_source("r", "/again/v.mp4", true).unwrap();
         assert_eq!(db.recording("r").unwrap().audio_path, "/again/v.mp4");
+    }
+
+    #[test]
+    fn imported_slides_survive_scans() {
+        let mut db = Db::open_in_memory().unwrap();
+        rec(&db);
+        db.replace_imported_slides(
+            "r",
+            &[
+                slide("i1", "imported", &[(0.0, 12.0), (30.0, 45.0)]),
+                slide("i2", "imported", &[(18.0, 30.0)]),
+            ],
+        )
+        .unwrap();
+        // a scan of the screen share (12–18 s) adds to them and replaces only detected slides
+        let scan = SlideScan {
+            recording_id: "r".into(),
+            crop: None,
+            source: "bbb-deskshare".into(),
+            frames: 10,
+            created_at: now_iso(),
+        };
+        for _ in 0..2 {
+            db.replace_detected_slides(&scan, &[slide("d", "detected", &[(12.0, 18.0)])])
+                .unwrap();
+        }
+        let ids: Vec<_> = db.slides("r").unwrap().into_iter().map(|s| s.id).collect();
+        assert_eq!(ids, ["i1", "d", "i2"]);
+        assert_eq!(db.slide("i1").unwrap().appearances[1].end, 45.0);
+        // importing again replaces the imported ones only
+        let removed = db
+            .replace_imported_slides("r", &[slide("i3", "imported", &[(0.0, 12.0)])])
+            .unwrap();
+        assert_eq!(removed, ["/img/i1.jpg", "/img/i2.jpg"]);
+        let ids: Vec<_> = db.slides("r").unwrap().into_iter().map(|s| s.id).collect();
+        assert_eq!(ids, ["i3", "d"]);
     }
 
     #[test]

@@ -67,9 +67,11 @@ import { resolveDefaultModel } from "./modelRanking";
 import { containsPersian, findMatches, normalizeForMatch } from "./text";
 import { formatTime } from "./format";
 import { compareNotes } from "./notes";
+import { linkKind } from "./links";
 import { findActiveIndex } from "./segments";
 import { actionItemLine, addDays, CATEGORIES, isoDay, itemKey, parseDay, PRIORITIES } from "./tasks";
 import * as mockSpeakers from "./mockSpeakers";
+import { moodleHandlers } from "./mockMoodle";
 import { passesFilter, speakerName } from "./speakers";
 
 const EV = {
@@ -1587,12 +1589,60 @@ export const handlers: Record<string, Handler> = {
   },
   track_ui: () => undefined,
 
-  import_link: async (args) => {
+  browser_open: async () => {
+    throw new Error("The sign-in window needs the desktop app.");
+  },
+  ...moodleHandlers({
+    importAs: async (title, ext) => {
+      const name = title.replace(/[\\/]/g, "-");
+      const [rec] = (await handlers.import_files({ paths: [`/home/you/Downloads/${name}.${ext}`] })) as Recording[];
+      return rec;
+    },
+    exists: (id) => recs.has(id),
+    seededId: "rec-hafez",
+  }),
+
+  import_url: async (args) => {
     const url = String(args.url ?? "");
+    const options = (args.options ?? {}) as { title?: string };
     const m = /^https?:\/\/[^/]+\/([^/?#]+)/i.exec(url);
-    if (!m) throw new Error("not a valid link");
-    const [rec] = (await handlers.import_files({ paths: [`/home/you/Downloads/${m[1]}.mp3`] })) as Recording[];
-    return rec;
+    const kind = linkKind(url);
+    if (!m || !kind) throw new Error("not a valid link");
+    if (kind !== "bbb" && kind !== "moodle-bbb") {
+      const [rec] = (await handlers.import_files({ paths: [`/home/you/Downloads/${m[1]}.mp3`] })) as Recording[];
+      return rec;
+    }
+    // BigBlueButton: the server is asked first, then the audio and slides come in together
+    if (kind === "moodle-bbb" && !/[?&]href=https?%3A/i.test(url))
+      throw new Error(
+        "this Moodle link doesn't contain the address of the BigBlueButton recording. Open the recording from Moodle and copy the address of the playback page instead",
+      );
+    await sleep(500);
+    if (/protected/i.test(url))
+      throw new Error(
+        "the BigBlueButton server didn't share this recording (it answered with a login page). It protects its recordings and only shares them with someone who is signed in",
+      );
+    const [rec] = (await handlers.import_files({ paths: ["/library/bbb/source.webm"] })) as Recording[];
+    const s = getRec(rec.id);
+    s.rec.title = options.title?.trim() || "Week 3: Eigenvalues";
+    const duration = s.rec.durationSec ?? 600;
+    const st = slidesOf(rec.id);
+    st.slides = DECK.map((_, i) => ({
+      id: uid("slide"),
+      recordingId: rec.id,
+      idx: i,
+      imagePath: svgUrl(slideSvg(i)),
+      width: 1280,
+      height: 720,
+      hash: "",
+      origin: "imported",
+      hidden: false,
+      appearances: DECK_TIMES.filter(([k]) => k === i).map(([, a, b]) => ({ start: a * duration, end: b * duration })),
+      createdAt: nowIso(),
+    }));
+    renumber(st.slides);
+    touch(s);
+    return withAudio(s);
   },
 
   import_files: async (args) => {
@@ -2295,7 +2345,8 @@ export const handlers: Record<string, Handler> = {
         const found = new Set(DECK_TIMES.filter(([, a]) => a < i / steps).map(([k]) => k)).size;
         emit(EV.slides, { recordingId: id, stage: "running", fraction: i / steps, message: null, slideCount: found });
       }
-      const manual = st.slides.filter((x) => x.origin === "manual");
+      // slides added by hand, and those that came with the recording, stay
+      const manual = st.slides.filter((x) => x.origin !== "detected");
       const detected: Slide[] = DECK.map((_, i) => ({
         id: uid("slide"),
         recordingId: id,

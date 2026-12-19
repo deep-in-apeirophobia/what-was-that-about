@@ -124,7 +124,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   },
 
   importLink: async (url) => {
-    const rec = await attempt("Couldn't import the link", () => api.importLink(url));
+    const rec = await attempt("Couldn't import the link", () => api.importUrl(url));
     if (!rec) return null;
     get().insertIfMissing(rec);
     toast.success("Downloading the recording…", "It will be transcribed when the download finishes.", {
