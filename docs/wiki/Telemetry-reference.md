@@ -254,7 +254,9 @@ including nested ones (the UI's console breadcrumbs keep their arguments in an a
 Not every event goes through `before_send`. `tauri-plugin-sentry` forwards UI events that
 Sentry's Rust types can't parse as raw bytes: those whose stack trace points into the app's own
 scripts, in builds with uploaded source maps. So the client sends through `ScrubbingTransport`, a
-wrapper around Sentry's own transport. It sends nothing while crash reports are off. In raw
+wrapper around Sentry's own transport. It sends nothing while crash reports are off. In Sentry's
+crash-reporter process, a second copy of the app that uploads native crashes, it reads the switch
+from `settings.json` again before each send, since that process doesn't see the switch change. In raw
 envelopes, it applies the same scrubbing to each event as JSON and leaves stack frames and
 `debug_meta` alone, so source maps still work. It drops an envelope it can't parse.
 
@@ -263,9 +265,9 @@ envelopes, it applies the same scrubbing to each event as JSON and leaves stack 
 | Pattern | Replaced with |
 |---|---|
 | Windows paths: drive letters (`C:\Users\…`, `D:/…`), network shares (`\\server\share\…`) and `\\?\…` | `<path>` |
-| Any absolute Unix path with a folder in it (`/home/…`, `/Volumes/…`, `/data/…`), `~/…` and `file://…` | `<path>` |
+| Any absolute Unix path with a folder in it (`/home/…`, `/Volumes/…`, `/data/…`), `~/folder/…` and `file://…` | `<path>` |
 | The path in the app's own file URLs (`asset://localhost/…`, `http://asset.localhost/…`, `http://127.0.0.1:<port>/…`) | `asset://localhost/<path>` etc. |
-| A quoted file name without its folder (`"Notes.pdf"`) | `"<file>"` |
+| A double-quoted file name with an extension of 2 to 5 characters, without its folder (`"Notes.pdf"`) | `"<file>"` |
 | `session=…`, `token=…`, `key=…` in URLs (case-insensitive) | `session=<redacted>` etc. |
 | Strings that look like API keys (`sk-…`, `phc-…`, 8+ characters) | `<redacted>` |
 
@@ -293,8 +295,9 @@ What can still get through:
   extension;
 - part of a quoted name that contains a quote followed by punctuation, or of a name with a line
   break;
-- a file directly in the root folder (`/file.mp3`), and a file name that is neither quoted nor part
-  of a path;
+- a file directly in the root folder (`/file.mp3`) or in `~`, and a file name that is neither part of
+  a path nor double-quoted with an extension. Messages that name a file without its folder quote it
+  (`"{name}" is too large…`);
 - minidumps of native crashes, which are a snapshot of the process's memory.
 
 The tests next to `scrub` cover each of these rules, with names in Persian and other scripts. CI

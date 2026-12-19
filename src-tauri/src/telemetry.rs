@@ -536,8 +536,16 @@ pub fn set_crash_reports(on: bool) {
 /// Read the opt-outs straight from settings.json: Sentry must start before Tauri (and runs
 /// again inside its crash-reporter process), when Tauri's path helpers aren't available.
 pub fn early_settings(identifier: &str) -> (bool, bool) {
-    let path = dirs::data_dir().map(|d| d.join(identifier).join("settings.json"));
-    let v: Value = path
+    switches(settings_path(identifier).as_deref())
+}
+
+fn settings_path(identifier: &str) -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join(identifier).join("settings.json"))
+}
+
+/// (statistics, crash reports) as settings.json has them; both on when it's missing.
+fn switches(settings: Option<&Path>) -> (bool, bool) {
+    let v: Value = settings
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or(Value::Null);
@@ -685,16 +693,32 @@ fn scrub_raw_envelope(raw: &[u8]) -> Option<Vec<u8>> {
 /// tauri-plugin-sentry forwards UI events that Sentry's types can't parse (those with source-map
 /// `debug_meta`) as raw bytes. Here those are scrubbed too, and nothing is sent at all while
 /// crash reports are off.
-struct ScrubbingTransport(Arc<dyn sentry::Transport>);
+struct ScrubbingTransport {
+    inner: Arc<dyn sentry::Transport>,
+    /// In Sentry's crash-reporter process: its settings.json. That process is a second copy of
+    /// the app, started while crash reports were on; turning them off in Settings changes only
+    /// the app's own switch, so the reporter reads the file again before it sends.
+    reporter_settings: Option<PathBuf>,
+}
+
+impl ScrubbingTransport {
+    fn reports_on(&self) -> bool {
+        CRASH_REPORTS.load(Ordering::Relaxed)
+            && self
+                .reporter_settings
+                .as_deref()
+                .is_none_or(|p| switches(Some(p)).1)
+    }
+}
 
 impl sentry::Transport for ScrubbingTransport {
     fn send_envelope(&self, envelope: sentry::Envelope) {
-        if !CRASH_REPORTS.load(Ordering::Relaxed) {
+        if !self.reports_on() {
             return;
         }
         // parsed envelopes are events that went through `scrub_event`, sessions or minidumps
         if envelope.items().next().is_some() {
-            return self.0.send_envelope(envelope);
+            return self.inner.send_envelope(envelope);
         }
         let mut raw = Vec::new();
         let scrubbed = envelope
@@ -703,21 +727,23 @@ impl sentry::Transport for ScrubbingTransport {
             .and_then(|()| scrub_raw_envelope(&raw))
             .and_then(|b| sentry::Envelope::from_bytes_raw(b).ok());
         match scrubbed {
-            Some(e) => self.0.send_envelope(e),
+            Some(e) => self.inner.send_envelope(e),
             None => log::warn!("dropped a crash report that couldn't be scrubbed"),
         }
     }
 
     fn flush(&self, timeout: Duration) -> bool {
-        self.0.flush(timeout)
+        self.inner.flush(timeout)
     }
 
     fn shutdown(&self, timeout: Duration) -> bool {
-        self.0.shutdown(timeout)
+        self.inner.shutdown(timeout)
     }
 }
 
-struct ScrubbingTransportFactory;
+struct ScrubbingTransportFactory {
+    identifier: &'static str,
+}
 
 impl sentry::TransportFactory for ScrubbingTransportFactory {
     fn create_transport_with_options(
@@ -726,13 +752,19 @@ impl sentry::TransportFactory for ScrubbingTransportFactory {
     ) -> Arc<dyn sentry::Transport> {
         let inner =
             sentry::transports::DefaultTransportFactory.create_transport_with_options(options);
-        Arc::new(ScrubbingTransport(inner))
+        // the variable sentry-minidump sets for its crash-reporter process
+        let reporter = std::env::var_os("_SENTRY_CRASH_REPORTER_SERVER").is_some();
+        Arc::new(ScrubbingTransport {
+            inner,
+            reporter_settings: settings_path(self.identifier).filter(|_| reporter),
+        })
     }
 }
 
 /// Initialise Sentry if a DSN was compiled in and crash reports are enabled. Must run before
 /// the Tauri builder. Returns the guard (keep it alive) and the plugin to register.
 pub fn init_sentry(
+    identifier: &'static str,
     crash_reports: bool,
 ) -> Option<(sentry::ClientInitGuard, tauri_plugin_sentry::Sentry)> {
     let dsn = SENTRY_DSN.filter(|d| !d.trim().is_empty())?;
@@ -748,7 +780,7 @@ pub fn init_sentry(
         .maybe_release(sentry::release_name!())
         .environment(CHANNEL)
         .auto_session_tracking(true)
-        .transport(ScrubbingTransportFactory)
+        .transport(ScrubbingTransportFactory { identifier })
         .before_send(scrub_event)
         .before_breadcrumb(|mut b| {
             scrub_breadcrumb(&mut b);
@@ -954,7 +986,15 @@ mod tests {
                 "OpenRouter error 500: failed to fetch \"https://example.com/model.bin\"",
                 "OpenRouter error 500: failed to fetch \"https://example.com/model.bin\"",
             ),
-            // a name without its folder (a chat attachment)
+            // names without their folder (chat attachments, a model file the user picked)
+            (
+                "\"My whisper model.bin\" isn't ggml-small.bin (wrong size); select the file from the link below",
+                "\"<file>\" isn't ggml-small.bin (wrong size); select the file from the link below",
+            ),
+            (
+                "can't read \"Therapy notes.pdf\": No such file or directory (os error 2)",
+                "can't read \"<file>\": No such file or directory (os error 2)",
+            ),
             (
                 "the attached file \"Therapy notes.pdf\" is missing (No such file or directory (os error 2))",
                 "the attached file \"<file>\" is missing (No such file or directory (os error 2))",
@@ -968,13 +1008,21 @@ mod tests {
             "error sending request for url (https://openrouter.ai/api/v1/chat/completions): connection reset",
             "GET https://example.com/home/page/file.html?a=1: 404",
             "unsupported type image/png; use and/or audio/mp4 at 3/4",
-            "couldn't download the recording (add /output/download.zip?download=zip to the recording link) and import that file: the server answered 403 Forbidden",
             "tauri://localhost/index.html",
             "cancelled",
         ] {
             assert_eq!(scrub(s), s);
         }
         check(&[
+            // the real hint from wwta-core's adobe_connect.rs: its path-like link part stays
+            (
+                "couldn't download the recording. If it needs a login, open it in your browser and copy the \
+                 link including \"?session=…\", or download the ZIP yourself (add /output/download.zip?download=zip \
+                 to the recording link) and import that file: the server answered 403 Forbidden (text/plain)",
+                "couldn't download the recording. If it needs a login, open it in your browser and copy the \
+                 link including \"?session=<redacted>\", or download the ZIP yourself (add /output/download.zip?download=zip \
+                 to the recording link) and import that file: the server answered 403 Forbidden (text/plain)",
+            ),
             (
                 "opening /home/ali/a b.zip https://vc.example.ir/p1/?session=abc&x=1 failed",
                 "opening <path> https://vc.example.ir/p1/?session=<redacted>&x=1 failed",
@@ -1041,7 +1089,8 @@ mod tests {
                                          "debug_id": "c0a8f0c0-0000-4000-8000-000000000000" }] },
         })
         .to_string();
-        let attachment = "C:\\Users\\Ali\\x";
+        // binary data can contain line breaks; its length says where it ends
+        let attachment = "C:\\Users\n\\Ali";
         format!(
             "{{\"event_id\":\"c0a8f0c000004000800000000000000a\"}}\n{{\"type\":\"event\"}}\n{event}\n\
              {{\"type\":\"attachment\",\"length\":{}}}\n{attachment}\n",
@@ -1085,12 +1134,16 @@ mod tests {
             "/assets/index-x.js"
         );
         // other items pass unchanged, with their length
-        assert_eq!(
-            lines[3],
-            format!(r#"{{"length":{},"type":"attachment"}}"#, lines[4].len())
+        let attachment = "C:\\Users\n\\Ali";
+        let tail = format!(
+            "{{\"length\":{},\"type\":\"attachment\"}}\n{attachment}\n",
+            attachment.len()
         );
-        assert_eq!(lines[4], "C:\\Users\\Ali\\x");
+        assert!(out.ends_with(&tail), "{out}");
         assert!(scrub_raw_envelope(b"not an envelope").is_none());
+        // the webview's SDK ends the last item without a line break
+        let js = scrub_raw_envelope(raw.strip_suffix(b"\n").unwrap()).unwrap();
+        assert_eq!(js, out.as_bytes());
     }
 
     #[test]
@@ -1105,23 +1158,51 @@ mod tests {
             }
         }
         let sent = Arc::new(Sent::default());
-        let transport = ScrubbingTransport(sent.clone());
+        let dir = std::env::temp_dir().join(format!("wwta-telemetry-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = dir.join("settings.json");
+        let app = ScrubbingTransport {
+            inner: sent.clone(),
+            reporter_settings: None,
+        };
+        let reporter = ScrubbingTransport {
+            inner: sent.clone(),
+            reporter_settings: Some(settings.clone()),
+        };
         let raw = || sentry::Envelope::from_bytes_raw(ui_envelope()).unwrap();
+        // a parsed envelope, like a session update or a minidump
+        let parsed = || {
+            let mut e = sentry::Envelope::new();
+            e.add_item(sentry::protocol::Attachment {
+                buffer: b"dump".to_vec(),
+                filename: "minidump.dmp".into(),
+                ..Default::default()
+            });
+            e
+        };
+        let send = |t: &ScrubbingTransport, e| sentry::Transport::send_envelope(t, e);
         // the only test that changes this switch
         set_crash_reports(true);
-        sentry::Transport::send_envelope(&transport, raw());
-        sentry::Transport::send_envelope(
-            &transport,
+        send(&app, raw());
+        send(&app, parsed());
+        send(
+            &app,
             sentry::Envelope::from_bytes_raw(b"not an envelope".to_vec()).unwrap(),
         );
+        send(&reporter, parsed()); // no settings.json yet: on by default
+        std::fs::write(&settings, r#"{"crashReportsEnabled":false}"#).unwrap();
+        send(&reporter, parsed());
         set_crash_reports(false);
-        sentry::Transport::send_envelope(&transport, raw());
+        send(&app, raw());
+        send(&app, parsed());
+        std::fs::remove_dir_all(&dir).unwrap();
         let sent = sent.0.lock().unwrap();
-        assert_eq!(sent.len(), 1);
+        assert_eq!(sent.len(), 3);
         let text = String::from_utf8_lossy(&sent[0]);
         assert!(
             !text.contains("My Recording") && !text.contains("جلسه") && !text.contains("Ali's")
         );
+        assert!(sent[1].ends_with(b"dump\n") && sent[2].ends_with(b"dump\n"));
     }
 
     #[test]
