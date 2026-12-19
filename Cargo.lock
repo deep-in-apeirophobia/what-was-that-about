@@ -2922,6 +2922,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpeg-encoder"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3807,6 +3813,12 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "oxideav-opus"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49f47a4fd5c623371914484eea0dae34dd88c188721a42aea17f1cb201d66d1d"
 
 [[package]]
 name = "oxideav-speex"
@@ -7502,11 +7514,14 @@ dependencies = [
  "futures-util",
  "half",
  "hound",
+ "jpeg-encoder",
  "krilla",
  "log",
  "memmap2",
  "nellymoser-rs",
+ "oxideav-opus",
  "oxideav-speex",
+ "png",
  "quick-xml",
  "regex",
  "reqwest",

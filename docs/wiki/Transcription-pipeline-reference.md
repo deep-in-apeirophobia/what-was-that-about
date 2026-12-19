@@ -59,7 +59,7 @@ The entry point is `audio::decode_to_16k_mono` in
 | A folder that looks like an extracted Adobe Connect recording | `adobe_connect::decode_dir` |
 | `.zip` that looks like an Adobe Connect source archive | `adobe_connect::decode_zip` |
 | `.flv` / `.f4a` | `flv::decode_file` (own FLV demuxer) |
-| Anything else (mp3, m4a/aac, wav, flac, ogg, opus, webm, mp4, mkv…) | Symphonia |
+| Anything else (mp3, m4a/aac, wav, flac, ogg, opus, webm, mp4, mkv…) | Symphonia; Opus packets go to `opus::OpusStream` |
 
 Adobe Connect and FLV have [their own page](Adobe-Connect-reference.md). A `.zip` or folder that is not a
 Connect recording is rejected.
@@ -77,6 +77,43 @@ packet by packet:
   one starts.
 - Packets that fail to decode are skipped. A demux or decoder error after some audio was
   already decoded ends the stream instead of failing it.
+
+### The Opus path
+
+Symphonia 0.6 demuxes Opus (Ogg, Matroska/WebM and MP4) but has no Opus codec. When the
+selected track's codec is `CODEC_ID_OPUS`, `audio::open` builds an
+[`opus::OpusStream`](../../crates/wwta-core/src/opus.rs) instead of a Symphonia decoder, so
+every caller of `decode_to_16k_mono` and `decode_bytes_to_16k_mono` gets it (file and link
+imports, BigBlueButton, voice attachments, `wwta decode`). Each packet is decoded by
+[`oxideav-opus`](https://crates.io/crates/oxideav-opus) at 48 kHz, mixed to mono and pushed
+through the same streaming `Resampler`, so memory doesn't grow with the 48 kHz stream.
+
+- **Header.** The codec-private `OpusHead` (Symphonia's `extra_data`) gives the channel count,
+  the pre-skip, the output gain and the channel mapping. Family 0 (mono, stereo) uses
+  `OpusDecoder` with a fixed channel count; other families (5.1 and up) use
+  `MultistreamDecoder`. MP4 stores the header as a big-endian `dOps` box. Without a header,
+  family 0 with the track's channel count is assumed.
+- **Pre-skip.** The first `pre_skip` decoded samples are dropped. Where each packet lands depends
+  on the container: Ogg timestamps are granule positions, which count the pre-skip; MP4 times
+  start at the first decoded sample; Symphonia's Matroska reader has already subtracted
+  `CodecDelay`, rounded down to whole milliseconds, and the remainder (0.5 ms for the usual
+  312-sample pre-skip) is added back.
+- **Timeline.** A packet whose timestamp is more than 5 ms after the end of the previous one
+  opens a gap that is filled with silence, the way ffmpeg's `aresample=async` fills it (the
+  decoder's packet-loss concealment is not used). A late first packet (audio that starts after
+  the webcam video) is placed at its time too. A jump of more than an hour is treated as a
+  broken timestamp and ignored, and so is a timestamp earlier than expected: the packet goes
+  right after the previous one.
+- **End.** Ogg's end trim (`trim_end`) and Matroska's shortened last `BlockDuration` drop the
+  encoder's padding. Symphonia doesn't expose `DiscardPadding`, so a WebM can end up to 1 ms
+  long.
+- **Damaged packets** (decode errors, or a panic, which is caught) become silence of the length
+  the packet's TOC byte gives, and the decoder is recreated.
+
+The fixtures in [`crates/wwta-core/testdata/opus`](../../crates/wwta-core/testdata/opus) (made
+by its `make.sh`) are compared with libopus's own decode through ffmpeg: 45 dB SNR or better, at
+lag 0, length within 2 ms. `cargo test -p wwta-core opus -- --ignored` runs more cases (8 to
+48 kHz sources, SILK, hybrid, CELT, 5 ms and 120 ms frames) against ffmpeg on PATH.
 
 Errors come back as `DecodeError`:
 
@@ -102,8 +139,9 @@ The app runs at most two of these import decodes at once (`decode_slots: Slots::
 
 ### Fallback: decoding in the web view
 
-Some formats cannot be read by Symphonia, but the web view's own media stack can play them. For
-these files the recording gets status `needsDecode`. The UI then decodes the file with Web
+Some formats cannot be read by Symphonia, but the web view's own media stack can play them
+(WMA, AMR, 3GP and the like). For these files the recording gets
+status `needsDecode`. The UI then decodes the file with Web
 Audio and sends mono float32 PCM back through the `submit_decoded_audio` command. The samples
 travel as a raw little-endian request body, with the headers `x-recording-id` and
 `x-sample-rate` (see `submitDecodedAudio` in [`api.ts`](../../src/lib/api.ts)). The command

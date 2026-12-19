@@ -106,9 +106,17 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
 
 ## Features
 
-- Import audio or video by drag and drop (mp3, m4a/aac, wav, flac, ogg/vorbis, opus, webm, mp4,
-  mkv, flv…), or Adobe Connect recordings (see below). Formats the native decoder can't read
-  are decoded through the web view as a fallback.
+- Import audio or video by drag and drop (mp3, m4a/aac, wav, flac, ogg (Vorbis or Opus), opus,
+  webm, mp4, mkv, flv…), or from a link: a media file, an Adobe Connect or a BigBlueButton
+  recording. A whole Moodle course's recordings can be imported at once (see below).
+  Everything here, Opus included, is decoded natively and streamed, so long lectures don't need
+  much memory. Rarer formats the native decoder can't read (wma, amr, 3gp) are decoded through
+  the web view.
+- Recordings behind a login: **Sign in to a site…** opens a small browser window. Sign in to
+  your portal, open the lecture's page, and the window lists the recordings on it (videos,
+  audio, media links, Adobe Connect and BigBlueButton links) for import with that window's
+  cookies. The sites get no access to the app
+  ([details](docs/wiki/Importing-recordings.md#from-a-site-that-needs-a-login)).
 - Local transcription with sentence-level segments and word timings (Silero VAD + DTW alignment
   for Whisper), Persian digits for spoken numbers, Chinese and Japanese transcripts without
   stray spaces, editable segments.
@@ -126,18 +134,47 @@ ready-made whisper.cpp `ggml-*.bin`. Downloads resume after interruptions.
 - Speakers: a small on-device speaker model labels who spoke when. Rename, merge or split
   speakers, show or play only one of them, and let the app recognize a remembered voice in
   other recordings ([details](docs/wiki/Speakers.md)).
-- Slides: find the slides shown in a video (or an Adobe Connect screen share) with ffmpeg,
-  each with every time it was on screen, and export them as a PDF, images or Markdown with
-  what was said next to each one ([details](docs/wiki/Slides.md)).
+- Slides: find the slides shown in a video (or an Adobe Connect or BigBlueButton screen share)
+  with ffmpeg, each with every time it was on screen, or take a BigBlueButton recording's own
+  slides with their times. Export them as a PDF, images or Markdown with what was said next to
+  each one ([details](docs/wiki/Slides.md)).
 - Export as PDF, Word, Markdown, plain text, CSV, JSON or SRT/WebVTT subtitles, with a live
   preview. Choose whether timestamps, speaker names, the AI summary, your notes and slides go in.
   PDFs embed the Vazirmatn font (OFL, `assets/fonts/`), so Persian text prints correctly.
 
+### Importing from a link
+
+**Import from link…** in the sidebar takes three kinds of link:
+
+- **A media file:** a direct link to an mp3, mp4, webm or other file the app reads.
+- **A BigBlueButton recording:** see below.
+- **An Adobe Connect recording:** see below.
+
+### BigBlueButton recordings
+
+Paste the address of the recording's playback page
+(`https://<server>/playback/presentation/2.3/<record id>`; older `2.0/playback.html?meetingId=…`
+links work too), a link to one of its files (`https://<server>/presentation/<record id>/…`), or the
+play link of a recording in a Moodle BigBlueButton activity (`…/mod/bigbluebuttonbn/bbb_view.php?…&href=…`).
+The app reads `metadata.xml` for the meeting name, which becomes the title, and downloads the
+meeting audio: `video/webcams.webm`, else `video/webcams.mp4`, else `audio/audio.webm`, `.ogg` or
+`.opus` for old recordings. Only BBB's "presentation" playback format is supported.
+
+The slides come with it: the app reads `shapes.svg`, which says which slide image was shown when,
+downloads each image once and lists it with every time it was on screen, without running slide
+detection. If the meeting had a screen share (`deskshare/deskshare.webm`), it is downloaded too,
+and **Find slides** in the Slides tab scans it.
+
+Servers with BBB's "protected recordings" turned on answer a pasted link with a login page or an
+error; the app says so and stops. See the
+[BigBlueButton reference](docs/wiki/BigBlueButton-reference.md) for the details.
+
 ### Adobe Connect recordings
 
-Three ways to bring in a Connect meeting:
+Four ways to bring in a Connect meeting. The easiest: open the recording in **Sign in to a
+site…** and choose **Import**. The others:
 
-1. **Link:** click **Adobe Connect link…** and paste the recording's address. If the recording
+1. **Link:** click **Import from link…** and paste the recording's address. If the recording
    requires a login, open it in your browser first and copy the address from there (it then
    contains `?session=…`); the app downloads the source archive with that session.
 2. **Source archive:** add `/output/download.zip?download=zip` to the recording link, download
@@ -148,6 +185,21 @@ The archive holds one Flash video (FLV) file per stream; the app reads `mainstre
 when each speaker's stream started, decodes the voice streams (Speex, Nellymoser, AAC, MP3)
 and mixes them onto one timeline, so transcript timestamps follow the meeting. Screen-share
 video isn't used for the transcript, but it can be scanned for slides.
+
+### Moodle courses
+
+**Import → Moodle course…** signs in to a Moodle site the way the Moodle app does (address, then
+username and password), lists a course's recordings by section and imports the ones you pick:
+audio and video files in files, folders and pages, links to media files, Adobe Connect
+recordings, and BigBlueButton recordings (these import once BigBlueButton links are supported).
+YouTube and Aparat links are listed but not imported. Recordings already in the library are
+marked, so the next visit offers only new lectures.
+
+The app stores the site's sign-in token in `moodle-sites.json` (readable only by you on Linux and
+macOS), never the password. Sites that sign in through single sign-on aren't supported yet.
+BigBlueButton and Adobe Connect recordings need a short web session from Moodle, which requires
+https, a non-administrator account, and at most one session per 6 minutes
+([details](docs/wiki/Moodle-reference.md)).
 
 ### AI features (optional, OpenRouter)
 
@@ -228,7 +280,7 @@ are on by default and can be turned off in **Settings → Privacy** (or on the f
   model would run on the computer (only after the statistics notice was shown in an earlier
   session, or after you set the switch in Settings yourself).
 - **Never sent:** audio, transcripts, notes, task text, chat, attachments, generated docs, recording titles,
-  file names or paths, search text, or API keys. Crash reports are scrubbed of paths and tokens.
+  file names or paths, search text, API keys, or Moodle site addresses, course names and tokens. Crash reports are scrubbed of paths and tokens.
 - Events queue on disk while offline and are sent later; turning statistics off deletes the queue.
 - Builds without `POSTHOG_KEY` / `SENTRY_DSN` (e.g. your own, see `.env.example`) contain no
   telemetry at all.

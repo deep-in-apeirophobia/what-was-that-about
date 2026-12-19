@@ -39,6 +39,10 @@ export default defineConfig({
     target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari15",
     minify: debug ? false : "oxc",
     sourcemap: debug ? true : uploadSourceMaps ? "hidden" : false,
+    rollupOptions: {
+      // The sign-in window's toolbar and the static page its site view starts on.
+      input: { main: "index.html", browser: "browser.html", "browser-start": "browser-start.html" },
+    },
   },
   test: {
     environment: "jsdom",

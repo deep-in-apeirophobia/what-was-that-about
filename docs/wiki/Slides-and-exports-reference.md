@@ -63,11 +63,13 @@ own time to get the recording's time):
 |---|---|---|
 | Normal video file | The file itself, offset 0 | `video` |
 | Adobe Connect ZIP or folder | Each screen-share stream (`adobe_connect::screen_shares`), extracted to a scratch folder when inside a ZIP | `connect-screenshare` |
+| BigBlueButton recording with a screen share | `library/<id>/deskshare.<ext>`, downloaded with the recording, offset 0 | `bbb-deskshare` |
 
 A Connect recording with no screen share fails with a clear message (documents shared in a Share
 pod are not part of the downloaded archive). The Tauri side (`video_file` in
-[`src-tauri/src/slides.rs`](../../src-tauri/src/slides.rs)) prefers the library's copy of the
-file and falls back to the original source path; audio the app decoded itself (file names
+[`src-tauri/src/slides.rs`](../../src-tauri/src/slides.rs)) uses a BigBlueButton screen share
+when the recording has one (`bbb::deskshare_file`; the webcam video has no slides), else prefers
+the library's copy of the file and falls back to the original source path; audio the app decoded itself (file names
 starting with `pcm16k`) is never used as video. Each preview, scan and capture gets its own
 scratch folder (`Scratch`), deleted when it is no longer needed.
 
@@ -254,8 +256,9 @@ erDiagram
     }
 ```
 
-- `slides.origin` is `detected` (found by a scan) or `manual` (captured by the user with
-  `add_slide_at`). `hidden` slides stay in the list but are left out of transcript exports.
+- `slides.origin` is `detected` (found by a scan), `manual` (captured by the user with
+  `add_slide_at`) or `imported` (came with the recording: BigBlueButton's own slide list, see
+  [BigBlueButton](BigBlueButton-reference.md#slides)). `hidden` slides stay in the list but are left out of transcript exports.
 - `slides.idx` is the order of first appearance. `renumber` recomputes it after every change.
 - `slide_scans` remembers how the last scan ran: the crop (as JSON), the source kind and how many
   frames were sampled. A new scan replaces this row.
@@ -263,10 +266,13 @@ erDiagram
 
 Important rules in `store.rs`:
 
-- **A rescan keeps manual slides.** `replace_detected_slides` runs in one transaction: delete the
-  detected slides, insert the new ones, stretch manual slides' appearances back to the end of the
+- **A rescan keeps manual and imported slides.** `replace_detected_slides` runs in one
+  transaction: delete the detected slides, insert the new ones, stretch manual slides' appearances back to the end of the
   recording, then cut everything at the next start. It returns the image paths that are no longer
   used, and the caller deletes those files.
+- **Imported slides are replaced on their own.** `replace_imported_slides` deletes the
+  recording's `imported` slides, inserts the new ones and applies the next two rules. It writes no
+  `slide_scans` row.
 - **One slide on screen at a time.** `end_at_next_start` ends every appearance no later than the
   next appearance in the same recording starts, so nothing said is counted under two slides.
 - **A manual slide takes over until the next slide.** `add_slide_at` grabs the frame at the
