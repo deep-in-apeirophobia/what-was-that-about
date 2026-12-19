@@ -276,7 +276,7 @@ pub async fn send_hardware_profile(app: AppHandle) -> CmdResult<()> {
 
 // ------------------------------------------------------------------ models
 
-fn model_infos(state: &AppState) -> Vec<ModelInfo> {
+pub(crate) fn model_infos(state: &AppState) -> Vec<ModelInfo> {
     let overrides = state.model_status.lock().unwrap().clone();
     models::all_models()
         .iter()
@@ -1079,7 +1079,7 @@ pub async fn prepare_playback_wav(app: AppHandle, id: String) -> CmdResult<Strin
 }
 
 /// One recording's data for an export.
-struct ExportData {
+pub(crate) struct ExportData {
     rec: Recording,
     segs: Vec<Segment>,
     analysis: Option<Analysis>,
@@ -1089,7 +1089,7 @@ struct ExportData {
 }
 
 impl ExportData {
-    fn load(state: &AppState, id: &str) -> CmdResult<Self> {
+    pub(crate) fn load(state: &AppState, id: &str) -> CmdResult<Self> {
         let db = state.db.lock().unwrap();
         Ok(Self {
             rec: db.recording(id).map_err(anyhow_err)?,
@@ -1102,7 +1102,7 @@ impl ExportData {
     }
 
     /// The export source, with only the first `limit` segments.
-    fn source(&self, limit: usize) -> export::Source<'_> {
+    pub(crate) fn source(&self, limit: usize) -> export::Source<'_> {
         export::Source {
             title: &self.rec.title,
             duration_sec: self.rec.duration_sec,
