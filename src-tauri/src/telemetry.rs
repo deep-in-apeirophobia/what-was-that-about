@@ -48,6 +48,8 @@ pub fn app_version(build: Option<u64>) -> String {
 /// isn't clear, too much is removed rather than too little.
 pub fn scrub(s: &str) -> String {
     static FILE: OnceLock<regex::Regex> = OnceLock::new();
+    static CURLY: OnceLock<regex::Regex> = OnceLock::new();
+    let curly = CURLY.get_or_init(|| regex::Regex::new("“([^”\n]*)”").unwrap());
     static RES: OnceLock<Vec<(regex::Regex, &'static str)>> = OnceLock::new();
     // a quoted name without its folder: the attached file "Notes.pdf" is missing
     let file = FILE.get_or_init(|| {
@@ -73,6 +75,14 @@ pub fn scrub(s: &str) -> String {
                 true => c[0].to_string(),
                 false => format!("\"<file>{}\"", &c[2]),
             }
+        })
+        .into_owned();
+    // The app's own messages put names and user text in curly quotes (a file name, a recording's
+    // title, a search), so whatever they enclose goes.
+    out = curly
+        .replace_all(&out, |c: &regex::Captures| match &c[1] {
+            "<path>" | "…" => c[0].to_string(),
+            _ => "“…”".to_string(),
         })
         .into_owned();
     for (re, rep) in res {
@@ -132,7 +142,7 @@ fn next_path(s: &str, from: usize, separate: bool) -> Option<(usize, usize, Foun
             # where people's files usually are, whatever comes before
             | (?P<usual> /(?:home|Users|root|tmp|var|mnt|media|run|Volumes)/ )
             # any other absolute path with a folder in it
-            | (?P<other> ~?/{1,2}[^/\n:"<>]+/ )
+            | (?P<other> ~?/{1,2}[^/\n"<>]+/ )
             "#,
         )
         .unwrap()
@@ -241,9 +251,8 @@ fn looks_like_name(s: &str) -> bool {
     if s.contains("(os error ") {
         return false;
     }
-    // an extension as long as the "<file>" rule allows
-    let has_ext = ext.captures(s).is_some_and(|c| c[1].len() <= 10);
-    s.replace("I/O", "").contains(['/', '\\']) || has_ext
+    // any extension: taking a reason for a name only removes more
+    s.replace("I/O", "").contains(['/', '\\']) || ext.is_match(s)
 }
 
 /// URLs stay readable, except the app's own file URLs, which hold a local path or file name.
@@ -938,6 +947,14 @@ mod tests {
                 "the video file is missing: <path>",
             ),
             (
+                "missing: /home/ali/Lecture: Karimi.verylongext",
+                "missing: <path>",
+            ),
+            (
+                "opening /case: private/notes.mp3: Permission denied (os error 13)",
+                "opening <path>: Permission denied (os error 13)",
+            ),
+            (
                 "the database is missing: /home/ali/Lecture 3: Intro.sqlite",
                 "the database is missing: <path>",
             ),
@@ -1032,7 +1049,16 @@ mod tests {
                 "\"My archive.7z\" and \"report.crdownload\" are missing",
                 "\"<file>\" and \"<file>\" are missing",
             ),
-            // names without their folder (chat attachments, a model file the user picked)
+            // the app's own messages quote names in curly quotes, also without an extension
+            (
+                "the attached file “Therapy notes with Dr Karimi about the move and the kids and wh” is missing (No such file or directory (os error 2))",
+                "the attached file “…” is missing (No such file or directory (os error 2))",
+            ),
+            (
+                "“Notes”: attach images (PNG, JPEG, WebP, GIF) or audio files",
+                "“…”: attach images (PNG, JPEG, WebP, GIF) or audio files",
+            ),
+            // names without their folder, in straight quotes
             (
                 "\"My whisper model.bin\" isn't ggml-small.bin (wrong size); select the file from the link below",
                 "\"<file>\" isn't ggml-small.bin (wrong size); select the file from the link below",

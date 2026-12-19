@@ -276,6 +276,7 @@ envelopes, it applies the same scrubbing to each event as JSON and leaves stack 
 | Windows paths: drive letters (`C:\Users\…`, `D:/…`), network shares (`\\server\share\…`) and `\\?\…` | `<path>` |
 | Any absolute Unix path with a folder in it (`/home/…`, `/Volumes/…`, `/data/…`), `~/folder/…` and `file://…` | `<path>` |
 | The path in the app's own file URLs (`asset://localhost/…`, `http://asset.localhost/…`, `http://127.0.0.1:<port>/…`) | `asset://localhost/<path>` etc. |
+| Text in curly quotes, which the app's own messages use for names and user text (`the attached file “Notes”`, a recording's title) | `“…”` |
 | A double-quoted file name with an extension of up to 10 characters, at least one a letter, without its folder (`"Notes.pdf"`) | `"<file>"` |
 | `session=…`, `token=…`, `key=…` in URLs (case-insensitive) | `session=<redacted>` etc. |
 | Strings that look like API keys (`sk-…`, `phc-…`, 8+ characters) | `<redacted>` |
@@ -301,12 +302,12 @@ is lost from the report.
 What can still get through:
 
 - part of a Unix name that contains `: `, when the message ends with the path and the name has no
-  extension, or one longer than 10 characters;
+  extension;
 - part of a quoted name that contains a quote followed by punctuation, or of a name with a line
   break;
 - a file directly in the root folder (`/file.mp3`) or in `~`, and a file name that is neither part of
-  a path nor double-quoted with an extension. Messages that name a file without its folder quote it
-  (`"{name}" is too large…`);
+  a path nor quoted (in curly quotes, or in straight quotes with an extension). Messages that name a
+  file without its folder put it in curly quotes (`“{name}” is too large…`);
 - native crash reports. Their minidump is a snapshot of the process's memory and its list of
   loaded libraries with full paths, so on a per-user Windows install it holds the user name.
 

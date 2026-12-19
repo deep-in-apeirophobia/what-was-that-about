@@ -149,7 +149,7 @@ pub async fn from_path(app: &AppHandle, path: &str) -> Result<AttachmentUpload> 
         .unwrap_or_default();
     let ext = ext_of(p);
     let size = std::fs::metadata(p)
-        .map_err(|e| anyhow!("can't read \"{name}\": {e}"))?
+        .map_err(|e| anyhow!("can't read “{name}”: {e}"))?
         .len();
     let convert = |kind: &str| {
         let _ = app.asset_protocol_scope().allow_file(p);
@@ -174,9 +174,7 @@ pub async fn from_path(app: &AppHandle, path: &str) -> Result<AttachmentUpload> 
     }
     if AUDIO_EXTS.contains(&ext.as_str()) {
         if size > MAX_AUDIO_FILE_BYTES {
-            bail!(
-                "\"{name}\" is too large for a voice message; import it into the library instead"
-            );
+            bail!("“{name}” is too large for a voice message; import it into the library instead");
         }
         let owned = p.to_path_buf();
         let decoded = tokio::task::spawn_blocking(move || {
@@ -195,7 +193,7 @@ pub async fn from_path(app: &AppHandle, path: &str) -> Result<AttachmentUpload> 
             Err(DecodeError::Other(e)) => Err(e),
         };
     }
-    bail!("\"{name}\": attach images (PNG, JPEG, WebP, GIF) or audio files")
+    bail!("“{name}”: attach images (PNG, JPEG, WebP, GIF) or audio files")
 }
 
 /// Undo a percent-encoded header value (the webview sends file names URI-encoded).
