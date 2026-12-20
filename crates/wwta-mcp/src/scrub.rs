@@ -15,8 +15,14 @@ pub fn paths(s: &str) -> String {
         // the last segment of a path: up to its extension (file names may hold spaces),
         // or else up to the next space
         let last_win = r#"(?:[^\\\r\n'"<>|:]*?\.[A-Za-z0-9]{1,5}\b|[^\s'"<>|:\\]*)"#;
-        let last_posix = r#"(?:[^/\r\n'"<>]*?\.[A-Za-z0-9]{1,5}\b|[^\s'"<>/]*)"#;
+        let last_posix = r#"(?:[^/\s'"<>]+(?: [^/\s'"<>]+)*?\.[A-Za-z0-9]{1,5}\b|[^\s'"<>/]*)"#;
         vec![
+            // a link's query can carry a session or a signed-URL credential (first, before
+            // the path rules can take the link's path apart)
+            (
+                Regex::new(r#"(?i)(\b[a-z][a-z0-9+.-]*://[^\s?#'"<>]+)\?[^\s'"<>]*"#).unwrap(),
+                "$1?<redacted>",
+            ),
             // folders may hold spaces ("What Was That About", a user's full name)
             (
                 Regex::new(&format!(r#"(?i)\b[A-Z]:\\(?:[^\\\r\n'"<>|:]*\\)*{last_win}"#))
@@ -31,20 +37,19 @@ pub fn paths(s: &str) -> String {
                 .unwrap(),
                 "<path>",
             ),
+            // a POSIX path starts the text or follows a space, quote, bracket, `=` or `:`,
+            // so a link's own path (after its host) isn't taken for one; a folder name may
+            // hold single spaces, but " to /" between two paths doesn't make one
             (
                 Regex::new(&format!(
-                    r#"(?:/home/|/Users/|/root/|/tmp/|/var/|/mnt/|/media/|/run/|/private/|/Volumes/|/opt/|/srv/)(?:[^/\r\n'"<>]*/)*{last_posix}"#
+                    r#"(^|[\s'"(=:])(?:/home/|/Users/|/root/|/tmp/|/var/|/mnt/|/media/|/run/|/private/|/Volumes/|/opt/|/srv/)(?:[^/\s'"<>]+(?: [^/\s'"<>]+)*/)*{last_posix}"#
                 ))
                 .unwrap(),
-                "<path>",
+                "${1}<path>",
             ),
-            // a link's query can carry a session or a signed-URL credential
+            // no `\b`: `wstoken=`, `sesskey=` and `MoodleSession=` must match too
             (
-                Regex::new(r#"(?i)(https?://[^\s?#'"<>]+)\?[^\s'"<>]*"#).unwrap(),
-                "$1?<redacted>",
-            ),
-            (
-                Regex::new(r#"(?i)\b(session|token|key|signature|sig|checksum|x-amz-[a-z-]+)=[^&\s'"]+"#)
+                Regex::new(r#"(?i)(session|token|key|signature|sig|checksum|x-amz-[a-z-]+)=[^&\s'"]+"#)
                     .unwrap(),
                 "$1=<redacted>",
             ),
@@ -93,6 +98,22 @@ mod tests {
             "HTTP 403 for https://s3.example/v.mp4?<redacted> (forbidden)"
         );
         assert_eq!(paths("bad sig=abcdef here"), "bad sig=<redacted> here");
+        assert_eq!(
+            paths("https://lms.example/media/v.mp4?wstoken=abc failed"),
+            "https://lms.example/media/v.mp4?<redacted> failed"
+        );
+        assert_eq!(
+            paths("cookie MoodleSession=abc123 rejected, wstoken=x1 sesskey=y2"),
+            "cookie MoodleSession=<redacted> rejected, wstoken=<redacted> sesskey=<redacted>"
+        );
+        assert_eq!(
+            paths("failed: /home/sam/x/a.wav and /home/sam/y/b.wav"),
+            "failed: <path> and <path>"
+        );
+        assert_eq!(
+            paths("can't rename /tmp/x.part to /home/sam/a.wav: denied"),
+            "can't rename <path> to <path>: denied"
+        );
         assert_eq!(
             paths(
                 r"can't read C:\Users\Sam Smith\AppData\Local\What Was That About\library\r1\a.wav"
