@@ -626,7 +626,7 @@ fn speech_model_installed(app: &AppHandle) -> bool {
 async fn read_attachment(a: &ChatAttachment) -> Result<Vec<u8>> {
     tokio::fs::read(&a.path)
         .await
-        .map_err(|e| anyhow!("the attached file \"{}\" is missing ({e})", a.name))
+        .map_err(|e| anyhow!("the attached file “{}” is missing ({e})", a.name))
 }
 
 /// Fill in a voice clip's transcript using the local speech model.

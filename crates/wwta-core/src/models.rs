@@ -1210,7 +1210,7 @@ pub fn import_files(
             let len = std::fs::metadata(src)?.len();
             if len != file.size {
                 bail!(
-                    "{} isn't {} (wrong size); select the file from the link below",
+                    "“{}” isn't {} (wrong size); select the file from the link below",
                     file_name_lower(src),
                     file.name
                 );
