@@ -12,10 +12,13 @@ use regex::Regex;
 pub fn paths(s: &str) -> String {
     static RES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     let res = RES.get_or_init(|| {
-        // the last segment of a path: up to its extension (file names may hold spaces),
-        // or else up to the next space
-        let last_win = r#"(?:[^\\\r\n'"<>|:]*?\.[A-Za-z0-9]{1,5}\b|[^\s'"<>|:\\]*)"#;
-        let last_posix = r#"(?:[^/\s'"<>]+(?: [^/\s'"<>]+)*?\.[A-Za-z0-9]{1,5}\b|[^\s'"<>/]*)"#;
+        // The last segment of a path: up to its extension (file names may hold spaces and
+        // apostrophes, "Prof's intro.mp4"), or else words joined by single spaces ("Sam
+        // Smith") up to a `:` or `(`. Apostrophes are part of names (O'Brien) everywhere.
+        let last_win =
+            r#"(?:[^\\\r\n"<>|:]*?\.[A-Za-z0-9]{1,5}\b|[^\s"<>|:(\\]+(?: [^\s"<>|:(\\]+)*|)"#;
+        let last_posix =
+            r#"(?:[^/\s"<>]+(?: [^/\s"<>]+)*?\.[A-Za-z0-9]{1,5}\b|[^\s"<>/:(]+(?: [^\s"<>/:(]+)*|)"#;
         vec![
             // a link's query can carry a session or a signed-URL credential (first, before
             // the path rules can take the link's path apart)
@@ -25,24 +28,25 @@ pub fn paths(s: &str) -> String {
             ),
             // folders may hold spaces ("What Was That About", a user's full name)
             (
-                Regex::new(&format!(r#"(?i)\b[A-Z]:\\(?:[^\\\r\n'"<>|:]*\\)*{last_win}"#))
+                Regex::new(&format!(r#"(?i)\b[A-Z]:\\(?:[^\\\r\n"<>|:]*\\)*{last_win}"#))
                     .unwrap(),
                 "<path>",
             ),
             // \\?\C:\… and network shares \\server\share\…
             (
                 Regex::new(&format!(
-                    r#"\\\\[^\\\s'"<>|]+\\(?:[^\\\r\n'"<>|:]*\\)*{last_win}"#
+                    r#"\\\\[^\\\s"<>|]+\\(?:[^\\\r\n"<>|:]*\\)*{last_win}"#
                 ))
                 .unwrap(),
                 "<path>",
             ),
-            // a POSIX path starts the text or follows a space, quote, bracket, `=` or `:`,
-            // so a link's own path (after its host) isn't taken for one; a folder name may
-            // hold single spaces, but " to /" between two paths doesn't make one
+            // a POSIX path doesn't follow a letter, digit or `.%~-_`, so a link's own path
+            // (after its host) isn't taken for one, while `file:///home/…`, backticks and
+            // brackets are; a folder name may hold single spaces, but " to /" between two
+            // paths doesn't make one
             (
                 Regex::new(&format!(
-                    r#"(^|[\s'"(=:])(?:/home/|/Users/|/root/|/tmp/|/var/|/mnt/|/media/|/run/|/private/|/Volumes/|/opt/|/srv/)(?:[^/\s'"<>]+(?: [^/\s'"<>]+)*/)*{last_posix}"#
+                    r#"(^|[^\w.%~-])(?:/home/|/Users/|/root/|/tmp/|/var/|/mnt/|/media/|/run/|/private/|/Volumes/|/opt/|/srv/)(?:[^/\s"<>]+(?: [^/\s"<>]+)*/)*{last_posix}"#
                 ))
                 .unwrap(),
                 "${1}<path>",
@@ -98,6 +102,42 @@ mod tests {
             "HTTP 403 for https://s3.example/v.mp4?<redacted> (forbidden)"
         );
         assert_eq!(paths("bad sig=abcdef here"), "bad sig=<redacted> here");
+        assert_eq!(
+            paths("file:///home/sam/Lecture.mp4 failed"),
+            "file://<path> failed"
+        );
+        assert_eq!(paths("can't open `/home/sam/a.wav`"), "can't open `<path>`");
+        assert_eq!(paths("can't open [/home/sam/a.wav]"), "can't open [<path>]");
+        assert_eq!(
+            paths(
+                r"can't read C:\Users\Sean O'Brien\AppData\Roaming\com.wwta\library\r1\a.wav: gone"
+            ),
+            "can't read <path>: gone"
+        );
+        assert_eq!(
+            paths(r"can't read C:\Users\Sam\Music\Prof's intro.mp4: gone"),
+            "can't read <path>: gone"
+        );
+        assert_eq!(
+            paths("can't read /Users/Sean O'Brien/Library/x/a.wav: gone"),
+            "can't read <path>: gone"
+        );
+        assert_eq!(
+            paths("can't read /home/sam/library/r1/Prof's intro.mp4: gone"),
+            "can't read <path>: gone"
+        );
+        assert_eq!(
+            paths("no such directory /Users/Sam Smith"),
+            "no such directory <path>"
+        );
+        assert_eq!(
+            paths(r"no such folder C:\Users\Sam Smith"),
+            "no such folder <path>"
+        );
+        assert_eq!(
+            paths("can't open 'C:\\x\\a.wav' now"),
+            "can't open '<path>' now"
+        );
         assert_eq!(
             paths("https://lms.example/media/v.mp4?wstoken=abc failed"),
             "https://lms.example/media/v.mp4?<redacted> failed"
