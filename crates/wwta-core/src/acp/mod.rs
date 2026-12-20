@@ -232,7 +232,7 @@ pub enum SessionEvent {
     /// The agent started a tool call (`tool_call`).
     ToolCall {
         id: String,
-        /// The tool's name when the agent reports one (e.g. `mcp__wwta__search`).
+        /// The tool's name when the agent reports one (e.g. `mcp__wwta_session__search`).
         name: Option<String>,
         title: String,
         /// The tool's input when the agent reports it (`rawInput`).

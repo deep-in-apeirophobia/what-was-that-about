@@ -202,7 +202,8 @@ session, when the agent offers them.
   `wwta_session`, not `wwta`, so it can't be confused with the app's public MCP server a user
   may have configured under that name (Codex skips a client-supplied server whose name it
   already has). In order, with `<tool>` always one of this run's tool names:
-  1. Kind `execute` (a shell command) is refused.
+  1. Kind `execute` (a shell command) is refused, unless the call names our server explicitly
+     (rule 2's `_meta`, or rule 6's exact invocation), which a shell command never does.
   2. An MCP server and tool the agent states in `_meta` (Gemini CLI sends
      `_meta["gemini-cli"].mcp`, and a title built from the input) decide alone: ours only for
      server `wwta_session`.

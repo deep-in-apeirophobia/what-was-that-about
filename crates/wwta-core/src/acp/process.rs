@@ -242,15 +242,16 @@ fn read_login_path(shell: &Path) -> Option<Vec<PathBuf>> {
         let _ = std::thread::Builder::new()
             .name("wwta-login-path".into())
             .spawn(move || {
-                // a PATH is short: past this, stop reading (and holding on to) what comes
+                // A PATH is short: keep only the last 64 KB, and read on to the end (closing
+                // the pipe early would kill a shell whose profile prints a lot first).
                 const MAX: usize = 64 * 1024;
                 let mut buf = [0u8; 4096];
                 while let Ok(n @ 1..) = stdout.read(&mut buf) {
                     let mut out = out.lock().unwrap_or_else(|e| e.into_inner());
-                    let room = MAX.saturating_sub(out.len());
-                    out.extend_from_slice(&buf[..n.min(room)]);
-                    if out.len() >= MAX {
-                        break;
+                    out.extend_from_slice(&buf[..n]);
+                    if out.len() > MAX {
+                        let cut = out.len() - MAX;
+                        out.drain(..cut);
                     }
                 }
                 let _ = done.send(());

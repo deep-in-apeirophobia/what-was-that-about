@@ -546,7 +546,8 @@ pub(crate) fn is_our_tool(
 /// this run's own tools on our bridge (server [`SERVER_NAME`])? Only those are allowed
 /// (once); everything else is rejected. In every rule below `<tool>` must be one of `names`.
 ///
-/// - Kind `execute` (a shell command) is never ours.
+/// - Kind `execute` (a shell command) is refused, unless the call names our server
+///   explicitly (`_meta`, or an exact invocation as below).
 /// - An MCP server and tool the agent states in `_meta` (Gemini CLI) decide alone.
 /// - A raw input that names another MCP server is refused: a tool of the user's own servers
 ///   may be called `search` too.
@@ -560,7 +561,11 @@ pub(crate) fn is_our_tool(
 ///   `{server, tool, arguments}` (as Codex reports MCP calls).
 pub(crate) fn is_our_call(call: &Call<'_>, names: &[String]) -> bool {
     let ours = |n: &str| names.iter().any(|x| x == n);
-    if call.kind.is_some_and(|k| k.eq_ignore_ascii_case("execute")) {
+    // Kind `execute` is refused unless the call names our server explicitly (in `_meta`, or
+    // as an exact `{server, tool, arguments}` invocation): a shell command carries neither,
+    // and an adapter that files MCP calls under `execute` still gets our tools.
+    let explicit = call.mcp.is_some() || call.raw_input.is_some_and(|v| invokes_our_tool(v, names));
+    if !explicit && call.kind.is_some_and(|k| k.eq_ignore_ascii_case("execute")) {
         return false;
     }
     if let Some((server, tool)) = call.mcp {
@@ -711,6 +716,21 @@ mod tests {
             &call(Some("search"), "search", Some("execute"), None),
             &n
         ));
+        // an MCP call filed under `execute` that names our server explicitly does
+        let ours_meta = Some((SERVER_NAME, "search"));
+        assert!(is_our_call(
+            &call(None, "search", Some("execute"), ours_meta),
+            &n
+        ));
+        let raw = json!({ "server": SERVER_NAME, "tool": "search", "arguments": {} });
+        let codex = Call {
+            name: None,
+            title: "Approve?",
+            raw_input: Some(&raw),
+            kind: Some("execute"),
+            mcp: None,
+        };
+        assert!(is_our_call(&codex, &n));
         // Gemini CLI: the title is built from the input, the identity is in _meta
         let ours = Some((SERVER_NAME, "write_draft"));
         assert!(is_our_call(

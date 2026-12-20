@@ -19,7 +19,8 @@
 //! (`"none"`, `"append"` or `"override"`: what sessions accept, default none).
 //!
 //! What the fake does per step: `text`/`thought` send a message or thought chunk; `tool`
-//! reports a tool call named `mcp__wwta__<name>`, asks permission first when `askPermission`,
+//! reports a tool call named `mcp__wwta_session__<name>` (the bridge's
+//! [`super::bridge::SERVER_NAME`]), asks permission first when `askPermission`,
 //! and calls the tool on the session's first MCP server; `foreignPermission` reports an
 //! `execute` tool call and asks permission for it; `sleep` waits (a cancel ends it early);
 //! `crash` closes the connection without answering. Every turn ends with a `usage_update`
