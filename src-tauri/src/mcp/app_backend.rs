@@ -1010,8 +1010,15 @@ impl Backend for AppBackend {
                 .await
                 .map_err(failed)?;
         let mut out: MoodleRecordingsOut = convert(list)?;
+        // notes and notices quote the app's errors, which can hold a link with its credentials
+        out.notices = out
+            .notices
+            .iter()
+            .map(|n| wwta_mcp::scrub::paths(n))
+            .collect();
         let mut ids = self.moodle_ids.lock().unwrap();
         for item in out.sections.iter_mut().flat_map(|s| s.items.iter_mut()) {
+            item.note = wwta_mcp::scrub::opt(item.note.take());
             let opaque = moodle_item_id(site_id, course_id, &item.id);
             ids.insert(opaque.clone(), std::mem::replace(&mut item.id, opaque));
         }
@@ -1063,7 +1070,8 @@ impl Backend for AppBackend {
                 MoodleImportOut {
                     item_id: asked,
                     recording: r.recording.as_ref().map(RecordingOut::from),
-                    error: r.error,
+                    // the app's error can quote the resolved link, with its query
+                    error: wwta_mcp::scrub::opt(r.error),
                 }
             })
             .collect())

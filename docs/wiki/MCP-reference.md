@@ -151,8 +151,10 @@ Rules in the catalogue:
   (the file, or a Markdown export's slide folder) without `overwrite: true`. Exports without a
   path return the content inline.
 - No tool returns `settings.json`, the OpenRouter key, the MCP token or the library's file paths.
-  Recording errors, job messages and failures from the app's commands pass through
-  `wwta_mcp::scrub::paths`, which replaces absolute paths and `token=`/`session=`/`key=` values.
+  Recording errors, job messages, failures from the app's commands, and the Moodle tools' notes,
+  notices and per-item errors pass through `wwta_mcp::scrub::paths`, which replaces absolute
+  paths (Windows, UNC, POSIX) and redacts the query string of every link plus `token=`,
+  `session=`, `key=`, `signature=`, `sig=`, `checksum=` and `x-amz-…=` values.
 - Moodle item ids are opaque (`item-…`): the app's own ids can hold a link's query string. The
   app maps them back on import, listing the course again if it has to.
 - While MCP is off, the stdio entry still lists tools, prompts and templates (so a client's
