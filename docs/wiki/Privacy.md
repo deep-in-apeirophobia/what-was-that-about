@@ -21,7 +21,9 @@ flowchart LR
 | GitHub | 20 seconds after launch, then every 6 hours | A normal download request, nothing about you or your library | **Settings → Update automatically** |
 | PostHog | During use | Anonymous usage counts | **Settings → Share anonymous usage statistics** |
 | Sentry | After a crash or an unexpected error | The error, with file paths and tokens removed. A report of the app crashing outright also has a memory snapshot, which can contain paths, and in rare cases part of an unusual file name can remain ([details](Telemetry-reference.md#scrubbing-keeping-private-data-out)) | **Settings → Send crash reports** |
-| Your Adobe Connect server | You import a recording by link | The link you pasted | Import the ZIP instead |
+| The server in a link you import (Adobe Connect, BigBlueButton or any other) | You import a recording by link | Requests for the recording's files, with the session in the link (Connect's `?session=`) or the cookies of a sign-in, if any | Download the recording yourself and import the file |
+| Sites you open in the sign-in window | You browse there, or import a recording found there | What any browser sends. For an import, the download request carries that site's cookies from the sign-in window | Don't use the sign-in window |
+| Your Moodle site | You connect it, open a course or import from it | Your username and password once, then the sign-in token Moodle gave the app | Remove the site in **Moodle course…** |
 
 Builds you compile yourself send nothing to PostHog or Sentry unless you add keys at build time. They don't update themselves either.
 
@@ -51,4 +53,6 @@ Everything is in one folder:
 | Linux | `~/.local/share/com.whatwasthatabout.desktop` |
 | macOS | `~/Library/Application Support/com.whatwasthatabout.desktop` |
 
-It isn't encrypted, and the OpenRouter key is in `settings.json` as plain text. On Linux and macOS only your user account can read that file. To back up your library, close the app and copy the folder. [How storage works](How-storage-works.md) describes what's inside.
+The sign-in window keeps its cookies apart, in `browser-profile` (on Windows in `%LOCALAPPDATA%\com.whatwasthatabout.desktop`). **Clear sign-ins** deletes them.
+
+It isn't encrypted. The OpenRouter key is in `settings.json` and Moodle sign-in tokens are in `moodle-sites.json`, both as plain text. On Linux and macOS only your user account can read those files. Your Moodle password is not stored. To back up your library, close the app and copy the folder. [How storage works](How-storage-works.md) describes what's inside.

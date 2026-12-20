@@ -71,14 +71,18 @@ pub async fn set_ffmpeg_path(app: AppHandle, path: Option<String>) -> CmdResult<
     slides_tool_status(app.clone()).await
 }
 
-/// The file to read video from: the copy in the library if there is one, else the original.
 /// Audio the app decoded itself (an Adobe Connect mix, a format the player can't read).
 fn is_decoded_audio(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|n| n.to_string_lossy().starts_with("pcm16k"))
 }
 
-fn video_file(rec: &Recording) -> PathBuf {
+/// The file to read video from: a BigBlueButton recording's screen share (its webcam video has
+/// no slides), else the copy in the library if there is one, else the original.
+fn video_file(state: &AppState, rec: &Recording) -> PathBuf {
+    if let Some(share) = wwta_core::bbb::deskshare_file(&state.paths.recording_dir(&rec.id)) {
+        return share;
+    }
     let audio = PathBuf::from(&rec.audio_path);
     if !is_decoded_audio(&audio) && audio.is_file() {
         audio
@@ -101,7 +105,7 @@ pub struct SlidesInfo {
 pub fn get_slides(state: State<'_, AppState>, id: String) -> CmdResult<SlidesInfo> {
     let db = state.db.lock().unwrap();
     let rec = db.recording(&id).map_err(anyhow_err)?;
-    let file = video_file(&rec);
+    let file = video_file(&state, &rec);
     Ok(SlidesInfo {
         scan: db.slide_scan(&id).map_err(anyhow_err)?,
         slides: db.slides(&id).map_err(anyhow_err)?,
@@ -151,7 +155,12 @@ fn sources(
             .join("slides")
             .join(format!("streams-{}", uuid::Uuid::new_v4().simple())),
     );
-    let (v, kind) = slides::video_sources(&video_file(rec), &scratch.0)?;
+    let (v, kind) = slides::video_sources(&video_file(&state, rec), &scratch.0)?;
+    // a BBB screen share runs on the recording's clock from 0, like the audio
+    let kind = match wwta_core::bbb::deskshare_file(&state.paths.recording_dir(&rec.id)) {
+        Some(_) => "bbb-deskshare",
+        None => kind,
+    };
     Ok((v, kind, scratch))
 }
 

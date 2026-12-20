@@ -901,9 +901,30 @@ pub fn http_client() -> Result<reqwest::Client> {
     crate::ensure_crypto_provider();
     Ok(reqwest::Client::builder()
         .user_agent(concat!("what-was-that-about/", env!("CARGO_PKG_VERSION")))
+        .redirect(redirect_policy())
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(60))
         .build()?)
+}
+
+/// Follow up to 10 redirects, like reqwest's default, but never closer to this machine than
+/// where the request started: a link on the internet may not redirect to this computer or
+/// into the local network. Links come from web pages and Moodle course text, and a redirect
+/// must not turn them into requests (with cookies) to local services.
+fn redirect_policy() -> reqwest::redirect::Policy {
+    use crate::page_media::reach;
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        let start = attempt.previous().first().map(reach);
+        match start {
+            Some(start) if reach(attempt.url()) < start => {
+                attempt.error("refusing to follow a redirect to this computer or the local network")
+            }
+            _ => attempt.follow(),
+        }
+    })
 }
 
 pub fn sha256_file(path: &Path, cancel: &AtomicBool) -> Result<String> {
