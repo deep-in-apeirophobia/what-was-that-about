@@ -19,7 +19,7 @@ SDK of its own: it can only ask the backend to record a few allow-listed events.
 | Code | `Analytics` struct in `telemetry.rs` | `init_sentry`, `scrub_event`, `report_error` in `telemetry.rs`, the `sentry` crate and `tauri-plugin-sentry` |
 | Compiled in when | `POSTHOG_KEY` is set at build time (`POSTHOG_HOST` optional, default `https://us.i.posthog.com`) | `SENTRY_DSN` is set at build time |
 | Setting | `Settings.analytics_enabled` (default on) | `Settings.crash_reports_enabled` (default on) |
-| Turning it off | Takes effect at once and deletes the unsent queue | Stops sending at once; turning it on takes effect after a restart |
+| Turning it off | Takes effect at once and deletes the unsent queue | Stops new reports at once (one already queued for sending can still go out); turning it on takes effect after a restart |
 
 The keys are read with `option_env!` when the app is compiled. CI passes them from repository
 variables and secrets; for a local build you can put them in a `.env` file (see `.env.example`
@@ -35,7 +35,8 @@ flowchart LR
         AN --> Q["telemetry-queue.jsonl"]
         Q -->|"every 60 s, up to 500 events"| PH["PostHog /batch/"]
         PANIC["panics, minidumps, report_error"] --> SCRUB["scrub_event"]
-        SCRUB --> SE["Sentry"]
+        SCRUB --> TR["ScrubbingTransport"]
+        TR --> SE["Sentry"]
     end
     UI["React UI"] -->|"api.trackUi"| TRACK
 ```
@@ -81,8 +82,9 @@ sequenceDiagram
 When the user changes the switches later, `save_settings` in
 [`commands.rs`](../../src-tauri/src/commands.rs) calls `analytics.set_enabled` and
 `telemetry::set_crash_reports`. Turning statistics off clears the in-memory queue and deletes the
-queue file. Turning crash reports off makes `scrub_event` drop every event and `report_error` send
-nothing. Sentry itself stays initialized until the next launch, which is why turning crash reports
+queue file. Turning crash reports off makes `scrub_event` drop every event, `ScrubbingTransport` hand nothing more to
+Sentry's HTTP transport, and `report_error` send nothing. A report captured just before, still
+waiting in that transport's queue, can still go out. Sentry itself stays initialized until the next launch, which is why turning crash reports
 *on* needs a restart (the Settings type in [`types.ts`](../../src/lib/types.ts) says so).
 
 The switches are shown in **Settings → Privacy** ([`SettingsView.tsx`](../../src/views/SettingsView.tsx))
@@ -221,7 +223,9 @@ see what the app runs on and which speech models are fast enough there. Consent 
   minidump is a small snapshot of the crashed process). Sentry's crash reporter re-runs the same
   executable as a helper process; code before `sentry::init` also runs there, which is why the
   updater's early step checks for `_SENTRY_CRASH_REPORTER_SERVER` and does nothing in that case;
-- `before_send` = `scrub_event` and a `before_breadcrumb` hook that scrubs breadcrumb messages and drops every breadcrumb of the sign-in window (`browser`, `browser-ui`, `browser-site`), whose navigation crumbs would carry the user's own sites.
+- `before_send` = `scrub_event` and a `before_breadcrumb` hook that drops every breadcrumb of the
+  sign-in window (`browser`, `browser-ui`, `browser-site`), whose navigation crumbs would carry the
+  user's own sites, and scrubs the messages and data of the rest.
 
 Besides crashes and panics, the app reports some handled failures with `report_error`: failed
 imports, failed transcriptions, failed speaker detection, failed model installs (except network
@@ -241,28 +245,78 @@ flowchart LR
     EV["Sentry event or breadcrumb"] --> ON{"crash reports on?"}
     ON -->|"no"| X["dropped"]
     ON -->|"yes"| CLR["remove server name, user, device name"]
-    CLR --> MSG["scrub() message, exception values, breadcrumb text and data"]
-    MSG --> SEND["sent to Sentry"]
+    CLR --> MSG["scrub() message, exception values, breadcrumb text and data, extra data; library paths to file names"]
+    MSG --> TR["ScrubbingTransport"]
+    UIRAW["UI event Sentry can't parse"] --> TR
+    TR -->|"crash reports on"| SEND["sent to Sentry"]
 ```
 
 `scrub_event` drops the event entirely when crash reports are off. Otherwise it removes the
 server (machine) name, the user field and the device name, and runs `scrub` over the message,
-every exception value, and breadcrumb messages and string data.
+every exception value, breadcrumb messages, and all strings in breadcrumb data and extra data,
+including nested ones (the UI's console breadcrumbs keep their arguments in an array). In UI click
+and input breadcrumbs (`ui.*`), the selector of the element and its parents can quote a task or a
+file name in an `aria-label`, `title`, `alt` or `name` value. The SDK doesn't escape quotes there,
+so nothing marks where such a value ends: everything from the first one to the end of the selector
+is replaced with `[aria-label="…"]` (or the attribute it was). Loaded libraries in
+`debug_meta` keep only their file name: with a per-user install the full path holds the user name
+(`C:\Users\<name>\AppData\Local\…`), and Sentry finds debug files by their id. This covers
+panics and `report_error`, not native crashes (below).
+
+Not every event goes through `before_send`. `tauri-plugin-sentry` forwards UI events that
+Sentry's Rust types can't parse as raw bytes: those whose stack trace points into the app's own
+scripts, in builds with uploaded source maps. So the client sends through `ScrubbingTransport`, a
+wrapper around Sentry's own transport. While crash reports are off, it hands nothing to the HTTP
+transport. In Sentry's
+crash-reporter process, a second copy of the app that uploads native crashes, it reads the switch
+from `settings.json` again before each send, since that process doesn't see the switch change. In raw
+envelopes, it applies the same scrubbing to each event as JSON and leaves stack frames and
+`debug_meta` alone, so source maps still work. It drops an envelope it can't parse.
 
 `scrub(text)` replaces:
 
 | Pattern | Replaced with |
 |---|---|
-| Windows paths like `C:\Users\…` | `<path>` |
-| Unix paths starting with `/home/`, `/Users/`, `/root/`, `/tmp/`, `/var/`, `/mnt/`, `/media/`, `/run/` | `<path>` |
+| Windows paths: drive letters (`C:\Users\…`, `D:/…`), network shares (`\\server\share\…`) and `\\?\…` | `<path>` |
+| Any absolute Unix path with a folder in it (`/home/…`, `/Volumes/…`, `/data/…`), `~/folder/…` and `file://…` | `<path>` |
+| The path in the app's own file URLs (`asset://localhost/…`, `http://asset.localhost/…`, `http://127.0.0.1:<port>/…`) | `asset://localhost/<path>` etc. |
+| Text in curly quotes, which the app's own messages use for names and user text (`the attached file “Notes”`, a recording's title), up to the last `”` on the line. This runs before the path rules | `“…”` |
+| A double-quoted file name with an extension of up to 10 characters, at least one a letter, without its folder (`"Notes.pdf"`) | `"<file>"` |
 | `session=…`, `token=…`, `key=…` in URLs (case-insensitive) | `session=<redacted>` etc. |
 | Strings that look like API keys (`sk-…`, `phc-…`, 8+ characters) | `<redacted>` |
 
-The test `scrubs_paths_and_tokens` checks this with a Persian file name, a Windows user folder,
-an Adobe Connect session token and an OpenRouter-style key.
+Other URLs stay readable, apart from the tokens in them.
 
-The path patterns have gaps. Other prefixes, such as `/Volumes/` on macOS, are not matched, and a
-match ends at the first space, so the rest of a file name with spaces can remain in a report.
+File names often contain spaces, so nothing marks where an unquoted path ends. Our errors put the
+reason after the path (`opening <path>: <reason>`), and `path_end` relies on that:
+
+- A **quoted** path ends at its closing quote.
+- A **Windows** path ends at the first `:` after the drive, because names can't contain one. The
+  whole reason is kept.
+- A **Unix** name can contain `: ` itself (`Lecture 3: Intro.mp3`), so everything up to the last
+  `: ` on the line is removed. If what follows looks like the rest of a name (it has a file
+  extension or a slash), it is removed too.
+- With no `: ` after the path, the rest of the line is removed, up to the next path or URL.
+
+So `opening /home/ali/My Recording.mp3: No such file or directory (os error 2)` becomes
+`opening <path>: No such file or directory (os error 2)`. When it isn't clear where a path ends,
+too much is removed rather than too little. Put the reason after `: ` in new error messages, or it
+is lost from the report.
+
+What can still get through:
+
+- part of a Unix name that contains `: `, when the message ends with the path and the name has no
+  extension with a letter in it (`Lecture: Karimi.001`);
+- part of a path in straight quotes whose name contains a quote followed by punctuation, or of a
+  name with a line break;
+- a file directly in the root folder (`/file.mp3`) or in `~`, and a file name that is neither part of
+  a path nor quoted (in curly quotes, or in straight quotes with an extension). Messages that name a
+  file without its folder put it in curly quotes (`“{name}” is too large…`);
+- native crash reports. Their minidump is a snapshot of the process's memory and its list of
+  loaded libraries with full paths, so on a per-user Windows install it holds the user name.
+
+The tests next to `scrub` cover each of these rules, with names in Persian and other scripts. CI
+doesn't run them: use `cargo test -p what-was-that-about`.
 
 Analytics events don't go through `scrub`, because they never contain free text in the first
 place: every property is a number, a flag, a bucket, a model or setting id, a file extension or an
@@ -272,7 +326,9 @@ error category. When you add an event, keep it that way.
 
 From the README and the code above: audio, transcripts, notes, task text, chat messages,
 attachments, generated docs, recording titles, file names or paths, search text, API keys, and
-Moodle site addresses, course names, usernames and tokens are never part of usage statistics. Crash reports can contain parts of a path that `scrub` misses. The search event sends only the query's length; the note event only its length; the
+Moodle site addresses, course names, usernames and tokens are never part of usage statistics. Crash
+reports have paths, quoted file names and tokens removed, with the exceptions listed under
+[Scrubbing](#scrubbing-keeping-private-data-out). The search event sends only the query's length; the note event only its length; the
 import events only the file extension; the settings event only whether a key is set.
 
 ## Rules for adding telemetry

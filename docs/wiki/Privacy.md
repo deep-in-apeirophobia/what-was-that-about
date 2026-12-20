@@ -20,7 +20,7 @@ flowchart LR
 | OpenRouter | You use an AI feature | See below | Don't add a key |
 | GitHub | 20 seconds after launch, then every 6 hours | A normal download request, nothing about you or your library | **Settings → Update automatically** |
 | PostHog | During use | Anonymous usage counts | **Settings → Share anonymous usage statistics** |
-| Sentry | After a crash or an unexpected error | The error. Tokens and paths in common places, such as your home folder, are removed, but part of an unusual path can remain | **Settings → Send crash reports** |
+| Sentry | After a crash or an unexpected error | The error, with file paths and tokens removed. A report of the app crashing outright also has a memory snapshot, which can contain paths, and in rare cases part of an unusual file name can remain ([details](Telemetry-reference.md#scrubbing-keeping-private-data-out)) | **Settings → Send crash reports** |
 | The server in a link you import (Adobe Connect, BigBlueButton or any other) | You import a recording by link | Requests for the recording's files, with the session in the link (Connect's `?session=`) or the cookies of a sign-in, if any | Download the recording yourself and import the file |
 | Sites you open in the sign-in window | You browse there, or import a recording found there | What any browser sends. For an import, the download request carries that site's cookies from the sign-in window | Don't use the sign-in window |
 | Your Moodle site | You connect it, open a course or import from it | Your username and password once, then the sign-in token Moodle gave the app | Remove the site in **Moodle course…** |
