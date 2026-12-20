@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot, Mutex, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 
@@ -1015,12 +1015,16 @@ impl Rpc {
     }
 }
 
+/// Longest message line taken from the agent; a longer one is cut there (and then fails to
+/// parse and is skipped), so an agent can't make the app hold an endless line.
+const MAX_LINE: u64 = 64 * 1024 * 1024;
+
 async fn read_loop(rpc: Arc<Rpc>, r: BoxRead) {
     let mut r = BufReader::new(r);
     let mut line = Vec::new();
     loop {
         line.clear();
-        match r.read_until(b'\n', &mut line).await {
+        match (&mut r).take(MAX_LINE).read_until(b'\n', &mut line).await {
             Ok(0) => break,
             Ok(_) => {}
             Err(e) => {
@@ -1064,7 +1068,13 @@ async fn stderr_loop(r: BoxRead, ring: Arc<StdMutex<VecDeque<u8>>>) {
     let mut line = Vec::new();
     loop {
         line.clear();
-        match r.read_until(b'\n', &mut line).await {
+        // at most the ring's size per "line": progress output without line breaks (only
+        // carriage returns) mustn't grow without bound
+        match (&mut r)
+            .take(STDERR_RING as u64)
+            .read_until(b'\n', &mut line)
+            .await
+        {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }

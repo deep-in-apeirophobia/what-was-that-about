@@ -251,7 +251,10 @@ export function ProbeResult({
   const kind = probe.errorKind ?? "other";
   const message = probeMessage(probe);
   // methods the app can run itself; the others mean "log in from a terminal", which the hint says
-  const methods = kind === "auth" ? (probe.info?.authMethods ?? []).filter((m) => !m.terminal) : [];
+  // An API-key method needs the key passed along, which the app doesn't do (keys go under
+  // Environment variables), so it gets no button either.
+  const methods =
+    kind === "auth" ? (probe.info?.authMethods ?? []).filter((m) => !m.terminal && !/api[-_ ]?key/i.test(`${m.id} ${m.name}`)) : [];
   return (
     <Notice tone={kind === "auth" ? "warn" : "danger"}>
       <div>
@@ -555,7 +558,7 @@ export function AgentRows({ settings, update }: { settings: Settings; update: Up
 
       <Row label="What this means" stacked>
         <p className="text-[12.5px] leading-relaxed text-muted">
-          The agent sends transcript text, notes, your questions and any images you attach to its own provider (Anthropic, OpenAI,
+          The agent sends transcript text, notes, your questions and any images or voice messages you attach to its own provider (Anthropic, OpenAI,
           Google…) under your account, and may keep its own history files on this computer. The app turns down every request it makes
           to run a command, change a file or browse; what an agent does without asking (Codex reads files in its read-only mode) is up
           to its own settings. Agents are slower than OpenRouter, most of all for Fix transcript. Semantic search still needs an

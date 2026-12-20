@@ -396,6 +396,11 @@ impl Turn {
 
     /// Run a tool call from the bridge on the host and send back what the agent sees.
     async fn on_call(&mut self, c: BridgeCall, host: &mut impl Host) {
+        // the agent cancelled this request while it waited behind another: don't run it (a
+        // cancelled edit_draft must not change the draft)
+        if c.reply.is_closed() {
+            return;
+        }
         // agents that report no tool_call for MCP tools still get the preface dropped
         if !self.answer.is_empty() {
             self.reset(host);

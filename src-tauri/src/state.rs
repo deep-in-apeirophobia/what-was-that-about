@@ -150,6 +150,10 @@ impl AppState {
             // for the replaced agent is never put back.
             let generation = self.agent.lock().unwrap().generation;
             let s = self.settings();
+            // switched away from the agent meanwhile (or never on it): start nothing
+            if s.ai_provider != "agent" {
+                return Err(AcpError::Cancelled);
+            }
             let cfg = self.agent_config(&s.agent, &s.llm_effort)?;
             let mut slot = self.agent.lock().unwrap();
             if slot.generation != generation {

@@ -144,6 +144,8 @@ describe("AI provider and agent rows", () => {
         authMethods: [
           { id: "chatgpt", name: "Sign in with ChatGPT", description: null, terminal: false },
           { id: "key", name: "API key", description: null, terminal: true },
+          // Codex also offers this one, which needs the key passed along: no button
+          { id: "openai-api-key", name: "API Key", description: null, terminal: false },
         ],
       },
       errorKind: "auth",
@@ -161,7 +163,7 @@ describe("AI provider and agent rows", () => {
     expect(screen.getAllByText("codex login")).toHaveLength(1);
     expect(screen.queryByText(/agent needs sign-in/)).toBeNull();
     // the terminal method has no button
-    expect(screen.queryByRole("button", { name: /API key/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /API key/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Sign in with ChatGPT" }));
     expect(await screen.findByText(/Codex 0\.9 · ready/)).toBeTruthy();
     expect(mocked.authenticateAgent).toHaveBeenCalledWith("chatgpt");

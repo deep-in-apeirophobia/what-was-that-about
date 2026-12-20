@@ -609,7 +609,7 @@ export function SettingsView() {
             title="AI features"
             description={
               settings.aiProvider === "agent"
-                ? "Summaries, chapters, topics, Ask and Docs run through a coding agent on this computer. It sends transcript text, plus any images you attach in Ask, to its own provider."
+                ? "Summaries, chapters, topics, Ask and Docs run through a coding agent on this computer. It sends transcript text, plus any images or voice messages you attach in Ask (as sound only to agents that take audio), to its own provider."
                 : "Summaries, chapters, topics, Ask and Docs use OpenRouter. It receives transcript text, plus any images or voice messages you attach in Ask."
             }
           >

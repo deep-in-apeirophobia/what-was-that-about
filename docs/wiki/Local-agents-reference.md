@@ -128,7 +128,8 @@ installed, and `npx` was found.
   Settings: Codex's adapter, for one, leaves out its ChatGPT sign-in method under it, and
   **Sign in** needs that method.
 - **Working directory**: `<app data dir>/agent-workdir/`, created empty.
-- **stderr** goes into a 16 KB ring buffer and the log at `debug`. It is never put into an error
+- **stderr** goes into a 16 KB ring buffer and the log at `debug`, read at most 16 KB at a time
+  so output without line breaks can't grow. Message lines on stdout are cut at 64 MB. It is never put into an error
   shown in the UI or sent to Sentry, since it can contain paths and prompt text.
 
 `npx -y` is the only download involved, and only after the user turns on **Run with npx**. The
@@ -299,7 +300,9 @@ message's `contextNote`).
      before).
    - any `tool_call` → `host.on_reset()`: the text so far was a preface.
    - a bridge `tools/call` → `host.run_tool(&call)` → the result, clipped to `MAX_TOOL_CHARS`,
-     goes back to the agent. `ToolHost` emits the status line as with OpenRouter.
+     goes back to the agent. `ToolHost` emits the status line as with OpenRouter. Calls run one
+     at a time; one the agent cancelled while it waited is skipped, so a cancelled `edit_draft`
+     never changes the draft.
    - a permission request → the policy above.
    - `usage_update` → remembered for `caps()` and usage.
 5. After the turn: if `host.finished()` (Docs called `finish_doc`), done. Otherwise
@@ -348,7 +351,7 @@ to Sentry; other agent errors do, with this text only.
 |---|---|---|
 | `detect_agents` | `PresetStatus[]` | The agent cards in Settings and onboarding |
 | `probe_agent(agent)` | `AgentProbe { ok, info, errorKind, message, hint, replyMs }`; `errorKind` is `missing`, `auth`, `crashed`, `timeout` or `other`; `message` is the error text and `hint` the install or sign-in text | **Test**: start, handshake, the prompt "Reply with the single word: ready" (an empty reply fails as `other`), with the settings being edited (not necessarily saved), in a process of its own (with `NO_BROWSER=1` for Gemini CLI), 5 minutes at most |
-| `authenticate_agent(methodId)` | nothing | **Sign in** for `authMethods` the agent runs itself (`terminal: false`, such as Codex's ChatGPT login), on the saved agent |
+| `authenticate_agent(methodId)` | nothing | **Sign in** for `authMethods` the agent runs itself (`terminal: false`, such as Codex's ChatGPT login), on the saved agent. API-key methods get no button: the app doesn't pass a key along (keys go under **Environment variables**) |
 
 The UI is [`src/components/settings/AgentSection.tsx`](../../src/components/settings/AgentSection.tsx)
 (provider switch, cards, npx switch, custom command, test result, model select, environment)
