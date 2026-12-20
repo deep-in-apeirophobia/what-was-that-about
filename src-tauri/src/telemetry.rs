@@ -1360,13 +1360,16 @@ mod tests {
             event["debug_meta"]["images"][0]["code_file"],
             "/assets/index-x.js"
         );
-        // other items pass unchanged, with their length
+        // other items pass unchanged, with their length (the header's key order depends on
+        // serde_json's `preserve_order`, which a dependency turns on)
         let attachment = "C:\\Users\n\\Ali";
-        let tail = format!(
-            "{{\"length\":{},\"type\":\"attachment\"}}\n{attachment}\n",
-            attachment.len()
+        assert!(out.ends_with(&format!("\n{attachment}\n")), "{out}");
+        let header = &out[..out.len() - attachment.len() - 2];
+        let header: Value = serde_json::from_str(header.rsplit('\n').next().unwrap()).unwrap();
+        assert_eq!(
+            header,
+            json!({ "type": "attachment", "length": attachment.len() })
         );
-        assert!(out.ends_with(&tail), "{out}");
         assert!(scrub_raw_envelope(b"not an envelope").is_none());
         // the webview's SDK ends the last item without a line break
         let js = scrub_raw_envelope(raw.strip_suffix(b"\n").unwrap()).unwrap();
