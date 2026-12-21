@@ -111,8 +111,10 @@ pub(super) async fn wait_for_job<B: Backend>(
             && (rep.wait_before_next().is_zero() || job.is_terminal())
         {
             let left = deadline.saturating_duration_since(Instant::now());
-            rep.send(job_progress(&job), Some(100.0), job_message(&job), left)
-                .await;
+            tokio::select! {
+                _ = rep.send(job_progress(&job), Some(100.0), job_message(&job), left) => {}
+                _ = ctx.ct.cancelled() => return Ok(job),
+            }
             sent = Some(job.clone());
         }
         if job.is_terminal() {
@@ -151,7 +153,10 @@ where
     let mut rep = Reporter::new(ctx);
     let started = Instant::now();
     if rep.wanted() {
-        rep.send(0.0, None, format!("{label}…"), SEND_LIMIT).await;
+        tokio::select! {
+            _ = rep.send(0.0, None, format!("{label}…"), SEND_LIMIT) => {}
+            _ = cancel.cancelled() => {}
+        }
     }
     let mut beat = tokio::time::interval_at(started + HEARTBEAT, HEARTBEAT);
     loop {
@@ -160,8 +165,10 @@ where
             _ = cancel.cancelled() => break,
             _ = beat.tick(), if rep.wanted() => {
                 let secs = started.elapsed().as_secs();
-                rep.send(secs as f64, None, format!("{label}… {secs} s"), SEND_LIMIT)
-                    .await;
+                tokio::select! {
+                    _ = rep.send(secs as f64, None, format!("{label}… {secs} s"), SEND_LIMIT) => {}
+                    _ = cancel.cancelled() => {}
+                }
             }
         }
     }
