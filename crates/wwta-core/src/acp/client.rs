@@ -279,8 +279,8 @@ impl AgentClient {
     /// Stop the agent and every process it started, if running: close its stdin, give it 1 s
     /// to exit, then end the rest of the tree (Unix: SIGTERM to the process group, SIGKILL
     /// 1 s later; Windows: the job object). Done within about 2.2 s; dropping the future
-    /// early still kills the tree. An agent that is still starting is killed right away, and
-    /// the requests waiting for it fail with [`AcpError::Crashed`]. Later requests start the
+    /// early still kills the tree. An agent that is still starting is stopped the same
+    /// way, and the requests waiting for it fail with [`AcpError::Crashed`]. Later requests start the
     /// agent again.
     pub async fn shutdown(&self) {
         self.inner.stop.send_modify(|n| *n += 1);
@@ -336,6 +336,31 @@ async fn cancelled(flag: &AtomicBool) {
     }
 }
 
+/// Tells a start that [`AgentClient::shutdown`] was called since this was made.
+struct Stop {
+    rx: watch::Receiver<u64>,
+    from: u64,
+}
+
+impl Stop {
+    fn new(tx: &watch::Sender<u64>) -> Self {
+        let rx = tx.subscribe();
+        let from = *rx.borrow();
+        Self { rx, from }
+    }
+
+    #[cfg(any(test, feature = "acp-fake"))]
+    fn is_stopped(&self) -> bool {
+        *self.rx.borrow() != self.from
+    }
+
+    /// Returns once stopped, also when asked again. Cancel-safe.
+    async fn stopped(&mut self) {
+        let from = self.from;
+        let _ = self.rx.wait_for(|n| *n != from).await;
+    }
+}
+
 /// Counts as activity for the idle timer while it lives.
 pub(super) struct Busy {
     pub(super) inner: Arc<Inner>,
@@ -368,7 +393,7 @@ impl Inner {
     /// The running connection, started if needed.
     async fn conn(self: &Arc<Self>) -> Result<Arc<Conn>, AcpError> {
         // from before the lock: a shutdown also ends the wait of requests queued behind a start
-        let mut stop = self.stop.subscribe();
+        let mut stop = Stop::new(&self.stop);
         let mut g = self.conn.lock().await;
         if self.closed.load(Ordering::SeqCst) {
             return Err(AcpError::Crashed);
@@ -381,13 +406,7 @@ impl Inner {
         if let Some(old) = g.take() {
             old.kill();
         }
-        let c = tokio::select! {
-            // first: a request that waited behind a start given up on mustn't start another
-            biased;
-            // dropping the start kills the process
-            _ = stop.changed() => return Err(AcpError::Crashed),
-            c = self.start() => Arc::new(c?),
-        };
+        let c = Arc::new(self.start(&mut stop).await?);
         *g = Some(c.clone());
         drop(g);
         self.schedule_idle();
@@ -417,11 +436,11 @@ impl Inner {
         });
     }
 
-    async fn start(&self) -> Result<Conn, AcpError> {
+    async fn start(&self, stop: &mut Stop) -> Result<Conn, AcpError> {
         let args = lock(&self.args_override)
             .clone()
             .unwrap_or_else(|| self.cfg.args.clone());
-        match self.start_with(&args).await {
+        match self.start_with(&args, stop).await {
             Err(AcpError::Crashed)
                 if self.cfg.preset == "gemini" && args.iter().any(|a| a == "--acp") =>
             {
@@ -433,7 +452,7 @@ impl Inner {
                     })
                     .collect();
                 log::info!("agent: `gemini --acp` exited; trying --experimental-acp");
-                let conn = self.start_with(&alt).await?;
+                let conn = self.start_with(&alt, stop).await?;
                 *lock(&self.args_override) = Some(alt);
                 Ok(conn)
             }
@@ -441,11 +460,17 @@ impl Inner {
         }
     }
 
-    async fn start_with(&self, args: &[String]) -> Result<Conn, AcpError> {
+    async fn start_with(&self, args: &[String], stop: &mut Stop) -> Result<Conn, AcpError> {
         let (r, w, tree, stderr): (BoxRead, BoxWrite, Option<ProcessTree>, Option<BoxRead>) =
             match &self.launcher {
                 Launcher::Process => {
-                    let mut tree = self.spawn(args).await?;
+                    let mut tree = tokio::select! {
+                        // first: a request that waited behind a start given up on mustn't
+                        // start another. Nothing runs yet while this waits.
+                        biased;
+                        _ = stop.stopped() => return Err(AcpError::Crashed),
+                        tree = self.spawn(args) => tree?,
+                    };
                     let (Some(stdin), Some(stdout)) =
                         (tree.child.stdin.take(), tree.child.stdout.take())
                     else {
@@ -456,6 +481,9 @@ impl Inner {
                 }
                 #[cfg(any(test, feature = "acp-fake"))]
                 Launcher::Streams(connect) => {
+                    if stop.is_stopped() {
+                        return Err(AcpError::Crashed);
+                    }
                     let (r, w) = connect();
                     (r, w, None, None)
                 }
@@ -494,11 +522,18 @@ impl Inner {
             "clientInfo": { "name": "what-was-that-about", "version": env!("CARGO_PKG_VERSION") },
         });
         // on error `conn` drops here, which kills the process
-        let reply = conn
-            .rpc
-            .call("initialize", params, timeout, "initialize")
-            .await
-            .map_err(|e| self.map_call(e, vec![], "initialize"))?;
+        let reply = tokio::select! {
+            biased;
+            _ = stop.stopped() => {
+                // the whole shutdown, not just a drop: when the app quits, nothing is left to
+                // send the SIGKILL that follows a drop's SIGTERM
+                conn.shutdown().await;
+                return Err(AcpError::Crashed);
+            }
+            r = conn.rpc.call("initialize", params, timeout, "initialize") => {
+                r.map_err(|e| self.map_call(e, vec![], "initialize"))?
+            }
+        };
         let (caps, info) = parse_initialize(reply)?;
         conn.caps = caps;
         *lock(&conn.info) = info;
@@ -872,6 +907,8 @@ pub(super) enum Pending {
     Reply(oneshot::Sender<Result<Value, RpcError>>),
     /// `session/prompt`: the response ends the session's event stream for this turn.
     Prompt(mpsc::UnboundedSender<Incoming>),
+    /// A `session/new` that timed out: close the session if it opens after all.
+    LateSession,
     Ignore,
 }
 
@@ -971,7 +1008,14 @@ impl Rpc {
             Ok(Ok(r)) => r.map_err(CallError::Rpc),
             Ok(Err(_)) => Err(CallError::Acp(AcpError::Crashed)),
             Err(_) => {
-                lock(&self.pending).remove(&id);
+                let mut pending = lock(&self.pending);
+                if method == "session/new" {
+                    if let Some(p) = pending.get_mut(&id) {
+                        *p = Pending::LateSession;
+                    }
+                } else {
+                    pending.remove(&id);
+                }
                 Err(CallError::Acp(AcpError::Timeout(label)))
             }
         }
@@ -1006,6 +1050,19 @@ impl Rpc {
                 }
                 Pending::Prompt(tx) => {
                     let _ = tx.send(Incoming::PromptDone(result));
+                }
+                Pending::LateSession => {
+                    if let Some(sid) = result
+                        .ok()
+                        .and_then(|r| Some(r["sessionId"].as_str()?.to_string()))
+                    {
+                        // an agent without `session/close` answers with an error, which is ignored
+                        let _ = self.start_call(
+                            "session/close",
+                            json!({ "sessionId": sid }),
+                            Pending::Ignore,
+                        );
+                    }
                 }
                 Pending::Ignore => {}
             }
@@ -1690,6 +1747,65 @@ mod tests {
             client.inner.slots.available_permits() == client.config().max_sessions
         })
         .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_that_opens_after_the_timeout_is_closed() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let (client, log) = gated_agent(true, gate.clone(), Arc::default());
+        let e = client.open_session(SessionRequest::default()).await.err();
+        assert!(matches!(e, Some(AcpError::Timeout("session/new"))));
+        assert!(seen(&log, "session/close").is_empty());
+        gate.notify_one();
+        wait_for("session/close", || !seen(&log, "session/close").is_empty()).await;
+        assert_eq!(
+            seen(&log, "session/close")[0]["params"]["sessionId"],
+            "late"
+        );
+    }
+
+    /// A real process that never answers and ignores SIGTERM, with a child of its own: all of
+    /// it is gone when `shutdown` returns, since the app may exit right after.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_ends_a_hanging_start_and_its_children() {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let mut cfg = fake_config();
+        cfg.program = "/bin/sh".into();
+        cfg.args = vec![
+            "-c".into(),
+            "trap '' TERM; echo $$ > pid.tmp; mv pid.tmp pid; while :; do sleep 0.2; done".into(),
+        ];
+        cfg.cwd = d.path().to_path_buf();
+        let client = AgentClient::new(cfg);
+        let c = client.clone();
+        let run = tokio::spawn(async move { c.info().await });
+        let pid_file = d.path().join("pid");
+        wait_for("the process", || pid_file.exists()).await;
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // SAFETY: signal 0 only checks that the process group exists.
+        let alive = || unsafe { kill(-pid, 0) } == 0;
+        assert!(alive());
+        let started = std::time::Instant::now();
+        client.shutdown().await;
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(3), "{took:?}");
+        // killed already; init may take a moment to collect an orphan
+        for _ in 0..20 {
+            if !alive() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!alive(), "the process group outlived shutdown");
+        assert!(matches!(run.await.unwrap(), Err(AcpError::Crashed)));
     }
 
     #[tokio::test]

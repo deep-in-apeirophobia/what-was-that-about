@@ -153,10 +153,11 @@ app itself makes no network request on this path.
 - **Shutdown** (`AgentClient::shutdown`, on a settings change, when idle and on exit): close the
   agent's stdin and give it 1 s to exit, then on Unix SIGTERM to the group and SIGKILL 1 s later,
   on Windows end the job. About 2.2 s at most. An agent that hasn't answered `initialize` yet
-  is stopped right away (its process group gets SIGTERM, then SIGKILL 2 s later), and the
-  requests waiting for it fail with `AcpError::Crashed`.
+  is stopped the same way without waiting for that answer, and the requests waiting for it fail
+  with `AcpError::Crashed`.
 - **`session/new`** runs in a task of its own. If the request is cancelled before the agent
   answers, the task still takes the reply and closes that session; its slot is taken until then.
+  A session that opens after the 60 s timeout is closed too.
 - **App exit**: the `RunEvent::Exit` handler in [`lib.rs`](../../src-tauri/src/lib.rs) calls
   `AppState::shutdown_agent` and waits for it up to 3 s.
 - **Timeouts**:
