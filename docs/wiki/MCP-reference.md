@@ -148,8 +148,10 @@ Rules in the catalogue:
   provider.
 - `import_recordings` needs absolute paths to existing files. Exports with a `path` need an
   absolute path whose folder exists, outside the app's data folder, and refuse to overwrite
-  (the file, or a Markdown export's slide folder) without `overwrite: true`. They never write through
-  a link (symlink), which could lead into that folder. Exports without a
+  (the file, or a Markdown export's slide folder) without `overwrite: true`. The file itself,
+  a Markdown export's slide folder and the files in it can't be symlinks, which could lead into
+  that folder. The folder in `path` may be reached through one, as long as it really is outside
+  the data folder. Exports without a
   path return the content inline.
 - No tool returns `settings.json`, the OpenRouter key, the MCP token or the library's file paths.
   Recording errors, job messages, failures from the app's commands, and the Moodle tools' notes,

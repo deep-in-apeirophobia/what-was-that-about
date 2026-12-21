@@ -14,17 +14,17 @@ pub fn paths(s: &str) -> String {
     let res = RES.get_or_init(|| {
         // The last segment of a path: up to its last extension (file names may hold spaces,
         // dots and apostrophes, "2026.12.20 Prof's intro.mp4"), or else words joined by
-        // single spaces ("Sam Smith") up to a `:` or `(`. Apostrophes are part of names
-        // (O'Brien) everywhere. An extension holds a letter, so a date's ".20" isn't one.
+        // single spaces ("Sam Smith", "Lecture (1).001") up to a `:`. Apostrophes are part of
+        // names (O'Brien) everywhere. An extension holds a letter, so a date's ".20" isn't one.
         // Where the end is unclear this takes more of the sentence, never less of the path.
         let ext = r"\.[0-9]{0,4}[A-Za-z][A-Za-z0-9]{0,4}\b";
         let last_win = format!(
-            r#"(?:[^\\\r\n"<>|:]*{ext}|[^\s"<>|:(\\]+(?: [^\s"<>|:(\\]+)*|)"#
+            r#"(?:[^\\\r\n"<>|:]*{ext}|[^\s"<>|:\\]+(?: [^\s"<>|:\\]+)*|)"#
         );
-        // a `:` may be part of a POSIX name ("12:30.wav"), but ": " ends the path
-        let c = r#"(?:[^/\s"<>:]|:[^/\s"<>])"#;
+        // a `:` may be part of a POSIX name ("12:30.wav", "Lecture: Sam.wav")
+        let c = r#"[^/\s"<>]"#;
         let last_posix =
-            format!(r#"(?:{c}+(?: {c}+)*{ext}|[^\s"<>/:(]+(?: [^\s"<>/:(]+)*|)"#);
+            format!(r#"(?:{c}+(?: {c}+)*{ext}|[^\s"<>/:]+(?: [^\s"<>/:]+)*|)"#);
         // a folder name may hold single spaces, but " to /" between two paths doesn't make one
         let dir = r#"[^/\s"<>]+(?: [^/\s"<>]+)*/"#;
         vec![
@@ -192,6 +192,8 @@ mod tests {
             "Dr.Smith notes.mp4",
             "2026.12.20 John Smith",
             "v1.2 Dr. Sam (final).wav",
+            "Lecture (John Smith).001",
+            "Lecture (John Smith)",
         ] {
             assert_eq!(
                 paths(&format!(r"opening C:\Users\Sam\{name}: access denied")),
@@ -202,9 +204,16 @@ mod tests {
                 "opening <path>: access denied"
             );
         }
+        for name in ["Lecture 12:30 Sam.mp4", "Lecture: John Smith.wav"] {
+            assert_eq!(
+                paths(&format!("opening /home/sam/{name}: gone")),
+                "opening <path>: gone"
+            );
+        }
+        // after an extension the rest of the message stays
         assert_eq!(
-            paths("opening /home/sam/Lecture 12:30 Sam.mp4: gone"),
-            "opening <path>: gone"
+            paths("can't open /home/sam/a.wav (os error 2)"),
+            "can't open <path> (os error 2)"
         );
         // any root folder, and drives with forward slashes
         for p in [
