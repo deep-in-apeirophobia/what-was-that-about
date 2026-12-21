@@ -992,13 +992,19 @@ async fn cancelling_an_ai_tool_stops_the_provider_call() {
     let backend = Arc::new(FakeBackend::new());
     backend.set_ai_delay(Duration::from_secs(30));
     let (c, _) = connect(backend.clone()).await;
-    let h = call_with_progress(&c, "analyze_recording", json!({"recordingId": R1})).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    h.cancel(None).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !backend.calls().contains(&"analyze cancelled".to_string()) {
-        assert!(Instant::now() < deadline, "{:?}", backend.calls());
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    for (tool, call) in [
+        ("analyze_recording", "analyze"),
+        ("name_speakers", "name_speakers"),
+        ("enable_semantic_search", "index_embeddings"),
+    ] {
+        let h = call_with_progress(&c, tool, json!({"recordingId": R1})).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        h.cancel(None).await.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !backend.calls().contains(&format!("{call} cancelled")) {
+            assert!(Instant::now() < deadline, "{:?}", backend.calls());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
     c.cancel().await.unwrap();
 }

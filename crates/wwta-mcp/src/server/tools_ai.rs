@@ -77,8 +77,8 @@ impl<B: Backend> WwtaServer<B> {
         ctx: RequestContext<RoleServer>,
     ) -> Result<Json<SpeakersOut>, McpFail> {
         let b = self.backend.clone();
-        out(run_ai(&ctx, "Naming speakers", |_| async move {
-            b.name_speakers(&p.recording_id).await
+        out(run_ai(&ctx, "Naming speakers", |ct| async move {
+            b.name_speakers(&p.recording_id, ct).await
         })
         .await?)
     }
@@ -109,7 +109,8 @@ impl<B: Backend> WwtaServer<B> {
     /// Uses the app's AI provider; may cost money and sends transcript text to it. Generates
     /// a doc (study guide, quiz, minutes…) from a recording and saves it in the library;
     /// `template` names one of the app's templates. Can take minutes: raise your client's
-    /// tool timeout if it gives up; the doc is saved either way (find it with `list_docs`).
+    /// tool timeout if it gives up. A call that is cancelled before the doc is finished saves
+    /// nothing; `list_docs` shows whether it was, and otherwise call this again.
     #[tool(annotations(
         title = "Generate a doc",
         read_only_hint = false,
@@ -174,8 +175,8 @@ impl<B: Backend> WwtaServer<B> {
         ctx: RequestContext<RoleServer>,
     ) -> Result<Json<Indexed>, McpFail> {
         let b = self.backend.clone();
-        run_ai(&ctx, "Indexing", |_| async move {
-            b.index_embeddings(&p.recording_id).await
+        run_ai(&ctx, "Indexing", |ct| async move {
+            b.index_embeddings(&p.recording_id, ct).await
         })
         .await?;
         out(Indexed { indexed: true })

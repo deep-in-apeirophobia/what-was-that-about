@@ -16,7 +16,7 @@ use wwta_core::slides::Slide;
 use wwta_core::types::{
     Analysis, ChatMessage, ChatThread, Doc, EngineKind, FixSummary, ModelInfo, Note,
     NoteWithRecording, Recording, RecordingStatus, SearchHit, Segment, Settings, Speaker,
-    SpeakerProfile, TagSummary, Task, TaskFields,
+    SpeakerProfile, TagSummary, Task,
 };
 
 use crate::backend::{Access, Backend};
@@ -24,7 +24,7 @@ use crate::error::{BResult, McpFail, WRITE_OFF};
 use crate::types::{
     AskIn, AskOut, DocIn, DocRef, ExportIn, ExportOut, ImageOut, JobKey, JobOut, ListRecordings,
     NoteIn, Page, RecordingDetailOut, RecordingOut, SearchIn, SpeakerRef, SpeakersOut, StatusOut,
-    TaskIn,
+    TaskIn, TaskPatch,
 };
 
 /// Default and largest page of `list_recordings`.
@@ -498,13 +498,14 @@ pub fn export(db: &Db, x: &ExportIn, allow_write: bool, data_dir: &Path) -> BRes
     match target {
         Some(path) => {
             // Markdown puts the slide images in a folder beside the file: don't replace one
-            if format == Format::Md && options.slides && !slides.is_empty() && !x.overwrite {
+            if format == Format::Md && options.slides && !slides.is_empty() {
                 let stem = path
                     .file_stem()
                     .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 let dir = path.with_file_name(export::slide_dir_name(&stem));
-                if dir.exists() {
+                refuse_links(&path, Some(&dir))?;
+                if dir.exists() && !x.overwrite {
                     return Err(McpFail::Invalid(format!(
                         "{} already exists (the slide images go there). Pass overwrite: true to replace them.",
                         dir.display()
@@ -538,7 +539,7 @@ pub fn export(db: &Db, x: &ExportIn, allow_write: bool, data_dir: &Path) -> BRes
 }
 
 /// Where an export may be written: an absolute path in a folder that exists, not a folder
-/// itself, not an existing file unless `overwrite`, and never inside the app's data folder
+/// itself nor a link, not an existing file unless `overwrite`, and never inside the app's data folder
 /// `data_dir` (the library, settings and sign-in tokens live there).
 pub fn export_target(path: &str, overwrite: bool, data_dir: &Path) -> BResult<PathBuf> {
     let p = PathBuf::from(path);
@@ -564,12 +565,51 @@ pub fn export_target(path: &str, overwrite: bool, data_dir: &Path) -> BResult<Pa
             "Exports can't be written into What Was That About's own data folder.",
         ));
     }
+    refuse_links(&p, None)?;
     if p.exists() && !overwrite {
         return Err(McpFail::Invalid(format!(
             "{path} already exists. Pass overwrite: true to replace it."
         )));
     }
     Ok(p)
+}
+
+/// A file is written through a link, so one could lead into the data folder: `path` itself,
+/// and for Markdown the folder for the slide images beside it (`images`) and what is in it,
+/// can't be links.
+fn refuse_links(path: &Path, images: Option<&Path>) -> BResult<()> {
+    let link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+    let refuse = |p: &Path| {
+        Err(McpFail::Invalid(format!(
+            "{} is a link; exports aren't written through links. Pick another path.",
+            p.display()
+        )))
+    };
+    if link(path) {
+        return refuse(path);
+    }
+    let Some(dir) = images else { return Ok(()) };
+    if link(dir) {
+        return refuse(dir);
+    }
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if link(&e.path()) {
+            return refuse(&e.path());
+        }
+    }
+    Ok(())
+}
+
+/// Apply an agent's partial edit to a task. Call it with the database locked throughout, so an
+/// edit made meanwhile in the app isn't undone.
+pub fn update_task(db: &Db, id: &str, patch: TaskPatch) -> BResult<Task> {
+    let old = db
+        .tasks()
+        .map_err(db_err)?
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| McpFail::invalid(format!("no task {id}")))?;
+    db.update_task(id, &patch.apply(old)).map_err(db_err)
 }
 
 // ---------------------------------------------------------------- the backend
@@ -765,7 +805,7 @@ impl Backend for DbBackend {
     async fn create_task(&self, _t: TaskIn) -> BResult<Task> {
         Err(McpFail::NeedsApp("make changes"))
     }
-    async fn update_task(&self, _id: &str, _fields: TaskFields) -> BResult<Task> {
+    async fn update_task(&self, _id: &str, _patch: TaskPatch) -> BResult<Task> {
         Err(McpFail::NeedsApp("make changes"))
     }
     async fn set_task_done(&self, _id: &str, _done: bool) -> BResult<Task> {
@@ -802,10 +842,10 @@ impl Backend for DbBackend {
     ) -> BResult<Doc> {
         Err(McpFail::NeedsApp("use the AI features"))
     }
-    async fn name_speakers(&self, _id: &str) -> BResult<SpeakersOut> {
+    async fn name_speakers(&self, _id: &str, _cancel: CancellationToken) -> BResult<SpeakersOut> {
         Err(McpFail::NeedsApp("use the AI features"))
     }
-    async fn index_embeddings(&self, _id: &str) -> BResult<()> {
+    async fn index_embeddings(&self, _id: &str, _cancel: CancellationToken) -> BResult<()> {
         Err(McpFail::NeedsApp("use the AI features"))
     }
 }

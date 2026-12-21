@@ -22,6 +22,7 @@ use wwta_mcp::types::{
     AskIn, AskOut, DocIn, ExportIn, ExportOut, ImageOut, JobKey, JobKind, JobOut, ListRecordings,
     MoodleCourseOut, MoodleImportOut, MoodleRecordingsOut, MoodleSiteOut, NoteIn, Page,
     RecordingDetailOut, RecordingOut, SearchIn, SlideExportIn, SpeakersOut, StatusOut, TaskIn,
+    TaskPatch,
 };
 use wwta_mcp::{Access, BResult, Backend, CancellationToken, McpFail};
 
@@ -227,8 +228,7 @@ impl AppBackend {
         let before = self.jobs.get(&key);
         self.jobs.set(queued.clone());
         if let Err(e) = run() {
-            let idle = jobs::job(queued.kind, &queued.id, "idle", None, 0.0);
-            self.jobs.set(before.unwrap_or(idle));
+            self.jobs.restore(&queued, before);
             return Err(failed(e));
         }
         Ok(self.jobs.get(&key).unwrap_or(queued))
@@ -805,8 +805,8 @@ impl Backend for AppBackend {
         Ok(task)
     }
 
-    async fn update_task(&self, id: &str, fields: TaskFields) -> BResult<Task> {
-        let task = commands::update_task(self.state(), id.into(), fields).map_err(failed)?;
+    async fn update_task(&self, id: &str, patch: TaskPatch) -> BResult<Task> {
+        let task = self.with_db(|db| reads::update_task(db, id, patch))?;
         self.tasks_changed();
         Ok(task)
     }
@@ -957,20 +957,20 @@ impl Backend for AppBackend {
         Ok(doc)
     }
 
-    async fn name_speakers(&self, id: &str) -> BResult<SpeakersOut> {
+    // these two have no request id: a cancelled call is dropped where it waits
+    // for the provider, so it saves nothing after that
+    async fn name_speakers(&self, id: &str, cancel: CancellationToken) -> BResult<SpeakersOut> {
         self.rec(id)?;
-        commands::name_speakers(self.app.clone(), id.into())
-            .await
-            .map_err(failed)?;
+        let run = commands::name_speakers(self.app.clone(), id.into());
+        self.cancellable(cancel, None, run).await?;
         self.changed(id);
         self.speakers_out(id)
     }
 
-    async fn index_embeddings(&self, id: &str) -> BResult<()> {
+    async fn index_embeddings(&self, id: &str, cancel: CancellationToken) -> BResult<()> {
         self.rec(id)?;
-        commands::index_embeddings(self.app.clone(), id.into())
-            .await
-            .map_err(failed)?;
+        let run = commands::index_embeddings(self.app.clone(), id.into());
+        self.cancellable(cancel, None, run).await?;
         self.changed(id);
         Ok(())
     }

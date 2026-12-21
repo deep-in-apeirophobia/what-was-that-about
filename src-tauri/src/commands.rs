@@ -9,7 +9,7 @@ use wwta_core::types::*;
 use wwta_core::{audio, export, ggml, models, search, speakers};
 
 use crate::events;
-use crate::state::{store_settings, AppState};
+use crate::state::AppState;
 use crate::worker::{self, Job, JobKind};
 
 type CmdResult<T> = Result<T, String>;
@@ -83,11 +83,11 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 pub fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,
-    mut settings: Settings,
+    settings: Settings,
 ) -> CmdResult<Settings> {
-    crate::mcp::before_save(&mut settings);
-    store_settings(&state.paths.settings, &settings).map_err(anyhow_err)?;
-    let old = std::mem::replace(&mut *state.settings.write().unwrap(), settings.clone());
+    let (old, settings) = state
+        .update_settings(|s| crate::mcp::before_save(s, settings))
+        .map_err(anyhow_err)?;
     // A new default model takes effect for the next transcription (queued ones included) and
     // voice message; free the old model's memory now if the engine is idle.
     if old.default_model_id != settings.default_model_id
@@ -636,6 +636,8 @@ pub(crate) fn prepare_and_queue(app: &AppHandle, id: String, source: &'static st
                     let db = state.db.lock().unwrap();
                     let _ = db.set_status(&id, RecordingStatus::New, None);
                     events::recording_updated(&app2, &db, &id);
+                    drop(db);
+                    crate::mcp::import_not_queued(&app2, &id);
                 }
             }
             Ok(Ok(worker::Prepared::NeedsDecode)) => {
@@ -764,6 +766,10 @@ pub fn submit_decoded_audio(
     track_import(&app, &id, source.unwrap_or("file"), true);
     if default_model_ready(&state).is_some() {
         queue_transcription(&app, &id, None, None).map_err(anyhow_err)?;
+    } else {
+        // the status changed after `store_pcm` sent the recording
+        events::recording_updated(&app, &state.db.lock().unwrap(), &id);
+        crate::mcp::import_not_queued(&app, &id);
     }
     let rec = state.db.lock().unwrap().recording(&id);
     rec.map_err(anyhow_err)

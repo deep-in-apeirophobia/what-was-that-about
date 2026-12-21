@@ -148,7 +148,8 @@ Rules in the catalogue:
   provider.
 - `import_recordings` needs absolute paths to existing files. Exports with a `path` need an
   absolute path whose folder exists, outside the app's data folder, and refuse to overwrite
-  (the file, or a Markdown export's slide folder) without `overwrite: true`. Exports without a
+  (the file, or a Markdown export's slide folder) without `overwrite: true`. They never write through
+  a link (symlink), which could lead into that folder. Exports without a
   path return the content inline.
 - No tool returns `settings.json`, the OpenRouter key, the MCP token or the library's file paths.
   Recording errors, job messages, failures from the app's commands, and the Moodle tools' notes,
@@ -275,8 +276,10 @@ Prompts are templates that tell the agent which tools to use: `summarize_recordi
    returns a job at once. The import tools (`import_recordings`, `import_url`,
    `import_moodle_recordings`) return the new recordings; their job is kind `import` with the
    recording's id, followed by kind `transcription`.
-2. The agent calls `wait_for_job` (at most 50 s per call, under Codex's 60 s tool limit) until the
-   state is `done`, `error` or `cancelled`. With a `progressToken` the call sends
+2. The agent calls `wait_for_job` (at most 50 s per call, under Codex's 60 s tool limit) again
+   while the state is `queued` or `running`. `done`, `error`, `cancelled` and `idle` are final.
+   `idle` means nothing is running or was started; for a new import the message says that no
+   installed model fits, so install one (`install_speech_model`), then call `transcribe`. With a `progressToken` the call sends
    `notifications/progress` on every change, at most twice a second.
 3. `get_job` and `list_jobs` poll; `cancel_job` stops.
 

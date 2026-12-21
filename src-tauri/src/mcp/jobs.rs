@@ -112,6 +112,23 @@ impl JobTracker {
         }
     }
 
+    /// Take back `tentative`, set just before a start that was refused: `before` (or `idle`)
+    /// is current again, unless an event replaced `tentative` in the meantime.
+    pub fn restore(&self, tentative: &JobOut, before: Option<JobOut>) {
+        let jobs = self.jobs.lock().unwrap();
+        let Some(e) = jobs.get(&key(tentative.kind, &tentative.id)) else {
+            return;
+        };
+        e.tx.send_if_modified(|cur| {
+            let ours = cur == tentative;
+            if ours {
+                *cur =
+                    before.unwrap_or_else(|| job(tentative.kind, &tentative.id, "idle", None, 0.0));
+            }
+            ours
+        });
+    }
+
     pub fn get(&self, k: &JobKey) -> Option<JobOut> {
         self.jobs
             .lock()
@@ -191,6 +208,11 @@ impl JobTracker {
             t.message = Some("Starts once the file is decoded.".into());
             self.set(t);
         }
+    }
+
+    /// The import is done and nothing was queued after it: no installed model fits.
+    pub fn import_not_queued(&self, id: &str) {
+        self.import_ended(id, "new", None);
     }
 
     /// The import ended: settle the transcription it was going to queue.
@@ -490,6 +512,68 @@ mod tests {
             state(&t, JobKind::Transcription, "r").as_deref(),
             Some("idle")
         );
+    }
+
+    #[test]
+    fn a_link_import_without_a_model_leaves_transcription_idle() {
+        let t = JobTracker::default();
+        t.import_started("r", true);
+        // a link import keeps this status until it is decoded, so "new" comes only once
+        t.on_recording_updated(&json!({ "id": "r", "status": "transcribing", "durationSec": 9.0 }));
+        t.on_recording_updated(&json!({ "id": "r", "status": "new", "durationSec": 9.0 }));
+        assert_eq!(state(&t, JobKind::Import, "r").as_deref(), Some("done"));
+        t.import_not_queued("r");
+        assert_eq!(
+            state(&t, JobKind::Transcription, "r").as_deref(),
+            Some("idle")
+        );
+        // one that runs isn't touched
+        t.set(job(JobKind::Transcription, "r", "running", None, 0.1));
+        t.import_not_queued("r");
+        assert_eq!(
+            state(&t, JobKind::Transcription, "r").as_deref(),
+            Some("running")
+        );
+    }
+
+    #[test]
+    fn a_browser_decoded_import_settles() {
+        let t = JobTracker::default();
+        t.import_started("r", false);
+        t.on_recording_updated(&json!({ "id": "r", "status": "needsDecode", "durationSec": null }));
+        // the decoded audio is stored, then the status changes
+        t.on_recording_updated(&json!({ "id": "r", "status": "needsDecode", "durationSec": 9.0 }));
+        assert_eq!(state(&t, JobKind::Import, "r").as_deref(), Some("running"));
+        t.on_recording_updated(&json!({ "id": "r", "status": "new", "durationSec": 9.0 }));
+        assert_eq!(state(&t, JobKind::Import, "r").as_deref(), Some("done"));
+    }
+
+    #[test]
+    fn a_refused_start_is_taken_back_unless_an_event_came() {
+        let t = JobTracker::default();
+        let k = key(JobKind::Transcription, "r");
+        let queued = job(JobKind::Transcription, "r", "queued", Some("queued"), 0.0);
+        let running = job(
+            JobKind::Transcription,
+            "r",
+            "running",
+            Some("transcribing"),
+            0.9,
+        );
+        t.set(running.clone());
+        t.set(queued.clone());
+        t.restore(&queued, Some(running.clone()));
+        assert_eq!(t.get(&k), Some(running.clone()));
+        // the running job finished before the start was refused
+        t.set(queued.clone());
+        t.on_transcription(&json!({ "recordingId": "r", "stage": "done", "progress": 1.0 }));
+        t.restore(&queued, Some(running));
+        assert_eq!(t.get(&k).unwrap().state, "done");
+        // nothing before: idle
+        let other = job(JobKind::Slides, "r", "running", Some("running"), 0.0);
+        t.set(other.clone());
+        t.restore(&other, None);
+        assert_eq!(state(&t, JobKind::Slides, "r").as_deref(), Some("idle"));
     }
 
     #[test]

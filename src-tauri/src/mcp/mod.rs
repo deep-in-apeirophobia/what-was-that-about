@@ -23,7 +23,7 @@ use wwta_mcp::discovery::{self, Endpoint};
 use wwta_mcp::CancellationToken;
 
 use crate::events;
-use crate::state::{store_settings, AppState};
+use crate::state::AppState;
 use app_backend::AppBackend;
 use jobs::JobTracker;
 
@@ -152,11 +152,10 @@ fn emit_status(app: &AppHandle) {
 #[tauri::command]
 pub fn mcp_regenerate_token(app: AppHandle) -> Result<Settings, String> {
     let state = app.state::<AppState>();
-    let old = state.settings();
-    let mut settings = old.clone();
-    settings.mcp.token = generate_token().map_err(|e| e.to_string())?;
-    store_settings(&state.paths.settings, &settings).map_err(|e| format!("{e:#}"))?;
-    *state.settings.write().unwrap() = settings.clone();
+    let token = generate_token().map_err(|e| e.to_string())?;
+    let (old, settings) = state
+        .update_settings(|s| s.mcp.token = token)
+        .map_err(|e| format!("{e:#}"))?;
     settings_changed(&app, &old, &settings);
     Ok(settings)
 }
@@ -187,17 +186,16 @@ pub fn start(app: AppHandle) {
 /// MCP is on but has no token (settings edited by hand): make one.
 fn ensure_token(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let mut s = state.settings();
+    let s = state.settings();
     if !s.mcp.enabled || !s.mcp.token.is_empty() {
         return;
     }
     match generate_token() {
         Ok(t) => {
-            s.mcp.token = t;
-            if let Err(e) = store_settings(&state.paths.settings, &s) {
+            if let Err(e) = state.update_settings(|s| s.mcp.token = t.clone()) {
                 log::warn!("couldn't save the new MCP token: {e:#}");
+                state.settings.write().unwrap().mcp.token = t;
             }
-            *state.settings.write().unwrap() = s;
         }
         Err(e) => log::error!("couldn't create an MCP token: {e}"),
     }
@@ -349,14 +347,26 @@ fn remove_endpoint(app: &AppHandle) {
     }
 }
 
-/// Before `save_settings` stores new settings: turning MCP on for the first time creates the
-/// access token.
-pub fn before_save(settings: &mut Settings) {
+/// `save_settings`: `new` replaces `settings`, except the access token, which only
+/// [`mcp_regenerate_token`] changes: the settings page may have sent these from before a new
+/// one was made. Turning MCP on for the first time creates it.
+pub fn before_save(settings: &mut Settings, new: Settings) {
+    let token = std::mem::take(&mut settings.mcp.token);
+    *settings = new;
+    settings.mcp.token = token;
     if settings.mcp.enabled && settings.mcp.token.is_empty() {
         match generate_token() {
             Ok(t) => settings.mcp.token = t,
             Err(e) => log::error!("couldn't create an MCP token: {e}"),
         }
+    }
+}
+
+/// An import finished, but no installed model could take its transcription: a transcription
+/// job that waited for it ends too.
+pub fn import_not_queued(app: &AppHandle, id: &str) {
+    if let Some(host) = app.try_state::<McpHost>() {
+        host.jobs.import_not_queued(id);
     }
 }
 
@@ -421,6 +431,27 @@ mod tests {
         assert!(a
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    }
+
+    #[test]
+    fn saving_settings_keeps_the_current_token() {
+        let mut current = Settings::default();
+        current.mcp.enabled = true;
+        current.mcp.token = "new".into();
+        let mut sent = current.clone();
+        sent.mcp.token = "old".into();
+        sent.mcp.port = 48000;
+        before_save(&mut current, sent);
+        assert_eq!(
+            (current.mcp.token.as_str(), current.mcp.port),
+            ("new", 48000)
+        );
+        // turned on for the first time: one is made
+        let mut current = Settings::default();
+        let mut sent = current.clone();
+        sent.mcp.enabled = true;
+        before_save(&mut current, sent);
+        assert!(current.mcp.token.len() > 30);
     }
 
     #[test]

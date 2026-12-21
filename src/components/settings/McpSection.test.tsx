@@ -152,6 +152,13 @@ describe("McpSection", () => {
     expect(screen.getByRole("button", { name: "Copy command" })).toBeTruthy();
   });
 
+  it("shows no HTTP setup for a new port until the server listens there", () => {
+    setup({ ...MCP_ON, port: 48000 }, LISTENING);
+    expect(screen.queryByRole("button", { name: "Copy command" })).toBeNull();
+    act(() => useMcp.setState({ status: { ...LISTENING, url: "http://127.0.0.1:48000/mcp" } }));
+    expect(screen.getByRole("button", { name: "Copy command" })).toBeTruthy();
+  });
+
   it("turns the AI switch off while changes are off", () => {
     setup({ ...MCP_ON, allowWrite: false, allowAi: true }, LISTENING);
     const ai = screen.getByRole("switch", { name: "Agents may use the AI features" });

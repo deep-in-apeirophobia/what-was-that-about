@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 use wwta_core::slides::Slide;
 use wwta_core::types::{
     Analysis, ChatMessage, ChatThread, Doc, FixSummary, ModelInfo, Note, NoteWithRecording,
-    SearchHit, Segment, Speaker, SpeakerProfile, TagSummary, Task, TaskFields,
+    SearchHit, Segment, Speaker, SpeakerProfile, TagSummary, Task,
 };
 
 pub use crate::error::{BResult, McpFail};
@@ -16,6 +16,7 @@ use crate::types::{
     AskIn, AskOut, DocIn, ExportIn, ExportOut, ImageOut, JobKey, JobOut, ListRecordings,
     MoodleCourseOut, MoodleImportOut, MoodleRecordingsOut, MoodleSiteOut, NoteIn, Page,
     RecordingDetailOut, RecordingOut, SearchIn, SlideExportIn, SpeakersOut, StatusOut, TaskIn,
+    TaskPatch,
 };
 
 /// What the connected agent may do right now.
@@ -133,11 +134,9 @@ pub trait Backend: Send + Sync + 'static {
     fn update_note(&self, id: &str, text: &str) -> impl Future<Output = BResult<Note>> + Send;
     fn delete_note(&self, id: &str) -> impl Future<Output = BResult<()>> + Send;
     fn create_task(&self, t: TaskIn) -> impl Future<Output = BResult<Task>> + Send;
-    fn update_task(
-        &self,
-        id: &str,
-        fields: TaskFields,
-    ) -> impl Future<Output = BResult<Task>> + Send;
+    /// Fields the patch leaves out keep the value they have when it is applied.
+    fn update_task(&self, id: &str, patch: TaskPatch)
+        -> impl Future<Output = BResult<Task>> + Send;
     fn set_task_done(&self, id: &str, done: bool) -> impl Future<Output = BResult<Task>> + Send;
     fn delete_task(&self, id: &str) -> impl Future<Output = BResult<()>> + Send;
     fn add_action_items(
@@ -173,8 +172,16 @@ pub trait Backend: Send + Sync + 'static {
         instruction: &str,
         cancel: CancellationToken,
     ) -> impl Future<Output = BResult<Doc>> + Send;
-    fn name_speakers(&self, id: &str) -> impl Future<Output = BResult<SpeakersOut>> + Send;
-    fn index_embeddings(&self, id: &str) -> impl Future<Output = BResult<()>> + Send;
+    fn name_speakers(
+        &self,
+        id: &str,
+        cancel: CancellationToken,
+    ) -> impl Future<Output = BResult<SpeakersOut>> + Send;
+    fn index_embeddings(
+        &self,
+        id: &str,
+        cancel: CancellationToken,
+    ) -> impl Future<Output = BResult<()>> + Send;
 
     // ---- appended by M1 (defaults keep other backends compiling)
 

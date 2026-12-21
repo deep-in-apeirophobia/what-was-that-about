@@ -417,7 +417,8 @@ export function McpSection({
             exe={status?.exePath ?? ""}
             os={os}
             showToken={showToken}
-            listening={status?.state === "listening"}
+            // right after a port change the status is still the old listener's
+            listening={status?.state === "listening" && status.url === mcpUrl(mcp.port)}
           />
         </Row>
       )}

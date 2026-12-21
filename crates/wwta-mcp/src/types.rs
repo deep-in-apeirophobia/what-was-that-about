@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use wwta_core::export::ExportOptions;
-use wwta_core::types::{Recording, RecordingStatus, Speaker, SpeakerTurn};
+use wwta_core::types::{Recording, RecordingStatus, Speaker, SpeakerTurn, Task, TaskFields};
 
 use crate::backend::Access;
 
@@ -164,6 +164,37 @@ pub struct JobOut {
     pub message: Option<String>,
     /// RFC 3339.
     pub updated_at: String,
+}
+
+/// What `update_task` changes; None keeps the task's value.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TaskPatch {
+    pub title: Option<String>,
+    pub details: Option<String>,
+    pub category: Option<String>,
+    pub priority: Option<String>,
+    /// "" clears it.
+    pub due: Option<String>,
+    /// "" clears it.
+    pub owner: Option<String>,
+}
+
+impl TaskPatch {
+    pub fn apply(self, old: Task) -> TaskFields {
+        let optional = |new: Option<String>, old: Option<String>| match new {
+            None => old,
+            Some(s) if s.trim().is_empty() => None,
+            Some(s) => Some(s),
+        };
+        TaskFields {
+            title: self.title.unwrap_or(old.title),
+            details: self.details.unwrap_or(old.details),
+            category: self.category.unwrap_or(old.category),
+            priority: self.priority.unwrap_or(old.priority),
+            due: optional(self.due, old.due),
+            owner: optional(self.owner, old.owner),
+        }
+    }
 }
 
 impl JobOut {

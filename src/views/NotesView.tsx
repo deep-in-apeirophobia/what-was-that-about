@@ -19,11 +19,16 @@ export function NotesView() {
 
   useEffect(() => {
     let alive = true;
-    const load = () =>
-      api
+    // answers can arrive out of order: only the latest request's counts
+    let latest = 0;
+    const load = () => {
+      const seq = ++latest;
+      const current = () => alive && seq === latest;
+      return api
         .listAllNotes()
-        .then((n) => alive && (setNotes(n), setError(null)))
-        .catch((e) => alive && setError(errorMessage(e)));
+        .then((n) => current() && (setNotes(n), setError(null)))
+        .catch((e) => current() && setError(errorMessage(e)));
+    };
     void load();
     // a connected agent added, edited or deleted a note
     const unlisten = onRecordingChanged(() => void load());

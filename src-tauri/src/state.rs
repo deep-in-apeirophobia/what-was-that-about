@@ -146,6 +146,22 @@ pub fn store_settings(path: &Path, s: &Settings) -> Result<()> {
 }
 
 impl AppState {
+    /// Change the saved settings: `change` gets the current ones, and the result is stored and
+    /// used, all under one lock, so two changes at once can't undo each other (a token made
+    /// new meanwhile stays). Returns the settings before and after. Don't read
+    /// `self.settings()` in `change`.
+    pub fn update_settings(
+        &self,
+        change: impl FnOnce(&mut Settings),
+    ) -> Result<(Settings, Settings)> {
+        let mut current = self.settings.write().unwrap();
+        let mut new = current.clone();
+        change(&mut new);
+        store_settings(&self.paths.settings, &new)?;
+        let old = std::mem::replace(&mut *current, new.clone());
+        Ok((old, new))
+    }
+
     pub fn settings(&self) -> Settings {
         self.settings.read().unwrap().clone()
     }

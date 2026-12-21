@@ -304,7 +304,8 @@ impl From<ModelInfo> for SpeechModelOut {
             disk_bytes: m.disk_bytes,
             homepage: m.homepage,
             status: m.status,
-            error: m.error,
+            // a failed import by file names that file
+            error: crate::scrub::opt(m.error),
         }
     }
 }

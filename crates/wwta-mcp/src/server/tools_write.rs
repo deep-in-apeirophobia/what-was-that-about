@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
-use wwta_core::types::{Note, Segment, Task, TaskFields};
+use wwta_core::types::{Note, Segment, Task};
 
 use super::inputs::*;
 use super::out::*;
@@ -12,16 +12,7 @@ use super::tools_read::check_out_path;
 use super::WwtaServer;
 use crate::backend::Backend;
 use crate::error::McpFail;
-use crate::types::{JobOut, NoteIn, RecordingOut, SlideExportIn, SpeakersOut, TaskIn};
-
-/// An optional field of `update_task`: None keeps the old value, "" clears it.
-fn opt_field(new: Option<String>, old: Option<String>) -> Option<String> {
-    match new {
-        None => old,
-        Some(s) if s.trim().is_empty() => None,
-        Some(s) => Some(s),
-    }
-}
+use crate::types::{JobOut, NoteIn, RecordingOut, SlideExportIn, SpeakersOut, TaskIn, TaskPatch};
 
 #[tool_router(router = write_tools, vis = "pub(super)")]
 impl<B: Backend> WwtaServer<B> {
@@ -339,25 +330,18 @@ impl<B: Backend> WwtaServer<B> {
         &self,
         Parameters(p): Parameters<UpdateTaskIn>,
     ) -> Result<Json<Task>, McpFail> {
-        let old = self
-            .backend
-            .tasks()
-            .await?
-            .into_iter()
-            .find(|t| t.id == p.task_id)
-            .ok_or_else(|| McpFail::invalid(format!("no task {}", p.task_id)))?;
-        let fields = TaskFields {
-            title: p.title.unwrap_or(old.title),
-            details: p.details.unwrap_or(old.details),
-            category: p.category.unwrap_or(old.category),
-            priority: p.priority.unwrap_or(old.priority),
-            due: opt_field(p.due, old.due),
-            owner: opt_field(p.owner, old.owner),
-        };
-        if fields.title.trim().is_empty() {
+        if p.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
             return Err(McpFail::invalid("title is empty"));
         }
-        out(self.backend.update_task(&p.task_id, fields).await?)
+        let patch = TaskPatch {
+            title: p.title,
+            details: p.details,
+            category: p.category,
+            priority: p.priority,
+            due: p.due,
+            owner: p.owner,
+        };
+        out(self.backend.update_task(&p.task_id, patch).await?)
     }
 
     /// Marks a task done or open again.

@@ -1371,7 +1371,7 @@
   },
   {
     "name": "generate_doc",
-    "description": "Uses the app's AI provider; may cost money and sends transcript text to it. Generates\na doc (study guide, quiz, minutes…) from a recording and saves it in the library;\n`template` names one of the app's templates. Can take minutes: raise your client's\ntool timeout if it gives up; the doc is saved either way (find it with `list_docs`).",
+    "description": "Uses the app's AI provider; may cost money and sends transcript text to it. Generates\na doc (study guide, quiz, minutes…) from a recording and saves it in the library;\n`template` names one of the app's templates. Can take minutes: raise your client's\ntool timeout if it gives up. A call that is cancelled before the doc is finished saves\nnothing; `list_docs` shows whether it was, and otherwise call this again.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {

@@ -24,6 +24,9 @@ const MIN_GAP: Duration = Duration::from_millis(500);
 /// AI tools report at least this often, so clients that reset their timeout on progress
 /// keep waiting.
 const HEARTBEAT: Duration = Duration::from_secs(5);
+/// A notification the client doesn't take in this long is given up on: progress is optional,
+/// and a stalled connection mustn't hold up the result.
+const SEND_LIMIT: Duration = Duration::from_secs(1);
 /// After a cancelled AI call, how long its backend gets to stop on its own.
 const CANCEL_GRACE: Duration = Duration::from_secs(2);
 
@@ -58,7 +61,7 @@ impl Reporter {
     }
 
     /// `total` None: `progress` counts seconds of an open-ended call.
-    async fn send(&mut self, progress: f64, total: Option<f64>, message: String) {
+    async fn send(&mut self, progress: f64, total: Option<f64>, message: String, limit: Duration) {
         let Some(token) = self.token.clone() else {
             return;
         };
@@ -69,8 +72,10 @@ impl Reporter {
         if let Some(total) = total {
             param = param.with_total(total);
         }
-        if let Err(e) = self.peer.notify_progress(param).await {
-            log::debug!("progress notification: {e}");
+        match tokio::time::timeout(limit.min(SEND_LIMIT), self.peer.notify_progress(param)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => log::debug!("progress notification: {e}"),
+            Err(_) => log::debug!("progress notification: the client isn't reading"),
         }
     }
 }
@@ -105,7 +110,8 @@ pub(super) async fn wait_for_job<B: Backend>(
             && sent.as_ref() != Some(&job)
             && (rep.wait_before_next().is_zero() || job.is_terminal())
         {
-            rep.send(job_progress(&job), Some(100.0), job_message(&job))
+            let left = deadline.saturating_duration_since(Instant::now());
+            rep.send(job_progress(&job), Some(100.0), job_message(&job), left)
                 .await;
             sent = Some(job.clone());
         }
@@ -145,7 +151,7 @@ where
     let mut rep = Reporter::new(ctx);
     let started = Instant::now();
     if rep.wanted() {
-        rep.send(0.0, None, format!("{label}…")).await;
+        rep.send(0.0, None, format!("{label}…"), SEND_LIMIT).await;
     }
     let mut beat = tokio::time::interval_at(started + HEARTBEAT, HEARTBEAT);
     loop {
@@ -154,7 +160,8 @@ where
             _ = cancel.cancelled() => break,
             _ = beat.tick(), if rep.wanted() => {
                 let secs = started.elapsed().as_secs();
-                rep.send(secs as f64, None, format!("{label}… {secs} s")).await;
+                rep.send(secs as f64, None, format!("{label}… {secs} s"), SEND_LIMIT)
+                    .await;
             }
         }
     }

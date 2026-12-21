@@ -12,7 +12,7 @@ use wwta_core::types::{
 use wwta_mcp::db_backend::DbBackend;
 use wwta_mcp::error::WRITE_OFF;
 use wwta_mcp::types::{
-    AskIn, DocIn, ExportIn, JobKey, JobKind, ListRecordings, NoteIn, SearchIn, TaskIn,
+    AskIn, DocIn, ExportIn, JobKey, JobKind, ListRecordings, NoteIn, SearchIn, TaskIn, TaskPatch,
 };
 use wwta_mcp::{Backend, CancellationToken, McpFail};
 
@@ -445,6 +445,26 @@ async fn exports_inline_and_to_a_path() {
     }
     assert!(!dir.path().join("new.txt").exists());
 
+    // nor through a link, whether the file itself or the slide images beside a Markdown one
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let settings = dir.path().join("settings.json");
+        std::fs::write(&settings, "{}").unwrap();
+        for (name, to) in [
+            ("l.txt", settings.clone()),
+            ("gone.txt", dir.path().join("x")),
+        ] {
+            let link = out.path().join(name);
+            symlink(&to, &link).unwrap();
+            let link = link.to_string_lossy().into_owned();
+            let msg = invalid(b.export(export_in("txt", Some(link), true)).await);
+            assert!(msg.contains("is a link"), "{msg}");
+        }
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{}");
+        assert!(!dir.path().join("x").exists());
+    }
+
     // agents may not change things: writing a file is a change
     std::fs::write(
         dir.path().join("settings.json"),
@@ -567,7 +587,7 @@ async fn jobs_writes_and_ai_need_the_app() {
     needs_app(b.update_note("n", "x").await);
     needs_app(b.delete_note("n").await);
     needs_app(b.create_task(TaskIn::default()).await);
-    needs_app(b.update_task("t", TaskFields::default()).await);
+    needs_app(b.update_task("t", TaskPatch::default()).await);
     needs_app(b.set_task_done("t", true).await);
     needs_app(b.delete_task("t").await);
     needs_app(b.add_action_items("r1", None).await);
@@ -576,8 +596,8 @@ async fn jobs_writes_and_ai_need_the_app() {
     needs_app(b.ask(AskIn::default(), ct()).await);
     needs_app(b.generate_doc(DocIn::default(), ct()).await);
     needs_app(b.revise_doc("d1", "x", ct()).await);
-    needs_app(b.name_speakers("r1").await);
-    needs_app(b.index_embeddings("r1").await);
+    needs_app(b.name_speakers("r1", CancellationToken::new()).await);
+    needs_app(b.index_embeddings("r1", CancellationToken::new()).await);
     let msg = b
         .transcribe("r1", None, None)
         .await

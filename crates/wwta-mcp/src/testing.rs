@@ -30,7 +30,7 @@ use crate::types::{
     AccessOut, AskIn, AskOut, DocIn, DocRef, ExportIn, ExportOut, ImageOut, JobKey, JobKind,
     JobOut, ListRecordings, MoodleCourseOut, MoodleImportOut, MoodleItemOut, MoodleRecordingsOut,
     MoodleSectionOut, MoodleSiteOut, NoteIn, Page, RecordingDetailOut, RecordingOut, SearchIn,
-    SlideExportIn, SpeakerRef, SpeakersOut, StatusOut, TaskIn,
+    SlideExportIn, SpeakerRef, SpeakersOut, StatusOut, TaskIn, TaskPatch,
 };
 
 /// Where the fake library lives; no tool result may contain it.
@@ -922,9 +922,9 @@ impl Backend for FakeBackend {
         })
     }
 
-    async fn update_task(&self, id: &str, fields: TaskFields) -> BResult<Task> {
+    async fn update_task(&self, id: &str, patch: TaskPatch) -> BResult<Task> {
         self.call(format!("update_task {id}"));
-        self.with(|l| l.db.update_task(id, &fields))
+        crate::db_backend::update_task(&self.lib.lock().unwrap().db, id, patch)
     }
 
     async fn set_task_done(&self, id: &str, done: bool) -> BResult<Task> {
@@ -1020,10 +1020,9 @@ impl Backend for FakeBackend {
         Ok(doc)
     }
 
-    async fn name_speakers(&self, id: &str) -> BResult<SpeakersOut> {
+    async fn name_speakers(&self, id: &str, cancel: CancellationToken) -> BResult<SpeakersOut> {
         self.known(id)?;
-        self.ai("name_speakers", &CancellationToken::new(), ())
-            .await?;
+        self.ai("name_speakers", &cancel, ()).await?;
         self.with(|l| {
             if let Some(v) = l.speakers.get_mut(id) {
                 for s in v.iter_mut().filter(|s| s.name.is_empty()) {
@@ -1035,10 +1034,9 @@ impl Backend for FakeBackend {
         })
     }
 
-    async fn index_embeddings(&self, id: &str) -> BResult<()> {
+    async fn index_embeddings(&self, id: &str, cancel: CancellationToken) -> BResult<()> {
         self.known(id)?;
-        self.ai("index_embeddings", &CancellationToken::new(), ())
-            .await?;
+        self.ai("index_embeddings", &cancel, ()).await?;
         self.with(|l| {
             l.indexed.push(id.to_string());
             Ok(())

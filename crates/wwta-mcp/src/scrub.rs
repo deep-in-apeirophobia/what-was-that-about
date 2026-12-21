@@ -12,13 +12,21 @@ use regex::Regex;
 pub fn paths(s: &str) -> String {
     static RES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     let res = RES.get_or_init(|| {
-        // The last segment of a path: up to its extension (file names may hold spaces and
-        // apostrophes, "Prof's intro.mp4"), or else words joined by single spaces ("Sam
-        // Smith") up to a `:` or `(`. Apostrophes are part of names (O'Brien) everywhere.
-        let last_win =
-            r#"(?:[^\\\r\n"<>|:]*?\.[A-Za-z0-9]{1,5}\b|[^\s"<>|:(\\]+(?: [^\s"<>|:(\\]+)*|)"#;
+        // The last segment of a path: up to its last extension (file names may hold spaces,
+        // dots and apostrophes, "2026.12.20 Prof's intro.mp4"), or else words joined by
+        // single spaces ("Sam Smith") up to a `:` or `(`. Apostrophes are part of names
+        // (O'Brien) everywhere. An extension holds a letter, so a date's ".20" isn't one.
+        // Where the end is unclear this takes more of the sentence, never less of the path.
+        let ext = r"\.[0-9]{0,4}[A-Za-z][A-Za-z0-9]{0,4}\b";
+        let last_win = format!(
+            r#"(?:[^\\\r\n"<>|:]*{ext}|[^\s"<>|:(\\]+(?: [^\s"<>|:(\\]+)*|)"#
+        );
+        // a `:` may be part of a POSIX name ("12:30.wav"), but ": " ends the path
+        let c = r#"(?:[^/\s"<>:]|:[^/\s"<>])"#;
         let last_posix =
-            r#"(?:[^/\s"<>]+(?: [^/\s"<>]+)*?\.[A-Za-z0-9]{1,5}\b|[^\s"<>/:(]+(?: [^\s"<>/:(]+)*|)"#;
+            format!(r#"(?:{c}+(?: {c}+)*{ext}|[^\s"<>/:(]+(?: [^\s"<>/:(]+)*|)"#);
+        // a folder name may hold single spaces, but " to /" between two paths doesn't make one
+        let dir = r#"[^/\s"<>]+(?: [^/\s"<>]+)*/"#;
         vec![
             // a link's query can carry a session or a signed-URL credential (first, before
             // the path rules can take the link's path apart)
@@ -40,13 +48,27 @@ pub fn paths(s: &str) -> String {
                 .unwrap(),
                 "<path>",
             ),
+            // C:/… (not a scheme: those have more than one letter)
+            (
+                Regex::new(&format!(r"(?i)\b[A-Z]:/(?:{dir})*{last_posix}")).unwrap(),
+                "<path>",
+            ),
             // a POSIX path doesn't follow a letter, digit or `.%~-_`, so a link's own path
             // (after its host) isn't taken for one, while `file:///home/…`, backticks and
-            // brackets are; a folder name may hold single spaces, but " to /" between two
-            // paths doesn't make one
+            // brackets are
             (
                 Regex::new(&format!(
-                    r#"(^|[^\w.%~-])(?:/home/|/Users/|/root/|/tmp/|/var/|/mnt/|/media/|/run/|/private/|/Volumes/|/opt/|/srv/)(?:[^/\s"<>]+(?: [^/\s"<>]+)*/)*{last_posix}"#
+                    r#"(^|[^\w.%~-])(?:/home/|/Users/|/root/|/tmp/|/var/|/mnt/|/media/|/run/|/private/|/Volumes/|/opt/|/srv/)(?:{dir})*{last_posix}"#
+                ))
+                .unwrap(),
+                "${1}<path>",
+            ),
+            // any other root (/data/…, /nix/…), where a path can start: after a space, quote,
+            // bracket or `=`, or in a file:// link. With at least one folder or an extension,
+            // so "/mcp" stays.
+            (
+                Regex::new(&format!(
+                    r#"(^|[\s'"`(\[=,;]|file://)/(?:(?:{dir})+{last_posix}|{c}+{ext})"#
                 ))
                 .unwrap(),
                 "${1}<path>",
@@ -164,5 +186,53 @@ mod tests {
             paths("no file /Users/Sam Smith/Music/talk 1.mp3 here"),
             "no file <path> here"
         );
+        // dots inside the name
+        for name in [
+            "2026.12.20 John Smith.mp4",
+            "Dr.Smith notes.mp4",
+            "2026.12.20 John Smith",
+            "v1.2 Dr. Sam (final).wav",
+        ] {
+            assert_eq!(
+                paths(&format!(r"opening C:\Users\Sam\{name}: access denied")),
+                "opening <path>: access denied"
+            );
+            assert_eq!(
+                paths(&format!("opening /home/sam/{name}: access denied")),
+                "opening <path>: access denied"
+            );
+        }
+        assert_eq!(
+            paths("opening /home/sam/Lecture 12:30 Sam.mp4: gone"),
+            "opening <path>: gone"
+        );
+        // any root folder, and drives with forward slashes
+        for p in [
+            "/data/sam/private.mp4",
+            "/data/Sam Smith/talk 1.mp4",
+            "/nas/x/2026.12.20 John Smith.mp4",
+            "/private.mp4",
+            "D:/Lectures/Sam Smith.mp4",
+        ] {
+            assert_eq!(
+                paths(&format!("can't open {p}: gone")),
+                "can't open <path>: gone"
+            );
+            assert_eq!(paths(&format!("can't open '{p}'")), "can't open '<path>'");
+        }
+        assert_eq!(
+            paths("file:///data/sam/a.mp4 failed"),
+            "file://<path> failed"
+        );
+        // links, fractions and single names stay
+        for s in [
+            "HTTP 404 for https://lms.example/data/course/v.mp4 (gone)",
+            "see http://127.0.0.1:47821/mcp",
+            "audio/wav and 3/4 of 12/20/2026",
+            "POST /mcp failed",
+            "wwta://recording/r1/transcript",
+        ] {
+            assert_eq!(paths(s), s);
+        }
     }
 }
