@@ -538,8 +538,9 @@ its own provider; only semantic search still reaches OpenRouter. See
 Analytics (`track_ai`) record the kind of request, model, latency, token counts, cost, and
 counts such as tool calls, compactions and draft edits. For a local agent, `model` is
 `agent:<preset>` or `agent:<preset>/<model id>` and `provider` is `"agent"`. Prompts, answers, transcripts and doc
-HTML are never included. Failures other than cancellation, auth, credits, rate limits and
-network errors are reported to Sentry.
+HTML are never included. Failures are reported to Sentry, except cancellation, auth, credits,
+rate limits, network errors and a local agent that is missing, needs sign-in, stopped or timed
+out (`agent_missing`, `agent_auth`, `agent_crashed`, `agent_timeout`).
 
 ## Where to look in the code
 

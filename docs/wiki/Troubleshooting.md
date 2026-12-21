@@ -58,7 +58,7 @@ Press **Test** under **Settings → AI features** after each fix. [Using a local
 
 **Answers are slow.** Agents start a session with a large built-in prompt for every request, so they are slower than OpenRouter. Fix transcript is the slowest, since it sends many small parts.
 
-**Semantic search is off with a local agent.** It needs embeddings, which only OpenRouter provides here. Add an OpenRouter key as well; the other AI features keep using the agent.
+**Semantic search is off with a local agent.** It needs embeddings, which only OpenRouter provides here. Add an **OpenRouter API key** in **Settings → AI features** as well (the field is below the agent's settings); the other AI features keep using the agent.
 
 **An answer is wrong.** Click its citations and listen. If the transcript itself is wrong there, fix the sentence and ask again. A model with more reasoning effort can also help.
 

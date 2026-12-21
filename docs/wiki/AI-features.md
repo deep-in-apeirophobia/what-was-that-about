@@ -38,7 +38,7 @@ Ask a question about one recording in its **Ask AI** tab, or about all of them o
 Answers link to the sentences they come from. Click a time to hear it. That's the quickest way to check an answer, and worth doing for anything that matters, because AI models make mistakes.
 
 - Keep as many conversations as you like and switch between them above the chat.
-- Attach images, or record a voice message with the microphone button. If the model accepts audio, a voice message of up to five minutes is sent to it as sound. Otherwise the app transcribes it on your computer and sends the text. If the model can't take images, a small OpenAI model on OpenRouter describes them. A local agent that can't take images gets a line saying an image was attached instead; nothing goes to OpenRouter.
+- Attach images, or record a voice message with the microphone button. If the model accepts audio, a voice message of up to five minutes is sent to it as sound. Otherwise the app transcribes it on your computer and sends the text. If the model can't take images, a small OpenAI model on OpenRouter describes them. A local agent that can't take images gets a line saying an image was attached instead, or the description if the image already has one from before you switched; nothing goes to OpenRouter.
 - Choose **All speakers** below the conversation to limit the question to what certain people said.
 
 ## Docs

@@ -965,11 +965,12 @@ function getModel(id: string): ModelInfo {
 }
 
 /** Throws the error the real backend gives when the chosen AI provider can't run. */
+function requireOpenRouterKey(): void {
+  if (!settings.openrouterApiKey.trim()) throw new Error("No OpenRouter API key. Add one in Settings to use AI features.");
+}
+
 function requireAi(): void {
-  if (settings.aiProvider !== "agent") {
-    if (!settings.openrouterApiKey.trim()) throw new Error("No OpenRouter API key. Add one in Settings to use AI features.");
-    return;
-  }
+  if (settings.aiProvider !== "agent") return requireOpenRouterKey();
   const a = settings.agent;
   if (!a.preset) throw new Error("agent not installed: choose an agent in Settings");
   if (a.preset === "custom") {
@@ -1245,6 +1246,7 @@ async function runTranscription(s: RecState, model: ModelInfo): Promise<void> {
     await sleep(1600);
     if (!recs.has(id) || s.rec.status !== "ready") return;
     s.analysis = bankAnalysis(s.bank, s.segments);
+    s.analysis.model = aiModelLabel();
     if (settings.autoAddTasks && addActionItems(s, null).length) emit("tasks://changed", null);
     touch(s);
   }
@@ -1978,7 +1980,8 @@ export const handlers: Record<string, Handler> = {
     return reverted.map((x) => ({ ...x }));
   },
   index_embeddings: async (args) => {
-    requireAi();
+    // embeddings always use OpenRouter, whatever runs the other AI features
+    requireOpenRouterKey();
     const s = getRec(str(args, "id"));
     if (!s.segments.length) throw new Error("Nothing to index yet.");
     await sleep(1400);

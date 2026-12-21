@@ -685,6 +685,11 @@ async fn describe_attachment(
     Ok(())
 }
 
+/// An image that a model without image support knows nothing about but its name.
+fn image_not_described(a: &ChatAttachment) -> bool {
+    a.kind == "image" && a.text.as_deref().unwrap_or("").trim().is_empty()
+}
+
 /// What a model gets instead of a file it can't take (or that was left out).
 fn stand_in(a: &ChatAttachment) -> String {
     let text = a.text.as_deref().unwrap_or("").trim();
@@ -1655,10 +1660,11 @@ async fn ask_inner(
         parts.extend(attachment_parts(ai, &caps, a, as_file, &question).await?);
     }
     // a local agent that can't take images got only a line saying one was attached (no other
-    // model describes it on this path): say so under the answer
+    // model describes it on this path): say so under the answer. A description saved by an
+    // earlier try with another model does reach the agent, so it needs no note.
     let context_note = (ai.backend.is_agent()
         && !caps.image
-        && attachments.iter().any(|a| a.kind == "image"))
+        && attachments.iter().any(image_not_described))
     .then(|| "The agent can't see images, so it only knew that an image was attached.".to_string());
 
     // earlier messages, the oldest folded into the thread summary when they'd crowd out
@@ -2092,6 +2098,11 @@ mod tests {
             stand_in(&image),
             "[Attached image \"photo.png\" (not available to you)]"
         );
+        // the note under the answer: only when the agent got no description either
+        assert!(image_not_described(&image));
+        assert!(image_not_described(&attachment("image", Some(" "))));
+        assert!(!image_not_described(&attachment("image", Some("A cat"))));
+        assert!(!image_not_described(&attachment("audio", None)));
         // an agent that takes audio gets short clips as files
         assert!(send_file_now(&caps, &attachment("audio", None), true));
     }

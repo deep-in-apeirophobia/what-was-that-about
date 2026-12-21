@@ -1,7 +1,7 @@
 // Settings → AI features with "Local agent" chosen: which coding agent runs the AI features,
 // how it starts, a test, and its models. Onboarding reuses the detection, test and result parts.
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { Check, Copy, LogIn, RefreshCw } from "lucide-react";
 import { api } from "../../lib/api";
@@ -55,9 +55,20 @@ export function splitArgs(text: string): string[] {
   return out;
 }
 
+function quoteArg(a: string): string {
+  if (a !== "" && !/[\s"']/.test(a)) return a;
+  if (!a.includes('"')) return `"${a}"`;
+  if (!a.includes("'")) return `'${a}'`;
+  // both kinds: each double quote in single quotes, the rest in double quotes
+  return a
+    .split(/("+)/)
+    .filter(Boolean)
+    .map((part) => (part.startsWith('"') ? `'${part}'` : `"${part}"`))
+    .join("");
+}
+
 /** The reverse of `splitArgs`, quoting arguments that need it. */
-export const joinArgs = (args: string[]): string =>
-  args.map((a) => (a === "" || /[\s"']/.test(a) ? (a.includes('"') ? `'${a}'` : `"${a}"`) : a)).join(" ");
+export const joinArgs = (args: string[]): string => args.map(quoteArg).join(" ");
 
 /** `NAME=value` lines → pairs; `bad` lists the lines that aren't in that form. */
 export function parseEnv(text: string): { env: [string, string][]; bad: string[] } {
@@ -109,6 +120,16 @@ export function useAgentProbe(agent: AgentSettings, ensureSaved?: () => Promise<
   const [testing, setTesting] = useState(false);
   const [signingIn, setSigningIn] = useState<string | null>(null);
   const key = launchKey(agent);
+  // the settings on screen now; null once the section is gone (another page or provider)
+  const current = useRef<string | null>(key);
+  useEffect(() => {
+    current.current = key;
+    return () => {
+      current.current = null;
+    };
+  }, [key]);
+  /** Whether `agent` as it was when this render's `test` started is still what is set. */
+  const isCurrent = () => current.current === key;
 
   const test = async (): Promise<AgentProbe> => {
     setTesting(true);
@@ -137,7 +158,7 @@ export function useAgentProbe(agent: AgentSettings, ensureSaved?: () => Promise<
   };
 
   const probe = result?.key === key ? result.probe : null;
-  return { probe, testing, signingIn, test, signIn };
+  return { probe, testing, signingIn, test, signIn, isCurrent };
 }
 
 // ---- small pieces ------------------------------------------------------------------------
@@ -425,7 +446,7 @@ export function AiProviderRow({ settings, update }: { settings: Settings; update
 export function AgentRows({ settings, update }: { settings: Settings; update: Update }) {
   const agent = settings.agent;
   const { statuses, checking, refresh } = useAgentDetection();
-  const { probe, testing, signingIn, test, signIn } = useAgentProbe(agent);
+  const { probe, testing, signingIn, test, signIn, isCurrent } = useAgentProbe(agent);
   const setAgent = (partial: Partial<AgentSettings>) => update({ agent: { ...agent, ...partial } });
 
   const status = statuses?.find((s) => s.id === agent.preset);
@@ -446,8 +467,9 @@ export function AgentRows({ settings, update }: { settings: Settings; update: Up
   const runTest = async () => {
     const p = await test();
     const back = useApp.getState().returnFromSettings;
-    // came here from a "Set up AI" prompt: offer the way back once the agent works
-    if (p.ok && back) toast.success(`${p.info?.name ?? name} is ready`, undefined, { label: "Go back", onClick: () => useApp.getState().navigate(back) });
+    // came here from a "Set up AI" prompt: offer the way back once the agent works (not for
+    // one that was replaced while its test ran)
+    if (p.ok && back && isCurrent()) toast.success(`${p.info?.name ?? name} is ready`, undefined, { label: "Go back", onClick: () => useApp.getState().navigate(back) });
   };
 
   return (

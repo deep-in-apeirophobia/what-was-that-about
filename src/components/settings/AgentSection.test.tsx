@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { AgentInfo, AgentProbe, AgentSettings, PresetStatus, Settings } from "../../lib/types";
 
 vi.mock("../../lib/api", async (importOriginal) => ({
@@ -15,6 +15,8 @@ vi.mock("../../lib/api", async (importOriginal) => ({
 const { api } = await import("../../lib/api");
 const { AgentRows, AiProviderRow, joinArgs, parseEnv, readyLine, splitArgs } = await import("./AgentSection");
 const { useSettings } = await import("../../store/settings");
+const { useApp } = await import("../../store/app");
+const { toast } = await import("../../store/toasts");
 
 const mocked = api as unknown as Record<"saveSettings" | "detectAgents" | "probeAgent" | "authenticateAgent", ReturnType<typeof vi.fn>>;
 
@@ -191,6 +193,38 @@ describe("AI provider and agent rows", () => {
   });
 });
 
+describe("the way back after a test", () => {
+  const start = () => {
+    useSettings.setState({ settings: { ...base, aiProvider: "agent", agent: { ...AGENT, preset: "claude" } } });
+    useApp.setState({ returnFromSettings: { name: "library" } });
+    let finish!: (p: AgentProbe) => void;
+    mocked.probeAgent.mockReturnValue(new Promise<AgentProbe>((r) => (finish = r)));
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    return () => act(async () => finish(ok));
+  };
+
+  it("is offered when the tested agent is still the chosen one", async () => {
+    const success = vi.spyOn(toast, "success").mockImplementation(() => undefined as never);
+    await start()();
+    expect(success).toHaveBeenCalledWith("Claude Code is ready", undefined, expect.objectContaining({ label: "Go back" }));
+    success.mockRestore();
+  });
+
+  it("is not offered for an agent or provider that was replaced meanwhile", async () => {
+    const success = vi.spyOn(toast, "success").mockImplementation(() => undefined as never);
+    const finish = start();
+    fireEvent.click(screen.getByRole("radio", { name: /Gemini CLI/ }));
+    await finish();
+    cleanup();
+    const finish2 = start();
+    fireEvent.click(screen.getByRole("radio", { name: "OpenRouter" }));
+    await finish2();
+    expect(success).not.toHaveBeenCalled();
+    success.mockRestore();
+  });
+});
+
 describe("a missing agent", () => {
   const hint = STATUSES[2].installHint;
 
@@ -212,6 +246,9 @@ describe("text helpers", () => {
     expect(splitArgs(`acp  --x "a b" 'c"d' ""`)).toEqual(["acp", "--x", "a b", 'c"d', ""]);
     expect(splitArgs("   ")).toEqual([]);
     expect(joinArgs(["acp", "a b", 'c"d', ""])).toBe(`acp "a b" 'c"d' ""`);
+    for (const both of [`a'b"c`, `"it's"`, `'""'`, `say "don't stop"`]) {
+      expect(splitArgs(`${joinArgs([both, "--extra"])} -v`)).toEqual([both, "--extra", "-v"]);
+    }
     const args = ["--flag", "two words", ""];
     expect(splitArgs(joinArgs(args))).toEqual(args);
   });

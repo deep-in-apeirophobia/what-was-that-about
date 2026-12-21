@@ -19,14 +19,14 @@ Changes save as you make them. The API key is the exception and saves when you p
 | Setting | Default | What it does |
 |---|---|---|
 | AI provider | OpenRouter | **OpenRouter**, or **Local agent**: a coding agent installed on this computer. See [Using a local agent](Using-a-local-agent.md). |
-| OpenRouter API key | None | Turns the AI features on with OpenRouter. Stored on this computer only. |
+| OpenRouter API key | None | Turns the AI features on with OpenRouter. With a local agent it is optional and only used for semantic search. Stored on this computer only. |
 | Language model | `deepseek/deepseek-v4-flash` | Used by every AI feature with OpenRouter. The list shows only models that can use tools, which Ask and Docs need. |
 | Reasoning effort | Default | How long reasoning models think. Higher is slower and costs more. A local agent uses it only if it offers the choice. |
 | AI output language | Auto | Auto answers in the language of the recording. English and Persian can be forced. |
 | Analyze automatically | Off | Analyzes every recording as soon as it's transcribed. |
 | Add action items to Tasks | Off | Puts everything an analysis finds on your task list without asking. |
 
-With **Local agent** selected, the key and language model rows are replaced by these:
+With **Local agent** selected, these rows replace the language model, and the key moves below them:
 
 | Setting | Default | What it does |
 |---|---|---|

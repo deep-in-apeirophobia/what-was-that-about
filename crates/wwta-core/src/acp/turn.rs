@@ -41,6 +41,9 @@ struct Limits {
     idle: Duration,
     /// One prompt may not take longer than this.
     prompt: Duration,
+    /// After a tool call finished the task (`finish_doc`) the agent may still end its turn, so
+    /// that it reports the cost, but no longer than this.
+    finish: Duration,
     /// How often the cancel flag is looked at.
     poll: Duration,
 }
@@ -50,6 +53,7 @@ impl Default for Limits {
         Self {
             idle: Duration::from_secs(180),
             prompt: Duration::from_secs(30 * 60),
+            finish: Duration::from_secs(10),
             poll: Duration::from_millis(100),
         }
     }
@@ -233,14 +237,22 @@ impl Turn {
             self.stats.requests += 1;
             let stop = self
                 .play(&mut session, &mut calls, host, req.cancel, limits)
-                .await?;
+                .await;
+            // the task is done: how the agent ended its turn after that doesn't matter
+            if host.finished() && !req.cancel.load(Ordering::Relaxed) {
+                if let Err(e) = stop {
+                    log::info!("the agent finished the task, then its turn failed: {e:#}");
+                }
+                break std::mem::take(&mut self.answer);
+            }
+            let stop = stop?;
             match stop {
                 StopReason::Refusal => return Err(AcpError::Refused.into()),
                 StopReason::Cancelled => return Err(AcpError::Cancelled.into()),
                 StopReason::EndTurn | StopReason::MaxTokens | StopReason::MaxTurnRequests => {}
             }
             // past the round limit (ours or the agent's) the answer is what there is
-            if host.finished() || self.limit_hit || stop == StopReason::MaxTurnRequests {
+            if self.limit_hit || stop == StopReason::MaxTurnRequests {
                 break std::mem::take(&mut self.answer);
             }
             match host.follow_up(&self.answer) {
@@ -269,6 +281,8 @@ impl Turn {
         limits: Limits,
     ) -> anyhow::Result<StopReason> {
         let too_long = Instant::now() + limits.prompt;
+        // set while the task is finished (an edit after `finish_doc` opens it again)
+        let mut finish_by: Option<Instant> = None;
         let mut idle = Instant::now() + limits.idle;
         loop {
             let waited = {
@@ -284,6 +298,9 @@ impl Turn {
                         Some(call) = calls.recv() => {
                             self.on_call(call, host).await;
                             idle = Instant::now() + limits.idle;
+                            finish_by = host.finished().then(|| {
+                                finish_by.unwrap_or_else(|| Instant::now() + limits.finish)
+                            });
                             break Waited::ToolCall;
                         }
                         _ = poll.tick() => {
@@ -292,7 +309,7 @@ impl Turn {
                             }
                         }
                         _ = tokio::time::sleep_until(idle) => break Waited::Idle,
-                        _ = tokio::time::sleep_until(too_long) => break Waited::TooLong,
+                        _ = tokio::time::sleep_until(finish_by.map_or(too_long, |f| f.min(too_long))) => break Waited::TooLong,
                     }
                 }
             };
@@ -1180,6 +1197,36 @@ mod tests {
         let log = log.lock().unwrap();
         assert_eq!(log.prompts.len(), 2);
         assert!(prompt_text(&log.prompts[1]).starts_with("You haven't written the doc yet."));
+    }
+
+    /// What the agent does after `finish_doc` can't lose the finished doc.
+    #[tokio::test]
+    async fn a_finished_doc_survives_a_crash_or_a_hang() {
+        for last in [FakeStep::Crash, FakeStep::Sleep(60_000)] {
+            let mut h = doc_host();
+            let cancel = AtomicBool::new(false);
+            let hangs = last != FakeStep::Crash;
+            let script = vec![turn(vec![
+                tool("write_draft", json!({ "html": SKELETON })),
+                tool(
+                    "edit_draft",
+                    json!({"old": "  // end: items", "new": "  { q: \"y\", seg: 1 },\n  // end: items"}),
+                ),
+                tool("finish_doc", json!({})),
+                last,
+            ])];
+            let limits = Limits {
+                finish: Duration::from_millis(200),
+                ..Limits::default()
+            };
+            let run = run(script, doc_context("quiz"), None, &mut h, &cancel, limits);
+            let (out, log) = tokio::time::timeout(Duration::from_secs(20), run)
+                .await
+                .expect("ends soon after finish_doc");
+            let answer = out.answer.unwrap();
+            assert_eq!(h.tools.doc_result(&answer).unwrap().source, "draft");
+            assert_eq!(log.lock().unwrap().cancelled, hangs);
+        }
     }
 
     #[tokio::test]

@@ -38,7 +38,7 @@ There are two paths:
 
 | Item | Where | What it does |
 |---|---|---|
-| `llm::Backend` | [`llm.rs`](../../crates/wwta-core/src/llm.rs) | `enum Backend { OpenRouter(Client), Agent(AgentClient) }`. `complete(model, messages, json_mode, max_tokens)` dispatches; the agent arm ignores `model` and `max_tokens`, and callers stop it by dropping the future. `is_agent()`, `model_label()`: the label stored with results and sent in telemetry, `agent:<preset>` or `agent:<preset>/<model>`, and always just `agent:custom` for a custom command, so no program name or path is ever included. The model id comes from the agent, so `acp::safe_model_id` turns one that could be a path or free text into `other`. `Clone + Send + Sync`, so the fix batches' spawned tasks keep working. |
+| `llm::Backend` | [`llm.rs`](../../crates/wwta-core/src/llm.rs) | `enum Backend { OpenRouter(Client), Agent(AgentClient) }`. `complete(model, messages, json_mode, max_tokens)` dispatches; the agent arm ignores `model` and `max_tokens`, and callers stop it by dropping the future. `is_agent()`, `model_label()`: the label stored with results and sent in telemetry, `agent:<preset>` or `agent:<preset>/<model>`, and always just `agent:custom` for a custom command, so no program name or path is ever included. The model id comes from the agent, so `acp::safe_model_id` turns one that looks like free text or a full path into `other`: spaces, a backslash, a drive letter, more than two `/`, a leading `/`, `.` or `~`, or over 64 characters. A short relative path has the shape of a normal id (`openai/gpt-6`) and passes. `Clone + Send + Sync`, so the fix batches' spawned tasks keep working. |
 | `agent::run_with` | [`agent/mod.rs`](../../crates/wwta-core/src/agent/mod.rs) | Takes a `RunRequest` and a `Host`, returns `RunOutcome`. The OpenRouter arm is `Agent::new(...).run(host)` unchanged; the agent arm is `acp::turn::run_turn`. |
 | `Ai::new` | [`ai.rs`](../../src-tauri/src/ai.rs) | Builds the backend from `settings.ai_provider`: an OpenRouter client from the key, or `state.agent_client()`. |
 | `Settings::ai_ready()` | [`types.rs`](../../crates/wwta-core/src/types.rs) | A key with OpenRouter, a non-empty `agent.preset` with a local agent. The UI's `hasApiKey`/`aiReady` in [`settings.ts`](../../src/store/settings.ts) mirror it; `hasOpenRouterKey` gates semantic search, which stays on OpenRouter. |
@@ -152,7 +152,11 @@ app itself makes no network request on this path.
   state resets. The failed request isn't retried; the next one starts the agent again.
 - **Shutdown** (`AgentClient::shutdown`, on a settings change, when idle and on exit): close the
   agent's stdin and give it 1 s to exit, then on Unix SIGTERM to the group and SIGKILL 1 s later,
-  on Windows end the job. About 2.2 s at most.
+  on Windows end the job. About 2.2 s at most. An agent that hasn't answered `initialize` yet
+  is stopped right away (its process group gets SIGTERM, then SIGKILL 2 s later), and the
+  requests waiting for it fail with `AcpError::Crashed`.
+- **`session/new`** runs in a task of its own. If the request is cancelled before the agent
+  answers, the task still takes the reply and closes that session; its slot is taken until then.
 - **App exit**: the `RunEvent::Exit` handler in [`lib.rs`](../../src-tauri/src/lib.rs) calls
   `AppState::shutdown_agent` and waits for it up to 3 s.
 - **Timeouts**:
@@ -305,7 +309,9 @@ message's `contextNote`).
      never changes the draft.
    - a permission request → the policy above.
    - `usage_update` → remembered for `caps()` and usage.
-5. After the turn: if `host.finished()` (Docs called `finish_doc`), done. Otherwise
+5. Once `host.finished()` (Docs called `finish_doc`), the agent has 10 s to end its turn, which
+   is when it reports the cost; after that the turn is cancelled. The doc counts as done
+   however that turn ends, also when the agent crashes. If the task isn't finished,
    `host.follow_up(&answer)` may return a nudge, which is sent as another `session/prompt` in the
    same session, up to `ToolBox`'s `MAX_NUDGES`.
 6. Limits: the turn counts tool calls against `max_rounds`; past it, every call returns "You

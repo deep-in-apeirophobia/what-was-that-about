@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::{mpsc, oneshot, Mutex, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, oneshot, watch, Mutex, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 
 use super::process::{self, ProcessTree};
@@ -67,6 +67,9 @@ pub(super) struct Inner {
     launcher: Launcher,
     slots: Arc<Semaphore>,
     conn: Mutex<Option<Arc<Conn>>>,
+    /// Changes with every [`AgentClient::shutdown`], which gives up a start still going on
+    /// (it holds `conn` until the agent answered `initialize`).
+    stop: watch::Sender<u64>,
     /// Sessions open (and other requests running); the idle timer waits for 0.
     active: AtomicUsize,
     idle_epoch: AtomicU64,
@@ -115,6 +118,7 @@ impl AgentClient {
                 launcher,
                 slots,
                 conn: Mutex::new(None),
+                stop: watch::channel(0).0,
                 active: AtomicUsize::new(0),
                 idle_epoch: AtomicU64::new(0),
                 context_size: StdMutex::new(None),
@@ -241,17 +245,29 @@ impl AgentClient {
             _permit: permit,
         };
         let conn = inner.conn().await?;
-        let (id, options) = inner.new_session(&conn, &req).await?;
-        let (tx, rx) = mpsc::unbounded_channel();
-        lock(&conn.rpc.sessions).insert(id.clone(), tx);
-        let prefix = match conn.caps.system_prompt {
-            SystemPromptSupport::None => req.system.filter(|s| !s.trim().is_empty()),
-            _ => None,
-        };
-        let login_hint = presets::login_hint(&inner.cfg.preset);
-        // From here the session owns the cleanup (forget it, `session/close`, free the slot),
-        // also when this future is dropped while the options are being set.
-        let session = Session::new(id.clone(), conn.clone(), slot, rx, prefix, login_hint);
+        // `session/new` runs in a task of its own: when this future is dropped meanwhile (a
+        // cancelled request), the task still takes the reply, and dropping the session it
+        // made closes that on the agent and frees the slot.
+        let task = tokio::spawn({
+            let (inner, conn) = (inner.clone(), conn.clone());
+            async move {
+                let (id, options) = inner.new_session(&conn, &req).await?;
+                let (tx, rx) = mpsc::unbounded_channel();
+                lock(&conn.rpc.sessions).insert(id.clone(), tx);
+                let prefix = match conn.caps.system_prompt {
+                    SystemPromptSupport::None => req.system.filter(|s| !s.trim().is_empty()),
+                    _ => None,
+                };
+                let login_hint = presets::login_hint(&inner.cfg.preset);
+                // From here the session owns the cleanup (forget it, `session/close`, free
+                // the slot), also when the options below are never set.
+                let session = Session::new(id.clone(), conn, slot, rx, prefix, login_hint);
+                Ok::<_, AcpError>((id, options, session))
+            }
+        });
+        let (id, options, session) = task
+            .await
+            .map_err(|_| AcpError::Protocol("opening a session failed".into()))??;
         if !conn.rpc.alive() {
             return Err(AcpError::Crashed);
         }
@@ -263,8 +279,11 @@ impl AgentClient {
     /// Stop the agent and every process it started, if running: close its stdin, give it 1 s
     /// to exit, then end the rest of the tree (Unix: SIGTERM to the process group, SIGKILL
     /// 1 s later; Windows: the job object). Done within about 2.2 s; dropping the future
-    /// early still kills the tree. Later requests start the agent again.
+    /// early still kills the tree. An agent that is still starting is killed right away, and
+    /// the requests waiting for it fail with [`AcpError::Crashed`]. Later requests start the
+    /// agent again.
     pub async fn shutdown(&self) {
+        self.inner.stop.send_modify(|n| *n += 1);
         let conn = self.inner.conn.lock().await.take();
         if let Some(c) = conn {
             c.shutdown().await;
@@ -348,6 +367,8 @@ pub(super) struct Slot {
 impl Inner {
     /// The running connection, started if needed.
     async fn conn(self: &Arc<Self>) -> Result<Arc<Conn>, AcpError> {
+        // from before the lock: a shutdown also ends the wait of requests queued behind a start
+        let mut stop = self.stop.subscribe();
         let mut g = self.conn.lock().await;
         if self.closed.load(Ordering::SeqCst) {
             return Err(AcpError::Crashed);
@@ -360,7 +381,13 @@ impl Inner {
         if let Some(old) = g.take() {
             old.kill();
         }
-        let c = Arc::new(self.start().await?);
+        let c = tokio::select! {
+            // first: a request that waited behind a start given up on mustn't start another
+            biased;
+            // dropping the start kills the process
+            _ = stop.changed() => return Err(AcpError::Crashed),
+            c = self.start() => Arc::new(c?),
+        };
         *g = Some(c.clone());
         drop(g);
         self.schedule_idle();
@@ -1601,6 +1628,94 @@ mod tests {
             });
             (client_r, client_w)
         })
+    }
+
+    /// An agent that answers `session/new` only once `gate` opens, and `initialize` only if
+    /// told so; `closed` counts how often its connection ended.
+    fn gated_agent(
+        answers_initialize: bool,
+        gate: Arc<tokio::sync::Notify>,
+        closed: Arc<AtomicUsize>,
+    ) -> (AgentClient, FakeLog) {
+        let log = FakeLog::default();
+        let seen = log.clone();
+        let client = AgentClient::with_streams(fake_config(), move || {
+            let (client_w, agent_r) = tokio::io::duplex(1 << 16);
+            let (mut agent_w, client_r) = tokio::io::duplex(1 << 16);
+            let (gate, closed, seen) = (gate.clone(), closed.clone(), seen.clone());
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(agent_r).lines();
+                while let Ok(Some(l)) = lines.next_line().await {
+                    let v: Value = serde_json::from_str(&l).unwrap();
+                    seen.lock().unwrap().push(v.clone());
+                    let result = match v["method"].as_str() {
+                        Some("initialize") if answers_initialize => json!({
+                            "protocolVersion": 1,
+                            "agentCapabilities": { "sessionCapabilities": { "close": {} } },
+                        }),
+                        Some("session/new") => {
+                            gate.notified().await;
+                            json!({ "sessionId": "late" })
+                        }
+                        _ => continue,
+                    };
+                    let reply = json!({ "jsonrpc": "2.0", "id": v["id"], "result": result });
+                    let _ = agent_w.write_all(format!("{reply}\n").as_bytes()).await;
+                }
+                closed.fetch_add(1, Ordering::SeqCst);
+            });
+            (client_r, client_w)
+        });
+        (client, log)
+    }
+
+    #[tokio::test]
+    async fn a_session_that_opens_after_the_cancel_is_closed() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let (client, log) = gated_agent(true, gate.clone(), Arc::default());
+        let c = client.clone();
+        let opening =
+            tokio::spawn(async move { c.open_session(SessionRequest::default()).await.is_ok() });
+        wait_for("session/new", || !seen(&log, "session/new").is_empty()).await;
+        opening.abort();
+        assert!(opening.await.unwrap_err().is_cancelled());
+        assert!(seen(&log, "session/close").is_empty());
+        gate.notify_one();
+        wait_for("session/close", || !seen(&log, "session/close").is_empty()).await;
+        assert_eq!(
+            seen(&log, "session/close")[0]["params"]["sessionId"],
+            "late"
+        );
+        wait_for("the slot", || {
+            client.inner.slots.available_permits() == client.config().max_sessions
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_gives_up_a_start_that_hangs() {
+        let closed = Arc::new(AtomicUsize::new(0));
+        let (client, log) = gated_agent(false, Arc::default(), closed.clone());
+        // one request starts the agent, the other waits behind it
+        let runs: Vec<_> = (0..2)
+            .map(|_| {
+                let c = client.clone();
+                tokio::spawn(async move { c.info().await })
+            })
+            .collect();
+        wait_for("initialize", || !seen(&log, "initialize").is_empty()).await;
+        tokio::time::timeout(Duration::from_secs(3), client.shutdown())
+            .await
+            .expect("shutdown doesn't wait for the start");
+        for r in runs {
+            assert!(matches!(r.await.unwrap(), Err(AcpError::Crashed)));
+        }
+        wait_for("the connection to end", || {
+            closed.load(Ordering::SeqCst) == 1
+        })
+        .await;
+        assert_eq!(seen(&log, "initialize").len(), 1);
+        assert!(!client.is_running());
     }
 
     #[tokio::test(start_paused = true)]

@@ -26,7 +26,7 @@ With a local agent the app starts the agent as a separate program and talks to i
 - **Fill in a form** becomes one agent session with no tools: the app sends the prompt and collects the reply.
 - **Look things up** works differently. The agent runs its own loop, so the app hands it the same tools (search, read and so on) as a small private tool server that only that one session can reach. When the agent calls a tool, the app runs it exactly as it would for OpenRouter, with the same speaker limit and the same citations.
 
-The agent is told to use only the app's tools. It also has its own built-in tools for files, commands and the web; the app refuses every request to use them. Agents manage their own context while they work, so dropping and folding tool results (see "Staying inside the model's memory" below) happens only with OpenRouter. A long chat is still summarized before it is sent, and a long transcript is still condensed for Analyze, against the context size the agent reports (128,000 tokens until it reports one). [Using a local agent](Using-a-local-agent.md) covers setting one up; the [local agents reference](Local-agents-reference.md) has the details.
+The agent is told to use only the app's tools. It also has its own built-in tools for files, commands and the web; the app refuses every request to use them. It can only refuse what the agent asks for: an agent that acts without asking (Codex reads files in its read-only mode) isn't stopped, and the empty folder it starts in doesn't lock it in. See [Privacy](Privacy.md#what-a-local-agent-gets). Agents manage their own context while they work, so dropping and folding tool results (see "Staying inside the model's memory" below) happens only with OpenRouter. A long chat is still summarized before it is sent, and a long transcript is still condensed for Analyze, against the context size the agent reports (128,000 tokens until it reports one). [Using a local agent](Using-a-local-agent.md) covers setting one up; the [local agents reference](Local-agents-reference.md) has the details.
 
 ## Asking a question
 
@@ -46,7 +46,7 @@ sequenceDiagram
     A-->>Y: the answer, with [34] as a link to 3:29
 ```
 
-The model never touches your files. It asks the app to run a tool, and the app decides what to return. While it works, the chat shows what it is reading.
+With OpenRouter the model never touches your files. It asks the app to run a tool, and the app decides what to return. A local agent gets the same tools, but it is a program on your computer with its own tools too (see above). While it works, the chat shows what it is reading.
 
 | Tool | Returns |
 |---|---|
@@ -116,7 +116,7 @@ The transcript goes out in batches of up to 80 sentences, four at a time, with t
 
 ## Images and voice messages
 
-With a local agent, an image goes to the agent if it says it accepts images; otherwise it is replaced by a line saying an image was attached, and nothing is sent to OpenRouter. Voice messages go as sound only to agents that accept audio, and are otherwise transcribed here as below.
+With a local agent, an image goes to the agent if it says it accepts images; otherwise it is replaced by a line saying an image was attached, and nothing is sent to OpenRouter. If another model already described the image earlier in the conversation, the agent gets that saved description. Voice messages go as sound only to agents that accept audio, and are otherwise transcribed here as below.
 
 ```mermaid
 flowchart TD

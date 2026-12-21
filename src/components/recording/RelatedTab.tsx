@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Sparkles } from "lucide-react";
 import { formatTime } from "../../lib/format";
 import type { SearchHit } from "../../lib/types";
-import { useApp } from "../../store/app";
+import { goToSettings, useApp } from "../../store/app";
 import { useRecording } from "../../store/recording";
 import { hasOpenRouterKey, useSettings } from "../../store/settings";
 import { Button } from "../ui/Button";
@@ -30,8 +30,9 @@ export function SemanticSearchOffer() {
       <Button
         size="sm"
         loading={busy}
-        disabled={!keyOk}
         onClick={async () => {
+          // the key field is there with a local agent too; saving a key comes back to this recording
+          if (!keyOk) return goToSettings("api-key", true, true);
           setBusy(true);
           const ok = await enableSemanticSearch(detail.recording.id);
           setBusy(false);
@@ -42,7 +43,7 @@ export function SemanticSearchOffer() {
           }
         }}
       >
-        Enable
+        {keyOk ? "Enable" : "Add key"}
       </Button>
     </div>
   );

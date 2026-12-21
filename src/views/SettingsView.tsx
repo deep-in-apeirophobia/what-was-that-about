@@ -525,6 +525,40 @@ export function SettingsView() {
     null,
   ).map((r) => r.model);
   const autoModel = resolveDefaultModel(models, { ...settings, defaultModelId: "" }, estimates);
+  // shown for both providers: semantic search needs the key even with a local agent
+  const apiKeyRow = (
+    <Row
+      label="OpenRouter API key"
+      htmlFor="api-key"
+      stacked
+      description={
+        <>
+          {settings.aiProvider === "agent" && "Optional: only semantic search uses it, because agents can't do that. "}
+          Stored on this computer only.{" "}
+          <button
+            type="button"
+            className="text-accent hover:underline"
+            onClick={() => openExternal("https://openrouter.ai/keys").catch((e) => toast.error("Couldn't open the link", e))}
+          >
+            Get a key
+          </button>
+        </>
+      }
+    >
+      <ApiKeyField
+        value={settings.openrouterApiKey}
+        onSave={async (v) => {
+          const ok = await update({ openrouterApiKey: v });
+          if (!ok) return ok;
+          toast.success(v ? "API key saved" : "API key removed");
+          // came here from an "Add API key" prompt: go back to what they were doing
+          const back = useApp.getState().returnFromSettings;
+          if (v && back) useApp.getState().navigate(back);
+          return ok;
+        }}
+      />
+    </Row>
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -615,39 +649,13 @@ export function SettingsView() {
           >
             <AiProviderRow settings={settings} update={update} />
             {settings.aiProvider === "agent" ? (
-              <AgentRows settings={settings} update={update} />
+              <>
+                <AgentRows settings={settings} update={update} />
+                {apiKeyRow}
+              </>
             ) : (
               <>
-                <Row
-                  label="OpenRouter API key"
-                  htmlFor="api-key"
-                  stacked
-                  description={
-                    <>
-                      Stored on this computer only.{" "}
-                      <button
-                        type="button"
-                        className="text-accent hover:underline"
-                        onClick={() => openExternal("https://openrouter.ai/keys").catch((e) => toast.error("Couldn't open the link", e))}
-                      >
-                        Get a key
-                      </button>
-                    </>
-                  }
-                >
-                  <ApiKeyField
-                    value={settings.openrouterApiKey}
-                    onSave={async (v) => {
-                      const ok = await update({ openrouterApiKey: v });
-                      if (!ok) return ok;
-                      toast.success(v ? "API key saved" : "API key removed");
-                      // came here from an "Add API key" prompt: go back to what they were doing
-                      const back = useApp.getState().returnFromSettings;
-                      if (v && back) useApp.getState().navigate(back);
-                      return ok;
-                    }}
-                  />
-                </Row>
+                {apiKeyRow}
                 <Row label="Language model" stacked description="The recommended models are cheap and work well for summaries and questions.">
                   <LlmPicker value={settings.llmModel} onChange={(llmModel) => void update({ llmModel })} />
                 </Row>

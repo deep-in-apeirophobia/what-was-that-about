@@ -298,9 +298,10 @@ impl From<wire::StopReason> for StopReason {
 pub use presets::PresetStatus;
 
 /// A model id as it may appear in a stored result's label and in telemetry: model ids come
-/// from the agent, so anything that could be a file path or free text (an absolute, drive or
+/// from the agent, so anything that looks like a full path or free text (an absolute, drive or
 /// home path, a backslash, more than two `/`, spaces, or over 64 characters) becomes "other".
-/// Ids like `sonnet`, `gpt-5.5-codex/high` or `openai/gpt-6:free` pass.
+/// Ids like `sonnet`, `gpt-5.5-codex/high` or `openai/gpt-6:free` pass, and so does a short
+/// relative path, which looks the same.
 pub fn safe_model_id(model: &str) -> &str {
     let b = model.as_bytes();
     let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
