@@ -774,16 +774,19 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn login_path_survives_a_profile_that_leaves_a_process_on_stdout() {
-        use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         // a "shell" whose profile starts a background process that keeps stdout open
         let shell = d.path().join("fake-shell");
-        std::fs::write(
-            &shell,
-            "#!/bin/sh\nsleep 5 &\nprintf '\\n__WWTA_PATH__/opt/a:/opt/b'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Written by a process of its own: while this one has the file open for writing, a
+        // process another test starts can inherit it, and running the script then fails with
+        // "Text file busy".
+        let written = std::process::Command::new("sh")
+            .args(["-c", "printf %s \"$1\" > \"$0\" && chmod 755 \"$0\""])
+            .arg(&shell)
+            .arg("#!/bin/sh\nsleep 5 &\nprintf '\\n__WWTA_PATH__/opt/a:/opt/b'\n")
+            .status()
+            .unwrap();
+        assert!(written.success());
         let t = std::time::Instant::now();
         let path = read_login_path(&shell).unwrap();
         // returns long before the background `sleep` (which ends by itself) closes the pipe
