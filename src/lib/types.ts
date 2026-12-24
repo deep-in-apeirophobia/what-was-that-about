@@ -545,6 +545,76 @@ export interface Settings {
   updateChannel: UpdateChannel | "";
   /** ffmpeg used to find slides in videos; "" = look for it automatically. */
   ffmpegPath: string;
+  /** Where chat-model AI features run: OpenRouter, or a coding agent on this computer. */
+  aiProvider: AiProvider;
+  agent: AgentSettings;
+}
+
+export type AiProvider = "openrouter" | "agent";
+export type AgentPreset = "" | "claude" | "codex" | "gemini" | "antigravity" | "custom";
+
+/** The local coding agent used when `aiProvider` is "agent". */
+export interface AgentSettings {
+  preset: AgentPreset;
+  /** Program to run (custom only). */
+  command: string;
+  /** Its arguments (custom only). */
+  args: string[];
+  /** Extra environment variables for the agent, any preset. */
+  env: [string, string][];
+  /** Run the preset's npm adapter with npx when it isn't installed. */
+  allowNpx: boolean;
+  /** "" = the agent's default model. */
+  model: string;
+}
+
+/** One agent preset and what is installed of it (`detect_agents`). */
+export interface PresetStatus {
+  id: Exclude<AgentPreset, "" | "custom">;
+  name: string;
+  /** Where the program was found; null when not installed. */
+  found: string | null;
+  /** Not installed, but it can run with npx. */
+  npxAvailable: boolean;
+  installHint: string;
+  loginHint: string;
+}
+
+export interface AgentModel {
+  id: string;
+  name: string;
+}
+
+export interface AgentAuthMethod {
+  id: string;
+  name: string;
+  description: string | null;
+  /** Signed in by running the agent in a terminal; otherwise `authenticateAgent` does it. */
+  terminal: boolean;
+}
+
+/** What the agent said about itself. */
+export interface AgentInfo {
+  name: string;
+  version: string;
+  image: boolean;
+  audio: boolean;
+  systemPrompt: "none" | "append" | "override";
+  /** Empty when the agent offers no model choice. */
+  models: AgentModel[];
+  currentModel: string | null;
+  authMethods: AgentAuthMethod[];
+  contextSize: number | null;
+}
+
+/** Result of testing an agent in Settings (`probe_agent`). */
+export interface AgentProbe {
+  ok: boolean;
+  info: AgentInfo | null;
+  errorKind: "missing" | "auth" | "crashed" | "timeout" | "other" | null;
+  message: string | null;
+  hint: string | null;
+  replyMs: number | null;
 }
 
 export type UpdateChannel = "stable" | "nightly";

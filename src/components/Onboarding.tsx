@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { ArrowRight, AudioLines, CheckCircle2, Cpu, Download, Gpu, KeyRound, Sparkles } from "lucide-react";
+import { ArrowRight, AudioLines, Bot, CheckCircle2, Cpu, Download, Gpu, KeyRound, RefreshCw, Sparkles } from "lucide-react";
+import type { AgentSettings, PresetStatus, Settings } from "../lib/types";
 import type { RankedModel } from "../lib/modelRanking";
 import { rankModels, supports } from "../lib/modelRanking";
 import { languageName } from "../lib/languages";
@@ -17,7 +18,8 @@ import { toast } from "../store/toasts";
 import { errorMessage } from "../lib/errors";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
-import { Badge, inputClass, Spinner, Switch } from "./ui/misc";
+import { Badge, inputClass, Segmented, Spinner, Switch } from "./ui/misc";
+import { DetectingAgents, ProbeResult, useAgentDetection, useAgentProbe } from "./settings/AgentSection";
 import { ManualInstall, ModelProgressView } from "./ModelCard";
 import { importViaDialog } from "./LibraryHeader";
 
@@ -176,7 +178,39 @@ function ModelStep({ onNext }: { onNext: () => void }) {
   );
 }
 
+type AiChoice = "openrouter" | "agent";
+
 function AiStep({ onNext }: { onNext: () => void }) {
+  const settings = useSettings((s) => s.settings);
+  const [choice, setChoice] = useState<AiChoice>(settings?.aiProvider === "agent" ? "agent" : "openrouter");
+
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-3 rounded-xl bg-sunken/70 p-4">
+        <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" />
+        <div className="text-[13px] leading-relaxed text-muted">
+          A language model can summarize recordings, split them into chapters, answer questions with citations and build interactive
+          study docs. Use an <b className="font-medium text-fg">OpenRouter</b> key, or a coding agent you already have on this computer
+          (Claude Code, Codex, Gemini CLI). Recordings are always transcribed on this computer; the AI provider receives transcript
+          text, plus any images or voice messages you attach to a question. This is optional.
+        </div>
+      </div>
+      <Segmented<AiChoice>
+        label="How to run the AI features"
+        fill
+        value={choice}
+        onChange={setChoice}
+        options={[
+          { value: "openrouter", label: "Paste an OpenRouter key" },
+          { value: "agent", label: "Use an agent installed on this computer" },
+        ]}
+      />
+      {choice === "openrouter" ? <OpenRouterChoice onNext={onNext} /> : <AgentChoice onNext={onNext} />}
+    </div>
+  );
+}
+
+function OpenRouterChoice({ onNext }: { onNext: () => void }) {
   const settings = useSettings((s) => s.settings);
   const patch = useSettings((s) => s.patch);
   const [key, setKey] = useState(settings?.openrouterApiKey ?? "");
@@ -201,7 +235,7 @@ function AiStep({ onNext }: { onNext: () => void }) {
   const save = async () => {
     if (!key.trim()) return;
     setSaving(true);
-    const ok = await patch({ openrouterApiKey: key.trim() });
+    const ok = await patch({ openrouterApiKey: key.trim(), aiProvider: "openrouter" });
     setSaving(false);
     if (ok) {
       toast.success("API key saved");
@@ -212,15 +246,7 @@ function AiStep({ onNext }: { onNext: () => void }) {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex gap-3 rounded-xl bg-sunken/70 p-4">
-        <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" />
-        <div className="text-[13px] leading-relaxed text-muted">
-          With an <b className="font-medium text-fg">OpenRouter</b> API key, a low-cost language model can summarize recordings, split them
-          into chapters, answer questions with citations and build interactive study docs. Recordings are always transcribed on this
-          computer; OpenRouter receives transcript text, plus any images or voice messages you attach to a question. This is optional.
-        </div>
-      </div>
+    <>
       <label className="block">
         <span className="mb-1.5 flex items-center justify-between text-[12.5px] font-medium">
           OpenRouter API key
@@ -263,7 +289,112 @@ function AiStep({ onNext }: { onNext: () => void }) {
           Save key
         </Button>
       </div>
-    </div>
+    </>
+  );
+}
+
+function AgentChoice({ onNext }: { onNext: () => void }) {
+  const settings = useSettings((s) => s.settings);
+  const patch = useSettings((s) => s.patch);
+  const { statuses, checking, refresh } = useAgentDetection();
+  // installed agents first; ones that can run with npx after them
+  const usable = (statuses ?? []).filter((s) => s.found || s.npxAvailable).sort((a, b) => Number(!!b.found) - Number(!!a.found));
+  const [picked, setPicked] = useState<PresetStatus["id"] | null>(null);
+  // An agent that runs with npx is downloaded from npm when it starts, so it is used only once
+  // the user picks its card (which says so); the default is an installed one.
+  const saved = usable.find((s) => s.id === settings?.agent.preset && (s.found || settings?.agent.allowNpx));
+  const current = picked ?? saved?.id ?? usable.find((s) => s.found)?.id ?? null;
+  const status = usable.find((s) => s.id === current);
+  const agent: AgentSettings = {
+    ...(settings?.agent ?? { preset: "", command: "", args: [], env: [], allowNpx: false, model: "" }),
+    preset: current ?? "",
+    allowNpx: !!status && !status.found,
+    model: current === settings?.agent.preset ? (settings?.agent.model ?? "") : "",
+  };
+  const saveAgent = () => patch({ aiProvider: "agent", agent });
+  // Signing in acts on the saved agent, so it saves the choice first. Until Use is pressed
+  // that is only for the sign-in: leaving this step any other way puts the earlier provider
+  // and agent back.
+  const before = useRef<{ aiProvider: Settings["aiProvider"]; agent: AgentSettings } | null>(null);
+  const saveForSignIn = () => {
+    const s = useSettings.getState().settings;
+    if (!before.current && s) before.current = { aiProvider: s.aiProvider, agent: s.agent };
+    return saveAgent();
+  };
+  useEffect(
+    () => () => {
+      if (before.current) void useSettings.getState().patch(before.current);
+    },
+    [],
+  );
+  const { probe, testing, signingIn, test, signIn } = useAgentProbe(agent, saveForSignIn);
+  const [saving, setSaving] = useState(false);
+
+  const use = async () => {
+    setSaving(true);
+    const ok = await saveAgent();
+    setSaving(false);
+    if (ok) {
+      before.current = null;
+      toast.success(`AI features will use ${status?.name ?? "the agent"}`);
+      onNext();
+    }
+  };
+
+  return (
+    <>
+      {!statuses ? (
+        <DetectingAgents />
+      ) : usable.length ? (
+        <div role="radiogroup" aria-label="Agent" className="grid gap-2 sm:grid-cols-2">
+          {usable.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              role="radio"
+              aria-checked={s.id === current}
+              onClick={() => setPicked(s.id)}
+              className={clsx(
+                "flex min-w-0 flex-col gap-0.5 rounded-xl border px-4 py-3 text-left transition-[border-color,box-shadow]",
+                s.id === current ? "border-accent ring-3 ring-accent/15" : "border-line hover:border-line-strong",
+              )}
+            >
+              <span className="flex items-center gap-2 text-[13.5px] font-semibold">
+                <Bot className="size-4 text-accent" /> {s.name}
+              </span>
+              <span className="truncate text-[12px] text-muted" title={s.found ?? undefined}>
+                {s.found ? `Found at ${s.found}` : "Runs with npx: downloads the adapter from npm the first time"}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="rounded-lg bg-sunken/70 px-3 py-2.5 text-[12.5px] leading-relaxed text-muted">
+          No coding agent found on this computer. Claude Code, Codex, Gemini CLI and Antigravity work once installed and signed in; you
+          can also set one up later in <b className="font-medium text-fg">Settings → AI features</b>.
+        </div>
+      )}
+      {probe && !testing && <ProbeResult probe={probe} signingIn={signingIn} onSignIn={(id) => void signIn(id)} />}
+      <div className="flex justify-between gap-2 pt-1">
+        <Button variant="ghost" onClick={onNext}>
+          Skip for now
+        </Button>
+        <div className="flex gap-2">
+          {statuses && !usable.length ? (
+            <Button icon={<RefreshCw className="size-3.5" />} loading={checking} onClick={() => void refresh()}>
+              Check again
+            </Button>
+          ) : (
+            <Button onClick={() => void test()} loading={testing} disabled={!current}>
+              Test
+            </Button>
+          )}
+          <Button variant="primary" icon={<Bot className="size-3.5" />} onClick={() => void use()} loading={saving} disabled={!current}>
+            {status ? `Use ${status.name}` : "Use this agent"}
+          </Button>
+        </div>
+      </div>
+    </>
   );
 }
 

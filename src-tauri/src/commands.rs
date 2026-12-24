@@ -98,6 +98,11 @@ pub fn save_settings(
             *cache = None;
         }
     }
+    // Another provider, agent, model or effort: stop the agent; the next request starts the
+    // one now configured.
+    if crate::state::agent_changed(&old, &settings) {
+        state.drop_agent();
+    }
     state.analytics.set_enabled(settings.analytics_enabled);
     crate::telemetry::set_crash_reports(settings.crash_reports_enabled);
     // With automatic updates off, nothing downloads until the user checks.
@@ -134,6 +139,8 @@ pub fn save_settings(
                 "auto_add_tasks": settings.auto_add_tasks,
                 "theme": settings.theme,
                 "openrouter_key_set": !settings.openrouter_api_key.trim().is_empty(),
+                "ai_provider": crate::ai::provider_id(&settings),
+                "agent_preset": crate::ai::preset_id(&settings.agent.preset),
             }),
         );
     }
@@ -1812,4 +1819,195 @@ pub fn delete_speaker_profile(state: State<'_, AppState>, profile_id: String) ->
         .unwrap()
         .delete_profile(&profile_id)
         .map_err(anyhow_err)
+}
+
+// ------------------------------------------------------------------ local agents (ACP)
+
+/// The agent presets and what is installed of each.
+#[tauri::command]
+pub async fn detect_agents() -> Vec<wwta_core::acp::PresetStatus> {
+    tauri::async_runtime::spawn_blocking(wwta_core::acp::presets::detect)
+        .await
+        .unwrap_or_default()
+}
+
+/// Result of "Test" in Settings: start the agent, handshake, one tiny prompt.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentProbe {
+    pub ok: bool,
+    pub info: Option<wwta_core::acp::AgentInfo>,
+    /// "missing" | "auth" | "crashed" | "timeout" | "other"
+    pub error_kind: Option<String>,
+    pub message: Option<String>,
+    pub hint: Option<String>,
+    pub reply_ms: Option<u64>,
+}
+
+/// The tiny prompt of a probe.
+const PROBE_PROMPT: &str = "Reply with the single word: ready";
+/// A probe gives up after this long, whatever the agent is doing (an npx download included).
+const PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+impl AgentProbe {
+    /// A failed probe. `info` is what the agent said before failing, if it got that far.
+    /// When it needs sign-in, `info.authMethods` carries its methods (in an otherwise empty
+    /// info when it failed before telling us anything else), for the Sign in button.
+    fn failed(e: &wwta_core::acp::AcpError, info: Option<wwta_core::acp::AgentInfo>) -> Self {
+        use wwta_core::acp::{AcpError, AgentInfo, SystemPromptSupport};
+        let hint = match e {
+            AcpError::Missing { hint } | AcpError::Auth { hint, .. } => Some(hint.clone()),
+            _ => None,
+        };
+        let info = match (info, e) {
+            (Some(mut i), AcpError::Auth { methods, .. }) => {
+                if i.auth_methods.is_empty() {
+                    i.auth_methods = methods.clone();
+                }
+                Some(i)
+            }
+            (None, AcpError::Auth { methods, .. }) if !methods.is_empty() => Some(AgentInfo {
+                name: String::new(),
+                version: String::new(),
+                image: false,
+                audio: false,
+                system_prompt: SystemPromptSupport::None,
+                models: vec![],
+                current_model: None,
+                auth_methods: methods.clone(),
+                context_size: None,
+            }),
+            (i, _) => i,
+        };
+        Self {
+            ok: false,
+            info,
+            error_kind: Some(e.kind().into()),
+            message: Some(e.to_string()),
+            hint,
+            reply_ms: None,
+        }
+    }
+}
+
+/// Start, handshake, one prompt. `reply_ms` is the time from start to the reply (what the
+/// user waits for the first time).
+async fn run_probe(client: &wwta_core::acp::AgentClient) -> AgentProbe {
+    let started = std::time::Instant::now();
+    let info = match client.info().await {
+        Ok(i) => i,
+        Err(e) => return AgentProbe::failed(&e, None),
+    };
+    let cancel = AtomicBool::new(false);
+    let prompt = [wwta_core::llm::Msg::user(PROBE_PROMPT)];
+    let reply = client.complete(&prompt, false, &cancel).await;
+    let reply_ms = started.elapsed().as_millis() as u64;
+    // after a session it also knows the agent's models and context size
+    let info = client.info().await.unwrap_or(info);
+    match reply {
+        // Ask and Docs fail on an empty answer, so a test does too
+        Ok((text, _)) if text.trim().is_empty() => AgentProbe::failed(
+            &wwta_core::acp::AcpError::Protocol("the agent's reply was empty".into()),
+            Some(info),
+        ),
+        Ok(_) => AgentProbe {
+            ok: true,
+            info: Some(info),
+            error_kind: None,
+            message: None,
+            hint: None,
+            reply_ms: Some(reply_ms),
+        },
+        Err(e) => match e.downcast_ref::<wwta_core::acp::AcpError>() {
+            Some(a) => AgentProbe::failed(a, Some(info)),
+            None => AgentProbe {
+                ok: false,
+                info: Some(info),
+                error_kind: Some("other".into()),
+                message: Some(format!("{e:#}")),
+                hint: None,
+                reply_ms: None,
+            },
+        },
+    }
+}
+
+/// Try the agent `agent` describes (not necessarily the saved one) in a process of its own,
+/// stopped afterwards.
+#[tauri::command]
+pub async fn probe_agent(app: AppHandle, agent: AgentSettings) -> CmdResult<AgentProbe> {
+    let state = app.state::<AppState>();
+    let effort = state.settings().llm_effort;
+    let mut cfg = match state.agent_config(&agent, &effort) {
+        Ok(c) => c,
+        Err(e) => return Ok(AgentProbe::failed(&e, None)),
+    };
+    // Gemini CLI opens a browser to sign in on its own when it isn't; a test mustn't. Not for
+    // the others: Codex's adapter, for one, then leaves out its ChatGPT sign-in method, which
+    // the Sign in button needs.
+    if cfg.preset == "gemini" {
+        cfg.env.push(("NO_BROWSER".into(), "1".into()));
+    }
+    let client = wwta_core::acp::AgentClient::new(cfg);
+    let probe = match tokio::time::timeout(PROBE_LIMIT, run_probe(&client)).await {
+        Ok(p) => p,
+        Err(_) => AgentProbe::failed(&wwta_core::acp::AcpError::Timeout("test"), None),
+    };
+    client.shutdown().await;
+    if let Some(m) = &probe.message {
+        log::info!("agent test failed: {m}");
+    }
+    Ok(probe)
+}
+
+/// Sign in to the configured agent with one of its own methods.
+#[tauri::command]
+pub async fn authenticate_agent(app: AppHandle, method_id: String) -> CmdResult<()> {
+    let client = app.state::<AppState>().agent_client().map_err(err)?;
+    client.authenticate(&method_id).await.map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wwta_core::acp::{AcpError, AuthMethod};
+
+    fn method() -> AuthMethod {
+        AuthMethod {
+            id: "chat-gpt".into(),
+            name: "ChatGPT".into(),
+            description: None,
+            terminal: false,
+        }
+    }
+
+    #[test]
+    fn failed_probes_carry_kind_hint_and_sign_in_methods() {
+        let p = AgentProbe::failed(
+            &AcpError::Missing {
+                hint: "install".into(),
+            },
+            None,
+        );
+        assert!(!p.ok);
+        assert_eq!(p.error_kind.as_deref(), Some("missing"));
+        assert_eq!(p.hint.as_deref(), Some("install"));
+        assert!(p.message.unwrap().starts_with("agent not installed"));
+        assert!(p.info.is_none());
+
+        let auth = AcpError::Auth {
+            hint: "sign in".into(),
+            methods: vec![method()],
+        };
+        let p = AgentProbe::failed(&auth, None);
+        assert_eq!(p.error_kind.as_deref(), Some("auth"));
+        assert_eq!(p.info.unwrap().auth_methods, vec![method()]);
+
+        let p = AgentProbe::failed(&AcpError::Timeout("test"), None);
+        assert_eq!(p.error_kind.as_deref(), Some("timeout"));
+        assert!(p.hint.is_none());
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["errorKind"], "timeout");
+        assert_eq!(v["replyMs"], serde_json::Value::Null);
+    }
 }

@@ -33,6 +33,14 @@ pub fn run() {
     if let Some(code) = sysinfo::gpu_probe_main() {
         std::process::exit(code);
     }
+    // A local agent starts the app as the stdio MCP server of its tool bridge
+    // (`--wwta-tool-relay <port>`); that process only pipes bytes (wwta_core::acp::relay).
+    let args = std::env::args_os().skip(1);
+    if let Some(code) =
+        wwta_core::acp::relay::relay_main(args.map(|a| a.to_string_lossy().into_owned()))
+    {
+        std::process::exit(code);
+    }
     // WebKitGTK polls the system's memory use every second or two for as long as the app runs
     // (most of what the app costs while idle), to trim its caches under memory pressure. The
     // app is one small page with the smallest cache model, so that's little to gain. Set before
@@ -143,6 +151,7 @@ pub fn run() {
                 decode_sources: Mutex::default(),
                 llm_models: tokio::sync::Mutex::new(None),
                 analytics,
+                agent: Mutex::default(),
             });
             telemetry_app_opened(app.handle().clone());
             worker::spawn(app.handle().clone(), rx);
@@ -303,6 +312,9 @@ pub fn run() {
             commands::check_for_updates,
             commands::apply_update,
             commands::mark_update_healthy,
+            commands::detect_agents,
+            commands::probe_agent,
+            commands::authenticate_agent,
             browser::browser_open,
             browser::browser_state,
             browser::browser_navigate,
@@ -311,8 +323,25 @@ pub fn run() {
             browser::browser_clear,
             browser::browser_import,
         ]))
-        .run(context)
-        .expect("error while running the application");
+        .build(context)
+        .expect("error while building the application")
+        .run(|app, event| {
+            // Stop a local agent's process (and what it started) before the app goes; the
+            // Windows job object and Unix process group cover a crash.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    tauri::async_runtime::block_on(async {
+                        let stop = state.shutdown_agent();
+                        if tokio::time::timeout(std::time::Duration::from_secs(3), stop)
+                            .await
+                            .is_err()
+                        {
+                            log::warn!("the local agent didn't stop in time");
+                        }
+                    });
+                }
+            }
+        });
 }
 
 /// Refuse every app command from the sign-in window's site view, whatever its origin. Tauri
@@ -373,8 +402,8 @@ fn telemetry_app_opened(app: tauri::AppHandle) {
                 "ram_gb": (sysinfo::total_memory() as f64 / 1e9).round(),
                 "default_model": s.default_model_id,
                 "transcription_language": s.transcription_language,
-                "llm_model": if s.openrouter_api_key.trim().is_empty() { None } else { Some(s.llm_model) },
-                "ai_enabled": !s.openrouter_api_key.trim().is_empty(),
+                "llm_model": s.ai_ready().then(|| ai::model_label(&s)),
+                "ai_enabled": s.ai_ready(),
                 "ai_language": s.ai_language,
                 "theme": s.theme,
             }),

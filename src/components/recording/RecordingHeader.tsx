@@ -9,7 +9,7 @@ import { useLibrary } from "../../store/library";
 import { useModels } from "../../store/models";
 import { useRecording } from "../../store/recording";
 import { useSlides } from "../../store/slides";
-import { hasApiKey, useSettings } from "../../store/settings";
+import { hasApiKey, hasOpenRouterKey, useSettings } from "../../store/settings";
 import { attempt, toast } from "../../store/toasts";
 import { Button, IconButton } from "../ui/Button";
 import { ConfirmDialog } from "../ui/Dialog";
@@ -173,7 +173,7 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
                 key: "semantic",
                 label: detail.embeddingsIndexed ? "Semantic search enabled" : "Enable semantic search",
                 icon: <Sparkles />,
-                disabled: detail.embeddingsIndexed || !ready || !keyOk,
+                disabled: detail.embeddingsIndexed || !ready || !hasOpenRouterKey(settings),
                 onSelect: () => void enableSemanticSearch(recording.id),
               },
               {

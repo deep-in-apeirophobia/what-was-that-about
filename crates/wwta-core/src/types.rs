@@ -615,6 +615,25 @@ pub struct TagSummary {
     pub segment_count: u32,
 }
 
+/// The local coding agent used as the AI provider when `Settings::ai_provider` is "agent"
+/// (see the `acp` module).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentSettings {
+    /// "" (none chosen) | "claude" | "codex" | "gemini" | "antigravity" | "custom"
+    pub preset: String,
+    /// Program to run; custom only.
+    pub command: String,
+    /// Its arguments; custom only.
+    pub args: Vec<String>,
+    /// Extra environment variables for the agent process, any preset.
+    pub env: Vec<(String, String)>,
+    /// Run the preset's npm adapter with `npx -y` when it isn't installed.
+    pub allow_npx: bool,
+    /// Model id from the agent's own list; "" = the agent's default.
+    pub model: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -657,6 +676,9 @@ pub struct Settings {
     /// ffmpeg executable for finding slides in videos; empty = look on PATH and in common
     /// install folders.
     pub ffmpeg_path: String,
+    /// Where chat-model AI features run: "openrouter" | "agent" (a local coding agent).
+    pub ai_provider: String,
+    pub agent: AgentSettings,
 }
 
 impl Default for Settings {
@@ -686,11 +708,21 @@ impl Default for Settings {
             auto_update: true,
             update_channel: String::new(),
             ffmpeg_path: String::new(),
+            ai_provider: "openrouter".into(),
+            agent: AgentSettings::default(),
         }
     }
 }
 
 impl Settings {
+    /// Chat-model AI features can run: a key for OpenRouter, a chosen agent otherwise.
+    pub fn ai_ready(&self) -> bool {
+        match self.ai_provider.as_str() {
+            "agent" => !self.agent.preset.is_empty(),
+            _ => !self.openrouter_api_key.trim().is_empty(),
+        }
+    }
+
     /// Settings from the stored `settings.json` (None: no file). Builds before languages only
     /// transcribed Persian, so their users stay on Persian with the model that was the implicit
     /// default then. That covers files without `transcriptionLanguage`, and installs from those
@@ -823,5 +855,35 @@ mod tests {
         // current settings are taken as they are
         let s = Settings::from_stored(Some(json!({ "transcriptionLanguage": "de" })), true);
         assert_eq!(lang_and_model(&s), ("de".into(), String::new()));
+    }
+
+    #[test]
+    fn ai_ready_follows_the_provider() {
+        // older settings files have neither field: OpenRouter, as before
+        let mut s = Settings::from_stored(Some(json!({ "openrouterApiKey": " k " })), false);
+        assert_eq!(s.ai_provider, "openrouter");
+        assert!(s.ai_ready());
+        s.openrouter_api_key = "  ".into();
+        assert!(!s.ai_ready());
+        s.ai_provider = "agent".into();
+        assert!(!s.ai_ready());
+        s.agent.preset = "claude".into();
+        assert!(s.ai_ready());
+    }
+
+    #[test]
+    fn agent_settings_round_trip_in_camel_case() {
+        let v = json!({
+            "aiProvider": "agent",
+            "agent": { "preset": "custom", "command": "opencode", "args": ["acp"],
+                       "env": [["A", "1"]], "allowNpx": true, "model": "m" },
+        });
+        let s = Settings::from_stored(Some(v), false);
+        assert_eq!(s.agent.env, vec![("A".to_string(), "1".to_string())]);
+        assert!(s.agent.allow_npx);
+        let back = serde_json::to_value(&s).unwrap();
+        assert_eq!(back["agent"]["allowNpx"], true);
+        assert_eq!(back["agent"]["env"], json!([["A", "1"]]));
+        assert_eq!(back["aiProvider"], "agent");
     }
 }

@@ -21,6 +21,8 @@ import { ConfirmDialog } from "../components/ui/Dialog";
 import { DisclosureChevron } from "../components/ui/Disclosure";
 import { SelectMenu } from "../components/ui/SelectMenu";
 import { Badge, Segmented, Spinner, Switch, inputClass } from "../components/ui/misc";
+import { Row } from "../components/settings/Row";
+import { AgentRows, AiProviderRow } from "../components/settings/AgentSection";
 
 const QUICK_PICKS = ["deepseek/deepseek-v4-flash", "openai/gpt-6-luna", "anthropic/claude-haiku-5.5"];
 
@@ -63,35 +65,6 @@ function Section({
       )}
       {open && <div className="divide-y divide-line">{children}</div>}
     </section>
-  );
-}
-
-function Row({
-  id,
-  label,
-  description,
-  htmlFor,
-  children,
-  stacked,
-}: {
-  /** For links straight to this setting (`goToSettings`). */
-  id?: string;
-  label: string;
-  description?: ReactNode;
-  htmlFor?: string;
-  children: ReactNode;
-  stacked?: boolean;
-}) {
-  return (
-    <div id={id} className={clsx("px-5 py-3.5", stacked ? "space-y-2.5" : "flex items-center gap-6")}>
-      <div className="min-w-0 flex-1">
-        <label htmlFor={htmlFor} className="block text-[13px] font-medium">
-          {label}
-        </label>
-        {description && <div className="mt-0.5 text-[12.5px] text-muted">{description}</div>}
-      </div>
-      <div className={clsx(!stacked && "shrink-0")}>{children}</div>
-    </div>
   );
 }
 
@@ -552,6 +525,40 @@ export function SettingsView() {
     null,
   ).map((r) => r.model);
   const autoModel = resolveDefaultModel(models, { ...settings, defaultModelId: "" }, estimates);
+  // shown for both providers: semantic search needs the key even with a local agent
+  const apiKeyRow = (
+    <Row
+      label="OpenRouter API key"
+      htmlFor="api-key"
+      stacked
+      description={
+        <>
+          {settings.aiProvider === "agent" && "Optional: only semantic search uses it, because agents can't do that. "}
+          Stored on this computer only.{" "}
+          <button
+            type="button"
+            className="text-accent hover:underline"
+            onClick={() => openExternal("https://openrouter.ai/keys").catch((e) => toast.error("Couldn't open the link", e))}
+          >
+            Get a key
+          </button>
+        </>
+      }
+    >
+      <ApiKeyField
+        value={settings.openrouterApiKey}
+        onSave={async (v) => {
+          const ok = await update({ openrouterApiKey: v });
+          if (!ok) return ok;
+          toast.success(v ? "API key saved" : "API key removed");
+          // came here from an "Add API key" prompt: go back to what they were doing
+          const back = useApp.getState().returnFromSettings;
+          if (v && back) useApp.getState().navigate(back);
+          return ok;
+        }}
+      />
+    </Row>
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -632,43 +639,35 @@ export function SettingsView() {
             </Row>
           </Section>
 
-          <Section title="AI features" description="Summaries, chapters, topics, Ask and Docs use OpenRouter. It receives transcript text, plus any images or voice messages you attach in Ask.">
-            <Row
-              label="OpenRouter API key"
-              htmlFor="api-key"
-              stacked
-              description={
-                <>
-                  Stored on this computer only.{" "}
-                  <button
-                    type="button"
-                    className="text-accent hover:underline"
-                    onClick={() => openExternal("https://openrouter.ai/keys").catch((e) => toast.error("Couldn't open the link", e))}
-                  >
-                    Get a key
-                  </button>
-                </>
-              }
-            >
-              <ApiKeyField
-                value={settings.openrouterApiKey}
-                onSave={async (v) => {
-                  const ok = await update({ openrouterApiKey: v });
-                  if (!ok) return ok;
-                  toast.success(v ? "API key saved" : "API key removed");
-                  // came here from an "Add API key" prompt: go back to what they were doing
-                  const back = useApp.getState().returnFromSettings;
-                  if (v && back) useApp.getState().navigate(back);
-                  return ok;
-                }}
-              />
-            </Row>
-            <Row label="Language model" stacked description="The recommended models are cheap and work well for summaries and questions.">
-              <LlmPicker value={settings.llmModel} onChange={(llmModel) => void update({ llmModel })} />
-            </Row>
+          <Section
+            title="AI features"
+            description={
+              settings.aiProvider === "agent"
+                ? "Summaries, chapters, topics, Ask and Docs run through a coding agent on this computer. It sends transcript text, plus any images or voice messages you attach in Ask (as sound only to agents that take audio), to its own provider."
+                : "Summaries, chapters, topics, Ask and Docs use OpenRouter. It receives transcript text, plus any images or voice messages you attach in Ask."
+            }
+          >
+            <AiProviderRow settings={settings} update={update} />
+            {settings.aiProvider === "agent" ? (
+              <>
+                <AgentRows settings={settings} update={update} />
+                {apiKeyRow}
+              </>
+            ) : (
+              <>
+                {apiKeyRow}
+                <Row label="Language model" stacked description="The recommended models are cheap and work well for summaries and questions.">
+                  <LlmPicker value={settings.llmModel} onChange={(llmModel) => void update({ llmModel })} />
+                </Row>
+              </>
+            )}
             <Row
               label="Reasoning effort"
-              description="How long reasoning models think before answering. Higher is slower and costs more; Default leaves it to the model."
+              description={
+                settings.aiProvider === "agent"
+                  ? "How long the agent thinks before answering, for agents that offer the choice. Default leaves it to the agent."
+                  : "How long reasoning models think before answering. Higher is slower and costs more; Default leaves it to the model."
+              }
             >
               <Segmented<LlmEffort>
                 label="Reasoning effort"
@@ -832,7 +831,7 @@ export function SettingsView() {
                 onChange={(keepSourceWeights) => void update({ keepSourceWeights })}
               />
             </Row>
-            <Row label="Embedding model" htmlFor="embedding-model" description="Used for semantic search. Changing it requires re-indexing.">
+            <Row label="Embedding model" htmlFor="embedding-model" description="Used for semantic search. Needs an OpenRouter key. Changing it requires re-indexing.">
               <TextSetting
                 id="embedding-model"
                 value={settings.embeddingModel}

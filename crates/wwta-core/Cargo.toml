@@ -11,6 +11,8 @@ default = []
 asr = ["dep:sherpa-onnx", "dep:whisper-rs"]
 vulkan = ["asr", "whisper-rs/vulkan"]
 metal = ["asr", "whisper-rs/metal"]
+# The scripted ACP agent (acp::fake) for the CLI's fake-acp-agent subcommand (tests always have it).
+acp-fake = ["rmcp/client"]
 
 [dependencies]
 anyhow.workspace = true
@@ -50,6 +52,17 @@ oxideav-opus = { version = "0.1.2", default-features = false }
 nellymoser-rs = { git = "https://github.com/ruffle-rs/nellymoser", rev = "d933486153d362d1bea58541ed8aacfa8575b4c3" }
 sherpa-onnx = { workspace = true, optional = true }
 whisper-rs = { workspace = true, optional = true, features = ["log_backend", "raw-api"] }
+# Local coding agents as the AI backend (acp module): ACP client and the per-run MCP tool bridge.
+agent-client-protocol.workspace = true
+rmcp = { workspace = true, features = ["server"] }
+tokio-util.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile = "3"
+# Paused time for the agent client's timeout tests.
+tokio = { workspace = true, features = ["test-util"] }
+# The fake agent's MCP client half (acp::fake), in tests.
+rmcp = { workspace = true, features = ["client"] }

@@ -71,7 +71,7 @@ The repository is a Cargo workspace ([`Cargo.toml`](../../Cargo.toml)) with four
 
 | Crate | Kind | What it does | Notable features |
 |---|---|---|---|
-| [`crates/wwta-core`](../../crates/wwta-core) | library | Audio decode and resample (Symphonia), Silero VAD and the speech engines (sherpa-onnx, whisper.cpp), the safetensors→GGML converter, the model catalog and downloads, the SQLite library, search, the OpenRouter client, the Ask/Docs agent, exports, slide detection, speaker clustering, Adobe Connect and FLV parsing | `asr` turns on the native engines; `vulkan` / `metal` pick the whisper.cpp GPU backend. Without `asr` it builds and tests with no native engines. |
+| [`crates/wwta-core`](../../crates/wwta-core) | library | Audio decode and resample (Symphonia), Silero VAD and the speech engines (sherpa-onnx, whisper.cpp), the safetensors→GGML converter, the model catalog and downloads, the SQLite library, search, the OpenRouter client, the ACP client for local agents (`acp`), the Ask/Docs agent, exports, slide detection, speaker clustering, Adobe Connect and FLV parsing | `asr` turns on the native engines; `vulkan` / `metal` pick the whisper.cpp GPU backend. Without `asr` it builds and tests with no native engines. |
 | [`crates/wwta-cli`](../../crates/wwta-cli) | binary `wwta` | Headless command-line tool on the same engine: `info`, `decode`, `convert`, `transcribe`, `bench`, `install`, `speakers`. CI uses it as a smoke test. | `asr` on by default; Metal on macOS, Vulkan elsewhere |
 | [`crates/wwta-update`](../../crates/wwta-update) | library + binary `wwta-release` | Self-update format: release manifests, frontend packs, zstd binary deltas, signatures; the `wwta-release` publisher used by CI | `client` (download and stage, used by the app), `publish` (build releases, used by CI), `codec` (shared) |
 | [`src-tauri`](../../src-tauri) | binary `what-was-that-about` (lib `wwta_app`) | The desktop app: Tauri setup, commands, events, the transcription queue, the `wwta-doc://` protocol, the updater, telemetry | Depends on `wwta-core` with `asr` plus `vulkan` or `metal`, and on `wwta-update` with `client` |
@@ -108,6 +108,8 @@ outside site.
 | One thread per slide scan | Finding slides in a video with ffmpeg | [`slides.rs`](../../src-tauri/src/slides.rs) |
 | `media-server` and `media-conn` threads (Linux only) | Loopback HTTP server that streams media to the player | [`media_server.rs`](../../src-tauri/src/media_server.rs) |
 | A one-off thread at startup | Detects the GPU and records the "app opened" analytics event | `telemetry_app_opened` in [`lib.rs`](../../src-tauri/src/lib.rs) |
+| A **child process** per local agent configuration | With **Local agent** selected: the coding agent (for example `claude-agent-acp` or `codex-acp`, which start their own CLI), started on the first AI request and stopped after 5 minutes idle, on a settings change and on exit. **Test** in Settings starts one more, stopped when the test ends. On Windows it is in a job object that kills it with the app; on Unix it runs in its own process group, and on Linux it also gets SIGTERM when the app dies. | `acp::process`, `acp::client` in [`wwta-core`](../../crates/wwta-core/src/acp), held in `AppState.agent` |
+| A **child process of the agent** per Ask or Docs turn | The tool relay: the agent starts the app's own executable with `--wwta-tool-relay <port>` as an MCP server. It only copies bytes between its stdin/stdout and the app's loopback tool bridge. | `acp::relay`, the early-exit block in [`lib.rs`](../../src-tauri/src/lib.rs); see [Local agents](Local-agents-reference.md) |
 | A short-lived **child process** | GPU probe: the app re-runs its own executable with `--wwta-probe-gpus`. Listing GPUs loads the graphics drivers (often hundreds of MB) for the life of the process, so this happens in a child that exits right away. | `gpu_probe_main` / `probe_gpus_in_child` in [`sysinfo.rs`](../../src-tauri/src/sysinfo.rs) |
 
 Shared data is protected with ordinary `Mutex` / `RwLock` locks in `AppState` (next section). The
@@ -118,7 +120,8 @@ database is a single `Mutex<Db>`: lock it, do the query, drop the guard. Don't h
 
 `main.rs` calls `wwta_app::run()` in [`lib.rs`](../../src-tauri/src/lib.rs). In order, it:
 
-1. Exits early if this process is the GPU probe child (see above).
+1. Exits early if this process is the GPU probe child or the local agent's tool relay
+   (`--wwta-tool-relay`; see above).
 2. On Linux, sets `WEBKIT_DISABLE_MEMORY_PRESSURE_MONITOR=1` unless the user set it, because
    WebKitGTK's memory poller is most of what the app costs while idle.
 3. Runs `updater::early`, which may hand over to a newer downloaded executable before anything
@@ -163,6 +166,7 @@ through `State<'_, AppState>` or `app.state::<AppState>()`.
 | `slide_jobs` | `Mutex<HashMap<String, Arc<AtomicBool>>>` | Running slide scans: recording id → cancel flag |
 | `analytics` | `Arc<Analytics>` | Usage statistics client; a no-op when off or not compiled in |
 | `llm_models` | `tokio::sync::Mutex<Option<Vec<LlmModelInfo>>>` | Cached OpenRouter model list |
+| `agent` | `Mutex<AgentSlot>` | The local agent client for the saved settings. `agent_client()` returns it while its `AgentConfig` equals the one the settings give, else replaces it and shuts the old one down; `save_settings` drops it when `aiProvider` or `agent` changes (or the effort, with a local agent); `shutdown_agent()` stops it on exit |
 
 Cancellation follows one pattern everywhere: a job gets an `Arc<AtomicBool>`, the cancel command
 sets it, and the long-running code checks it between steps and stops with an error that reads
@@ -217,6 +221,7 @@ The commands, grouped the way `api.ts` groups them:
 | Export | `export_transcript`, `preview_export`, `pdf_unsupported` | `commands.rs` |
 | Notes and tasks | `add_note`, `update_note`, `delete_note`, `list_all_notes`, `list_tasks`, `add_action_items`, `create_task`, `update_task`, `set_task_done`, `delete_task`, `restore_task` | `commands.rs` |
 | Search and topics | `search`, `related_segments`, `list_tags`, `segments_for_tag` | `commands.rs` |
+| Local agents | `detect_agents`, `probe_agent`, `authenticate_agent` | `commands.rs` → `wwta_core::acp` |
 | AI | `list_llm_models`, `test_api_key`, `analyze`, `fix_transcript`, `revert_transcript_fixes`, `index_embeddings`, `ask`, `list_chat_threads`, `list_chat_messages`, `rename_chat_thread`, `delete_chat_thread`, `add_chat_attachment_file`, `add_chat_attachment`, `discard_chat_attachment`, `generate_doc`, `revise_doc`, `delete_doc`, `cancel_llm` | `commands.rs` → `ai.rs`, `attachments.rs` |
 | Speakers | `detect_speakers`, `cancel_speakers`, `set_speaker_count`, `merge_speakers`, `split_speaker`, `set_segment_speaker`, `rename_speaker`, `name_speakers`, `clear_speakers`, `list_speaker_profiles`, `rename_speaker_profile`, `delete_speaker_profile` | `commands.rs` |
 | Moodle | `moodle_check_site`, `moodle_add_site`, `moodle_list_sites`, `moodle_remove_site`, `moodle_list_courses`, `moodle_list_recordings`, `moodle_import` | `moodle.rs` (see [Moodle](Moodle-reference.md)) |
@@ -356,8 +361,9 @@ back to `ready` (if they have segments) or `new`.
 
 ### From transcript to AI
 
-All AI features read the stored segments from the database and talk to OpenRouter through
-[`ai.rs`](../../src-tauri/src/ai.rs) and the `llm`, `context` and `agent` modules of `wwta-core`.
+All AI features read the stored segments from the database and talk to OpenRouter, or to a
+local agent over ACP, through [`ai.rs`](../../src-tauri/src/ai.rs) and the `llm`, `context`,
+`agent` and `acp` modules of `wwta-core` (see [Local agents](Local-agents-reference.md)).
 
 - **Analyze** (`analyze` command → `ai::analyze`): fits the transcript into the model's context
   (condensing it section by section when it's too long), asks for one JSON answer, and saves the
@@ -410,7 +416,9 @@ Everything the app stores lives in Tauri's app data directory for the identifier
 <app data dir>/
   library.sqlite            the library: recordings, segments, notes, tasks, analyses, chats, docs,
                             embeddings, speakers, slides (wwta-core/src/db.rs)
-  settings.json             Settings, written atomically (temp file + rename), mode 0600 on Unix
+  settings.json             Settings, written atomically (temp file + rename), mode 0600 on Unix.
+                            Holds the OpenRouter key and the local agent's extra environment
+                            variables
   moodle-sites.json         Connected Moodle sites with their tokens, mode 0600 on Unix
   models/<model-id>/        one folder per installed speech or speaker model
     installed.json          manifest: which files make up the installed model
@@ -422,6 +430,8 @@ Everything the app stores lives in Tauri's app data directory for the identifier
     peaks.u8                waveform peaks, 50 per second, one byte each
     slides/                 slide images, preview frames, scan scratch files
   attachments/              images and voice clips attached to Ask messages
+  agent-workdir/            empty working folder for the local agent (its project-scoped
+                            files land here)
   vad/silero_vad.onnx       the bundled Silero VAD model, written out on startup
   hardware.json             cached hardware report (CPU benchmark)
   speeds.json               measured model speeds on this machine
@@ -462,6 +472,11 @@ The SQLite schema is described in [Data and search](Data-and-search-reference.md
   may load only web pages, never the app's own URLs, and the app's pages don't render inside a
   frame. Results come back only when the app asks. See the threat model in
   [Sign-in window](Sign-in-window-reference.md#threat-model).
+- **Local agents.** The agent process runs as the user. The app advertises no file or terminal
+  capabilities to it, refuses every permission request that is not for its own tools, and
+  exposes those tools only through a loopback server per Ask or Docs turn that serves one
+  connection at a time and only after it sends that turn's random token. See
+  [Local agents](Local-agents-reference.md#permission-policy).
 - **Capabilities.** [`capabilities/default.json`](../../src-tauri/capabilities/default.json) grants
   the main window the core, dialog, opener, log and sentry plugin permissions.
   [`capabilities/browser.json`](../../src-tauri/capabilities/browser.json) lets the sign-in

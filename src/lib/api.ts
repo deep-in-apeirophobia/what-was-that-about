@@ -5,6 +5,9 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AgentProbe,
+  AgentSettings,
+  PresetStatus,
   AnalysisPart,
   AskResult,
   AttachmentUpload,
@@ -130,6 +133,14 @@ export const api = {
   trackUi: (event: "onboarding completed" | "onboarding skipped" | "doc template used" | "search opened", props?: Record<string, string | number | boolean>) =>
     invoke<void>("track_ui", { event, props: props ?? null }).catch(() => undefined),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
+
+  // ---- local agents (AI provider "agent")
+  /** The agent presets and what is installed of each. */
+  detectAgents: () => invoke<PresetStatus[]>("detect_agents"),
+  /** Start `agent`, handshake and send one tiny prompt (Settings → Test). */
+  probeAgent: (agent: AgentSettings) => invoke<AgentProbe>("probe_agent", { agent }),
+  /** Sign in to the configured agent with one of its own methods. */
+  authenticateAgent: (methodId: string) => invoke<void>("authenticate_agent", { methodId }),
 
   // ---- updates
   getUpdateStatus: () => invoke<UpdateStatus>("get_update_status"),

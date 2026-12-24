@@ -70,7 +70,10 @@ This starts only Vite. Because the page is not inside Tauri, `isTauri()` in
 [`src/lib/api.ts`](../../src/lib/api.ts) is false and every command goes to the in-memory mock
 backend in [`src/lib/mock.ts`](../../src/lib/mock.ts). It starts with a few sample recordings and
 simulates model installs, transcription, AI answers, docs, speakers and slide scans, with the same
-events as the real backend. Nothing touches your disk; reloading the page starts over.
+events as the real backend. For local agents it detects Claude Code as installed, Codex as
+runnable with npx (its test asks for sign-in until you press **Sign in with ChatGPT**), and Gemini
+CLI and Antigravity as missing; a Custom program whose name contains `crash` or `hang` fails the
+test as crashed or timed out. Nothing touches your disk; reloading the page starts over.
 
 Use this for most UI work: it starts in seconds and needs no Rust build. Its limits: there is no
 real audio decoding, transcription or AI, file pickers return made-up paths, and anything
@@ -135,7 +138,7 @@ switch on.
 
 ### Debug-only hooks for end-to-end runs
 
-Debug builds read two more variables at startup (see `setup` in
+Debug builds read these variables (the first two at startup, in `setup` in
 [`lib.rs`](../../src-tauri/src/lib.rs)):
 
 - `WWTA_E2E_IMPORT`: a list of files (in the platform's `PATH` format) to import as soon as the
@@ -145,6 +148,17 @@ Debug builds read two more variables at startup (see `setup` in
   `@<label>` evaluates the rest in that web view instead, such as `@browser-ui` or
   `@browser-site` in the [sign-in window](Sign-in-window-reference.md). The result is logged as
   `e2e eval <label>: <json>`.
+- `WWTA_ACP_AGENT`: a command line (`"program arg arg…"`, split on whitespace) that replaces the
+  configured local agent's command each time the app builds the agent's config (`state.rs`), the
+  counterpart of `WWTA_OPENROUTER_BASE`. It runs as a custom agent, so results are labelled
+  `agent:custom`. The settings must still have a local agent chosen, for example
+  `"aiProvider": "agent", "agent": {"preset": "custom", "command": "x"}` in `settings.json`.
+  Point it at `<path to wwta> fake-acp-agent --script s.json` to run Analyze, Fix transcript, Ask
+  and Docs end to end against the scripted fake agent. See
+  [Local agents](Local-agents-reference.md#testing).
+
+Every build also reads `WWTA_ACP_MAX_SESSIONS`: how many sessions one agent process runs at once
+(default 2; more requests wait). It is meant for testing.
 
 ### Where to find logs and data
 
@@ -202,6 +216,10 @@ cargo run --release -p wwta-cli -- <command> …
 | `convert <hf-model-dir> <out.bin> [--f16]` | Hugging Face safetensors → whisper.cpp GGML (Q8_0 by default) |
 | `decode <input> <out.wav>` | Decodes any supported input, including Adobe Connect archives, to a 16 kHz WAV |
 | `speakers <audio> --speaker-model <onnx> (--segments <json> \| --model <id> --model-file <path>) [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]` | Speaker detection on a file |
+| `agent detect` | Lists the agent presets: where each was found, whether it can run with npx, or that it isn't installed |
+| `agent probe (--preset <id> [--npx] \| --command <program> [--arg <a>]…) [--model <id>] [--effort low\|medium\|high] [--prompt <text>] [--tool-roundtrip]` | Starts a local agent over ACP (with `NO_BROWSER=1`), prints what it says about itself (name, version, images, audio, system prompt support, models, sign-in methods) and its reply to one prompt (default "Reply with the single word: ready"), then stops it. `--tool-roundtrip` also has it call a tool through the real relay process (this binary's `tool-relay`) and prints `tool roundtrip: ok · …`. Exits 1 with the error kind on failure |
+| `fake-acp-agent [--script <file>]` | A scripted ACP agent on stdin/stdout, for tests. Without a script it answers "ready" to every prompt, after one tool call when the session has an MCP server; see [Local agents](Local-agents-reference.md#testing) for the script format |
+| `tool-relay <port>` | The stdio ↔ loopback pipe that agents started by `agent probe` run as their MCP server, with the token in `WWTA_RELAY_TOKEN` (not in the usage text; the app does the same with `--wwta-tool-relay`) |
 
 Examples from the README:
 
@@ -240,7 +258,7 @@ flowchart LR
 | `meta` | Works out the channel (`stable` for `main`, `nightly` for `dev`, `ci` otherwise), the build number (the workflow's run number), the release tag, and `native_id`: a hash of everything compiled into the executable. Release runs fail here if the update signing secret or public key is missing. |
 | `frontend` | `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, `pnpm build` |
 | `core` | `cargo fmt --check`, clippy with `-D warnings`, and the tests for `wwta-core` and `wwta-update` |
-| `cli` | On Windows x64, Linux x64, macOS arm64 and macOS x64: builds `wwta`, installs Shenava Koochik with the app's downloader, transcribes the test fixture and checks that the Persian word for "news" appears. Uploads the CLI binaries. |
+| `cli` | On Windows x64, Linux x64, macOS arm64 and macOS x64: builds `wwta`, installs Shenava Koochik with the app's downloader, transcribes the test fixture and checks that the Persian word for "news" appears. Then runs `wwta agent detect` and `wwta agent probe --command wwta --arg fake-acp-agent --tool-roundtrip`, checks that no `wwta` process is left running, and so exercises real pipes, the relay process, `CREATE_NO_WINDOW`, the job object and, on Windows, the same through a generated `.cmd` shim. Uploads the CLI binaries. |
 | `app` | On the same four platforms: `pnpm tauri build`, uploads the installers and Sentry debug symbols, and on release runs saves the inputs for the update packs |
 | `publish` | Only on `main` and `dev`: builds `wwta-release`, makes update packs and binary deltas against the channel's previous release, signs the manifest, creates the GitHub release and points the `channel-<name>` release at it |
 

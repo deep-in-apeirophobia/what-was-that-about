@@ -8,6 +8,11 @@
 //! wwta install <model-id> --models-dir <dir> [--f16]
 //! wwta speakers <audio> --speaker-model <onnx> (--segments <json> | --model <id> --model-file <path>)
 //!      [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]
+//! wwta agent detect          which local agents (ACP) are installed
+//! wwta agent probe (--preset <id> [--npx] | --command <program> [--arg <a>]…)
+//!      [--model <id>] [--effort low|medium|high] [--prompt <text>] [--tool-roundtrip]
+//!                            start a local agent, handshake, one tiny prompt
+//! wwta fake-acp-agent [--script <json>]   a scripted ACP agent on stdio (for tests)
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -46,7 +51,11 @@ fn usage() -> ! {
          wwta bench\n  \
          wwta install <model-id> --models-dir <dir> [--f16]\n  \
          wwta speakers <audio> --speaker-model <onnx> (--segments <json> | --model <id> --model-file <path>) \
-         [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]"
+         [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]\n  \
+         wwta agent detect\n  \
+         wwta agent probe (--preset <id> [--npx] | --command <program> [--arg <a>]...) \
+         [--model <id>] [--effort low|medium|high] [--prompt <text>] [--tool-roundtrip]\n  \
+         wwta fake-acp-agent [--script <json>]"
     );
     std::process::exit(2)
 }
@@ -121,12 +130,190 @@ async fn main() -> Result<()> {
             println!("{}", models::model_file(&dir, id).unwrap().display());
             Ok(())
         }
+        Some("agent") => agent(&args[1..]).await,
+        Some("fake-acp-agent") => fake_acp_agent(&args[1..]).await,
+        // Hidden: the stdio MCP server a local agent starts for the tool bridge (acp::relay).
+        Some("tool-relay") => tool_relay(&args).await,
         #[cfg(feature = "asr")]
         Some("transcribe") => transcribe(&args).await,
         #[cfg(feature = "asr")]
         Some("speakers") => speakers(&args),
         _ => usage(),
     }
+}
+
+/// `wwta agent detect|probe …`: local coding agents over ACP.
+async fn agent(args: &[String]) -> Result<()> {
+    use wwta_core::acp::{presets, AcpError, AgentClient, AgentConfig};
+    use wwta_core::llm::Msg;
+    use wwta_core::types::AgentSettings;
+
+    match args.first().map(String::as_str) {
+        Some("detect") => {
+            let found = tokio::task::spawn_blocking(presets::detect).await?;
+            for p in found {
+                let state = match (&p.found, p.npx_available) {
+                    (Some(path), _) => format!("found at {}", path.display()),
+                    (None, true) => "not installed; can run with npx".into(),
+                    (None, false) => "not installed".into(),
+                };
+                println!("{:<12} {:<28} {state}", p.id, p.name);
+            }
+            return Ok(());
+        }
+        Some("probe") => {}
+        _ => usage(),
+    }
+    let mut settings = AgentSettings::default();
+    let (mut effort, mut prompt) = (
+        "default".to_string(),
+        "Reply with the single word: ready".to_string(),
+    );
+    let mut tool_roundtrip = false;
+    let mut it = args[1..].iter();
+    while let Some(flag) = it.next() {
+        let mut value = || it.next().cloned().unwrap_or_else(|| usage());
+        match flag.as_str() {
+            "--preset" => settings.preset = value(),
+            "--command" => {
+                settings.preset = "custom".into();
+                settings.command = value();
+            }
+            "--arg" => settings.args.push(value()),
+            "--npx" => settings.allow_npx = true,
+            "--model" => settings.model = value(),
+            "--effort" => effort = value(),
+            "--prompt" => prompt = value(),
+            "--tool-roundtrip" => tool_roundtrip = true,
+            _ => usage(),
+        }
+    }
+    if settings.preset.is_empty() {
+        usage();
+    }
+    let workdir = std::env::temp_dir().join("wwta-agent-probe");
+    std::fs::create_dir_all(&workdir)?;
+    let relay = relay_command()?;
+    let mut cfg = AgentConfig::from_settings(&settings, &effort, workdir, relay)?;
+    // a probe never opens a browser
+    cfg.env.push(("NO_BROWSER".into(), "1".into()));
+    let client = AgentClient::new(cfg);
+    let t = std::time::Instant::now();
+    let cancel = AtomicBool::new(false);
+    let result: Result<(), AcpError> = async {
+        let info = client.info().await?;
+        let yes = |b: bool| if b { "yes" } else { "no" };
+        println!(
+            "agent: {} {} (ready in {} ms)",
+            info.name,
+            info.version,
+            t.elapsed().as_millis()
+        );
+        println!(
+            "images: {}, audio: {}, system prompt: {:?}",
+            yes(info.image),
+            yes(info.audio),
+            info.system_prompt
+        );
+        if !info.models.is_empty() {
+            let ids: Vec<&str> = info.models.iter().map(|m| m.id.as_str()).collect();
+            println!(
+                "models: {} (current: {})",
+                ids.join(", "),
+                info.current_model.as_deref().unwrap_or("?")
+            );
+        }
+        for m in &info.auth_methods {
+            println!("sign-in method: {} ({})", m.id, m.name);
+        }
+        let t = std::time::Instant::now();
+        let (reply, usage) = client
+            .complete(&[Msg::user(prompt.as_str())], false, &cancel)
+            .await
+            .map_err(|e| match e.downcast::<AcpError>() {
+                Ok(a) => a,
+                Err(e) => AcpError::Protocol(e.to_string()),
+            })?;
+        println!("reply in {} ms: {}", t.elapsed().as_millis(), reply.trim());
+        if let Some(cost) = usage.and_then(|u| u.cost) {
+            println!("cost: ${cost:.4}");
+        }
+        if reply.trim().is_empty() {
+            return Err(AcpError::Protocol("the agent's reply was empty".into()));
+        }
+        if tool_roundtrip {
+            tool_roundtrip_probe(&client)
+                .await
+                .map_err(|e| match e.downcast::<AcpError>() {
+                    Ok(a) => a,
+                    Err(e) => AcpError::Protocol(e.to_string()),
+                })?;
+        }
+        Ok(())
+    }
+    .await;
+    let stderr = client.stderr_tail();
+    client.shutdown().await;
+    if let Err(e) = result {
+        eprintln!("agent probe failed ({}): {e}", e.kind());
+        if !stderr.trim().is_empty() {
+            eprintln!("agent stderr (last lines):\n{}", stderr.trim_end());
+        }
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// `wwta fake-acp-agent [--script <json>]`: serve the scripted agent on stdin/stdout.
+async fn fake_acp_agent(args: &[String]) -> Result<()> {
+    use wwta_core::acp::fake::FakeAgent;
+    let agent = match arg_value(args, "--script") {
+        Some(p) => {
+            let v: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&p).with_context(|| p.clone())?)?;
+            FakeAgent::from_json(&v)?
+        }
+        None => FakeAgent::probe_default(),
+    };
+    agent
+        .serve(tokio::io::stdin(), tokio::io::stdout(), false)
+        .await?;
+    // don't wait for the stdin reader thread
+    std::process::exit(0)
+}
+
+/// `wwta tool-relay <port>`, token in `WWTA_RELAY_TOKEN`: pipe stdin/stdout to the tool
+/// bridge on 127.0.0.1:<port>.
+async fn tool_relay(args: &[String]) -> Result<()> {
+    let Some(port) = args.get(1).and_then(|p| p.parse::<u16>().ok()) else {
+        usage()
+    };
+    let token = std::env::var(wwta_core::acp::relay::TOKEN_ENV).unwrap_or_default();
+    tokio::task::spawn_blocking(move || wwta_core::acp::relay::run_relay(port, &token))
+        .await?
+        .context("tool relay")
+}
+
+/// How an agent started by `agent probe` reaches the tool bridge: this binary's
+/// `tool-relay` subcommand (the app uses its own `--wwta-tool-relay` flag instead). Goes in
+/// `AgentConfig::relay`.
+fn relay_command() -> Result<(PathBuf, Vec<String>)> {
+    Ok((std::env::current_exe()?, vec!["tool-relay".into()]))
+}
+
+/// `agent probe … --tool-roundtrip`: one tool-using turn through the bridge and the real
+/// relay process. Fails when the agent never calls the tool.
+async fn tool_roundtrip_probe(client: &wwta_core::acp::AgentClient) -> Result<()> {
+    let t = std::time::Instant::now();
+    let probe = wwta_core::acp::turn::probe_tools(client).await?;
+    println!(
+        "tool roundtrip: ok · {} call(s) · answer {} the tool's word · {} permission request(s) refused · {} ms",
+        probe.calls,
+        if probe.echoed { "repeats" } else { "doesn't repeat" },
+        probe.rejected_permissions,
+        t.elapsed().as_millis()
+    );
+    Ok(())
 }
 
 fn info() -> Result<()> {

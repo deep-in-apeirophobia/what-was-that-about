@@ -14,13 +14,15 @@ use anyhow::{anyhow, bail, Result};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::llm::{language_instruction, ChatRequest, Client, Content, Msg, Part, ToolCall, Usage};
+use crate::llm::{
+    language_instruction, Backend, ChatRequest, Client, Content, Msg, Part, ToolCall, Usage,
+};
 use crate::text::fmt_time;
 
 /// Compact the context once it is estimated to be larger than this many tokens.
 pub const CONTEXT_BUDGET: usize = 256_000;
 /// Tool rounds per request; after that the model has to answer with what it found.
-const MAX_ROUNDS: u32 = 24;
+pub(crate) const MAX_ROUNDS: u32 = 24;
 /// Keep the two newest tool rounds during doc runs, so each read survives its next edit.
 pub const DOC_KEEP_ROUNDS: usize = 2;
 const PRUNE_MIN_CHARS: usize = 400;
@@ -29,7 +31,7 @@ const KEEP_ROUNDS_ON_FOLD: usize = 2;
 /// Earlier messages kept word for word when the rest of the conversation is summarized.
 const KEEP_RECENT: usize = 4;
 /// A single tool result is cut beyond this (the tools page long transcripts themselves).
-const MAX_TOOL_CHARS: usize = 200_000;
+pub(crate) const MAX_TOOL_CHARS: usize = 200_000;
 /// Tokens per character before the first reply tells us better (Persian runs ~2.5 chars/token).
 const DEFAULT_RATIO: f64 = 0.4;
 /// The budget never shrinks below this after context-length errors.
@@ -47,7 +49,8 @@ the summary only.";
 pub(crate) const CUT_NOTE: &str =
     "\n[…the rest was cut to fit the context; ask for a smaller part.]";
 
-const ANSWER_NOW: &str = "You have used all your tool calls. Answer now with what you found; \
+pub(crate) const ANSWER_NOW: &str =
+    "You have used all your tool calls. Answer now with what you found; \
 say what you couldn't check.";
 
 /// What the agent needs from the app: the tools it may call, and where streamed text goes.
@@ -149,6 +152,11 @@ impl Context {
             cut: vec![],
             ratio: DEFAULT_RATIO,
         }
+    }
+
+    /// The system prompt, without the summary that [`Context::messages`] adds to it.
+    pub fn system(&self) -> &str {
+        &self.system
     }
 
     pub fn messages(&self) -> Vec<Msg> {
@@ -357,6 +365,8 @@ pub struct Stats {
     pub compactions: u32,
     pub nudges: u32,
     pub pruned: u32,
+    /// Permission requests of a local agent that were refused (not for our own tools).
+    pub rejected_permissions: u32,
 }
 
 pub struct Agent<'a> {
@@ -804,8 +814,53 @@ new content from the recording, read the transcript part by part as usual."#
     )
 }
 
+/// One tool-using run (an Ask turn or a doc), for either backend.
+pub struct RunRequest<'a> {
+    /// OpenRouter model id; a local agent uses its own.
+    pub model: &'a str,
+    pub max_tokens: u32,
+    /// Tool rounds before the model has to answer; None: the default.
+    pub max_rounds: Option<u32>,
+    pub cancel: &'a AtomicBool,
+    pub ctx: Context,
+}
+
+/// What a run produced. `summary`/`folded` are the context's after the run: a summary that
+/// folded `folded` more history messages (OpenRouter only; a local agent leaves them
+/// None/0).
+pub struct RunOutcome {
+    pub answer: Result<String>,
+    /// Summed over every request, including summaries.
+    pub usage: Option<Usage>,
+    pub stats: Stats,
+    pub summary: Option<String>,
+    pub folded: usize,
+}
+
+/// Run the tool-using loop on `backend`: [`Agent::run`] for OpenRouter, the agent's own loop
+/// over the same [`Host`] for a local agent ([`crate::acp::turn::run_turn`]).
+pub async fn run_with(backend: &Backend, req: RunRequest<'_>, host: &mut impl Host) -> RunOutcome {
+    match backend {
+        Backend::OpenRouter(client) => {
+            let mut agent = Agent::new(client, req.model, req.max_tokens, req.cancel, req.ctx);
+            if let Some(rounds) = req.max_rounds {
+                agent.max_rounds = rounds;
+            }
+            let answer = agent.run(host).await;
+            RunOutcome {
+                answer,
+                usage: agent.usage,
+                stats: agent.stats,
+                summary: agent.ctx.summary,
+                folded: agent.ctx.folded,
+            }
+        }
+        Backend::Agent(client) => crate::acp::turn::run_turn(client, req, host).await,
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
@@ -818,7 +873,7 @@ mod tests {
     use crate::types::{now_iso, Recording, RecordingStatus, Segment};
 
     /// A canned HTTP response from the fake OpenRouter.
-    struct Canned {
+    pub(crate) struct Canned {
         status: u16,
         content_type: &'static str,
         body: String,
@@ -841,7 +896,7 @@ mod tests {
         ])
     }
 
-    fn calls(text: &str, calls: &[(&str, Value)]) -> Canned {
+    pub(crate) fn calls(text: &str, calls: &[(&str, Value)]) -> Canned {
         let mut chunks = vec![json!({ "choices": [{ "delta": { "content": text } }] })];
         for (i, (name, args)) in calls.iter().enumerate() {
             chunks.push(json!({ "choices": [{ "delta": { "tool_calls": [{
@@ -861,7 +916,7 @@ mod tests {
     }
 
     /// Serve `script` in order on a local port; returns the base URL and the request bodies.
-    fn fake_openrouter(script: Vec<Canned>) -> (String, Arc<Mutex<Vec<Value>>>) {
+    pub(crate) fn fake_openrouter(script: Vec<Canned>) -> (String, Arc<Mutex<Vec<Value>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(vec![]));
@@ -899,11 +954,11 @@ mod tests {
         (base, seen)
     }
 
-    struct TestHost {
-        db: Db,
-        tools: ToolBox,
-        text: String,
-        resets: usize,
+    pub(crate) struct TestHost {
+        pub(crate) db: Db,
+        pub(crate) tools: ToolBox,
+        pub(crate) text: String,
+        pub(crate) resets: usize,
     }
 
     impl Host for TestHost {
@@ -931,7 +986,7 @@ mod tests {
         }
     }
 
-    fn host(scope: Scope) -> TestHost {
+    pub(crate) fn host(scope: Scope) -> TestHost {
         let mut db = Db::open_in_memory().unwrap();
         db.insert_recording(&Recording {
             id: "uuid-a".into(),
@@ -975,7 +1030,7 @@ mod tests {
         }
     }
 
-    const SKELETON: &str = concat!(
+    pub(crate) const SKELETON: &str = concat!(
         "<!doctype html>\n<html>\n<style>/* ",
         "padding padding padding padding padding padding padding padding padding padding ",
         "padding padding padding padding padding padding padding padding padding padding ",
@@ -994,7 +1049,7 @@ mod tests {
         "*/</style>\n<script>const ITEMS = [\n  // end: items\n];\nconst segments = WWTA.segments;</script>\n</html>",
     );
 
-    fn doc_host() -> TestHost {
+    pub(crate) fn doc_host() -> TestHost {
         let mut h = host(Scope::Recording("uuid-a".into()));
         let mut segments = h.db.segments("uuid-a").unwrap();
         segments[1].text.push_str(&" حرف".repeat(120));
@@ -1004,7 +1059,7 @@ mod tests {
         h
     }
 
-    fn doc_context(request: &str) -> Context {
+    pub(crate) fn doc_context(request: &str) -> Context {
         let mut ctx = Context::new("system", None, vec![], Msg::user(request));
         ctx.keep_rounds = Some(DOC_KEEP_ROUNDS);
         ctx
@@ -1165,6 +1220,36 @@ mod tests {
             ANSWER_NOW
         );
         assert_eq!(agent.stats.nudges, 0);
+    }
+
+    #[tokio::test]
+    async fn run_with_openrouter_is_the_agent_loop() {
+        let (base, seen) = fake_openrouter(vec![
+            calls("", &[("write_draft", json!({"html": SKELETON}))]),
+            answer("I'd continue…"),
+        ]);
+        let backend = Backend::OpenRouter(Client::with_base("key", &base).unwrap());
+        assert!(!backend.is_agent());
+        assert_eq!(backend.model_label("m"), "m");
+        let cancel = AtomicBool::new(false);
+        let mut h = doc_host();
+        let req = RunRequest {
+            model: "m",
+            max_tokens: 32_000,
+            max_rounds: Some(1),
+            cancel: &cancel,
+            ctx: doc_context("quiz"),
+        };
+        let out = run_with(&backend, req, &mut h).await;
+        let answer = out.answer.unwrap();
+        assert_eq!(h.tools.doc_result(&answer).unwrap().source, "draft");
+        assert_eq!(out.stats.requests, 2);
+        assert_eq!(out.stats.tool_calls, 1);
+        assert_eq!(out.usage.unwrap().prompt_tokens, 100);
+        assert_eq!((out.summary, out.folded), (None, 0));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0]["model"], "m");
+        assert_eq!(seen[1]["tool_choice"], "none");
     }
 
     #[tokio::test]
