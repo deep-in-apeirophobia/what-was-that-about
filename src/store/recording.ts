@@ -178,6 +178,13 @@ async function noteWrite<T>(write: () => Promise<T>): Promise<T> {
   }
 }
 
+/** The filter without speakers the recording no longer has (merged, detected again); null when none is left. */
+function knownSpeakers(filter: SpeakerFilter | null, speakers: { id: number }[] | undefined): SpeakerFilter | null {
+  if (!filter) return null;
+  const ids = filter.ids.filter((id) => speakers?.some((s) => s.id === id));
+  return ids.length ? { ...filter, ids } : null;
+}
+
 export const useRecording = create<RecordingState>((set, get) => ({
   id: null,
   detail: null,
@@ -242,7 +249,7 @@ export const useRecording = create<RecordingState>((set, get) => ({
       const detail = await api.getRecording(id);
       if (!current()) return;
       const notes = [...(detail.notes ?? [])].sort(compareNotes);
-      set({ detail: { ...detail, notes }, loading: false, error: null });
+      set((s) => ({ detail: { ...detail, notes }, speakerFilter: knownSpeakers(s.speakerFilter, detail.speakers), loading: false, error: null }));
     } catch (e) {
       if (!current()) return;
       set({ loading: false, error: errorMessage(e) });
@@ -309,11 +316,9 @@ export const useRecording = create<RecordingState>((set, get) => ({
   applySpeakers: (recordingId, u) => {
     const { id, detail, speakerFilter } = get();
     if (id !== recordingId || !detail) return;
-    const known = new Set(u.speakers.map((s) => s.id));
-    const ids = speakerFilter?.ids.filter((x) => known.has(x)) ?? [];
     set({
       detail: { ...detail, segments: applySpeakerUpdate(detail.segments, u), speakers: u.speakers, speakerTurns: u.speakerTurns },
-      speakerFilter: speakerFilter && ids.length ? { ...speakerFilter, ids } : null,
+      speakerFilter: knownSpeakers(speakerFilter, u.speakers),
     });
   },
 

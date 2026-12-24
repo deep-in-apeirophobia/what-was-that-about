@@ -32,6 +32,7 @@ const base: Settings = {
   autoUpdate: true,
   updateChannel: "",
   ffmpegPath: "",
+  mcp: { enabled: false, port: 47821, token: "", allowWrite: true, allowAi: false },
 };
 
 describe("useSettings.patch", () => {

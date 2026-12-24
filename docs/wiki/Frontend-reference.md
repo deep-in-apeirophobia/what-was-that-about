@@ -108,6 +108,7 @@ Code outside React uses `useX.getState()` and `useX.setState()`.
 | `useSlides` | [`store/slides.ts`](../../src/store/slides.ts) | Slides per recording, scan progress, the ffmpeg status |
 | `useTasks` | [`store/tasks.ts`](../../src/store/tasks.ts) | The task list |
 | `useUpdates` | [`store/updates.ts`](../../src/store/updates.ts) | Update status |
+| `useMcp` | [`store/mcp.ts`](../../src/store/mcp.ts) | The MCP server's status (listening, port in use, requests in the last minute, the executable stdio clients start) |
 | `useToday` | [`store/today.ts`](../../src/store/today.ts) | Today's date, rolling over at midnight and on wake |
 | `useToasts` | [`store/toasts.ts`](../../src/store/toasts.ts) | Toast notifications |
 
@@ -164,7 +165,8 @@ speakers and slide scans, and emits the same events as the backend through its o
 bus. Some file types (`amr`, `wma`, `3gp`) are marked undecodable so the `needsDecode` path can be
 tried. The Moodle connector's sites, courses and recordings come from
 [`mockMoodle.ts`](../../src/lib/mockMoodle.ts); [Moodle](Moodle-reference.md#testing) lists the
-addresses that pick each case.
+addresses that pick each case. The MCP server is mocked by its status only: turning it on
+reports `listening`, and port 8080 reports `portInUse`.
 
 **Keep the mock in step.** A new command needs a handler with the same name in `mock.ts`, or
 `pnpm dev` throws `mock: no handler for <cmd>`. A few calls differ between the two on purpose:
@@ -197,6 +199,8 @@ every backend event once, when `App` mounts, and routes it to the stores:
 | `update://status` | `useUpdates.apply` |
 | `slides://progress` | `useSlides.applyProgress` |
 | `tasks://changed` | Reloads the task list |
+| `library://recording-changed` | Reloads the open recording if it is the one an agent changed; the Notes page reloads its list |
+| `mcp://status` | `useMcp.apply` |
 
 Payloads are listed in [Architecture → Events](Architecture-reference.md#events).
 
@@ -204,7 +208,7 @@ The other hooks in that file:
 
 | Hook | Does |
 |---|---|
-| `useInitialLoad` | Loads settings, system info, models, the hardware report, the library, tasks and update status; then calls `api.markUpdateHealthy()` (the UI rendered, so a just-installed update works) |
+| `useInitialLoad` | Loads settings, system info, models, the hardware report, the library, tasks, update status and the MCP status; then calls `api.markUpdateHealthy()` (the UI rendered, so a just-installed update works) |
 | `useHardwareProfile` | Sends the hardware profile with usage statistics, only with consent |
 | `useTheme` | Applies `settings.theme`, following the OS when it is `system` |
 | `useNarrowWindow` | Collapses the sidebar below 1280 px wide |
@@ -352,11 +356,12 @@ UI tests use Vitest with jsdom (configured in the `test` block of
 
 - **Pure logic** in `src/lib/*.test.ts`: text matching, segments, selection, notes, speakers,
   tasks, citations, fixes, formatting, model ranking, attachments, Web Audio helpers, the doc
-  bridge.
+  bridge, the MCP client snippets (Windows and POSIX paths, spaces, shell quoting).
 - **Stores** in `src/store/*.test.ts`: chat, streams, settings, slides, note editing. These mock
   `../lib/api` with `vi.mock`.
 - **Components** in `src/components/**/*.test.tsx`: the export dialog, analyze button, slides
-  tab, video window, sentence menu, keyboard handling, and `chunkWindow`.
+  tab, video window, sentence menu, keyboard handling, `chunkWindow`, and the MCP settings
+  section.
 
 ## Where to look in the code
 
@@ -380,6 +385,8 @@ UI tests use Vitest with jsdom (configured in the `test` block of
 | [`src/components/recording/actions.ts`](../../src/components/recording/actions.ts) | Shared recording actions (analyze, fix, cancel, seek) |
 | [`src/components/recording/DocViewer.tsx`](../../src/components/recording/DocViewer.tsx) | Sandboxed doc iframe |
 | [`src/lib/audio.ts`](../../src/lib/audio.ts) | Web Audio decoding for `needsDecode` |
+| [`src/components/settings/McpSection.tsx`](../../src/components/settings/McpSection.tsx) | Settings → Connect your agents (MCP) |
+| [`src/lib/mcpSnippets.ts`](../../src/lib/mcpSnippets.ts) | The setup each MCP client needs, as pure functions |
 
 ## See also
 

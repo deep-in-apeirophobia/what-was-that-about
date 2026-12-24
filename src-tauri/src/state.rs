@@ -121,8 +121,21 @@ pub fn load_settings(path: &Path, earlier_install: bool) -> Settings {
 }
 
 pub fn store_settings(path: &Path, s: &Settings) -> Result<()> {
+    use std::io::Write;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(s)?)?;
+    // it holds the OpenRouter key and the MCP token: only this user may read it, from the
+    // first byte (a leftover from an interrupted save is replaced)
+    let _ = std::fs::remove_file(&tmp);
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    let mut f = open.open(&tmp)?;
+    f.write_all(&serde_json::to_vec_pretty(s)?)?;
+    drop(f);
     std::fs::rename(&tmp, path)?;
     #[cfg(unix)]
     {
@@ -133,6 +146,22 @@ pub fn store_settings(path: &Path, s: &Settings) -> Result<()> {
 }
 
 impl AppState {
+    /// Change the saved settings: `change` gets the current ones, and the result is stored and
+    /// used, all under one lock, so two changes at once can't undo each other (a token made
+    /// new meanwhile stays). Returns the settings before and after. Don't read
+    /// `self.settings()` in `change`.
+    pub fn update_settings(
+        &self,
+        change: impl FnOnce(&mut Settings),
+    ) -> Result<(Settings, Settings)> {
+        let mut current = self.settings.write().unwrap();
+        let mut new = current.clone();
+        change(&mut new);
+        store_settings(&self.paths.settings, &new)?;
+        let old = std::mem::replace(&mut *current, new.clone());
+        Ok((old, new))
+    }
+
     pub fn settings(&self) -> Settings {
         self.settings.read().unwrap().clone()
     }

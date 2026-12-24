@@ -9,7 +9,7 @@ use wwta_core::types::*;
 use wwta_core::{audio, export, ggml, models, search, speakers};
 
 use crate::events;
-use crate::state::{store_settings, AppState};
+use crate::state::AppState;
 use crate::worker::{self, Job, JobKind};
 
 type CmdResult<T> = Result<T, String>;
@@ -85,8 +85,9 @@ pub fn save_settings(
     state: State<'_, AppState>,
     settings: Settings,
 ) -> CmdResult<Settings> {
-    store_settings(&state.paths.settings, &settings).map_err(anyhow_err)?;
-    let old = std::mem::replace(&mut *state.settings.write().unwrap(), settings.clone());
+    let (old, settings) = state
+        .update_settings(|s| crate::mcp::before_save(s, settings))
+        .map_err(anyhow_err)?;
     // A new default model takes effect for the next transcription (queued ones included) and
     // voice message; free the old model's memory now if the engine is idle.
     if old.default_model_id != settings.default_model_id
@@ -102,8 +103,9 @@ pub fn save_settings(
     crate::telemetry::set_crash_reports(settings.crash_reports_enabled);
     // With automatic updates off, nothing downloads until the user checks.
     if settings.auto_update && (old.update_channel != settings.update_channel || !old.auto_update) {
-        crate::updater::check_soon(app);
+        crate::updater::check_soon(app.clone());
     }
+    crate::mcp::settings_changed(&app, &old, &settings);
     let (o, n) = (
         serde_json::to_value(&old).unwrap_or_default(),
         serde_json::to_value(&settings).unwrap_or_default(),
@@ -134,6 +136,7 @@ pub fn save_settings(
                 "auto_add_tasks": settings.auto_add_tasks,
                 "theme": settings.theme,
                 "openrouter_key_set": !settings.openrouter_api_key.trim().is_empty(),
+                "mcp_enabled": settings.mcp.enabled,
             }),
         );
     }
@@ -273,7 +276,7 @@ pub async fn send_hardware_profile(app: AppHandle) -> CmdResult<()> {
 
 // ------------------------------------------------------------------ models
 
-fn model_infos(state: &AppState) -> Vec<ModelInfo> {
+pub(crate) fn model_infos(state: &AppState) -> Vec<ModelInfo> {
     let overrides = state.model_status.lock().unwrap().clone();
     models::all_models()
         .iter()
@@ -633,6 +636,8 @@ pub(crate) fn prepare_and_queue(app: &AppHandle, id: String, source: &'static st
                     let db = state.db.lock().unwrap();
                     let _ = db.set_status(&id, RecordingStatus::New, None);
                     events::recording_updated(&app2, &db, &id);
+                    drop(db);
+                    crate::mcp::import_not_queued(&app2, &id);
                 }
             }
             Ok(Ok(worker::Prepared::NeedsDecode)) => {
@@ -761,6 +766,10 @@ pub fn submit_decoded_audio(
     track_import(&app, &id, source.unwrap_or("file"), true);
     if default_model_ready(&state).is_some() {
         queue_transcription(&app, &id, None, None).map_err(anyhow_err)?;
+    } else {
+        // the status changed after `store_pcm` sent the recording
+        events::recording_updated(&app, &state.db.lock().unwrap(), &id);
+        crate::mcp::import_not_queued(&app, &id);
     }
     let rec = state.db.lock().unwrap().recording(&id);
     rec.map_err(anyhow_err)
@@ -985,7 +994,7 @@ pub async fn prepare_playback_wav(app: AppHandle, id: String) -> CmdResult<Strin
 }
 
 /// One recording's data for an export.
-struct ExportData {
+pub(crate) struct ExportData {
     rec: Recording,
     segs: Vec<Segment>,
     analysis: Option<Analysis>,
@@ -995,7 +1004,7 @@ struct ExportData {
 }
 
 impl ExportData {
-    fn load(state: &AppState, id: &str) -> CmdResult<Self> {
+    pub(crate) fn load(state: &AppState, id: &str) -> CmdResult<Self> {
         let db = state.db.lock().unwrap();
         Ok(Self {
             rec: db.recording(id).map_err(anyhow_err)?,
@@ -1008,7 +1017,7 @@ impl ExportData {
     }
 
     /// The export source, with only the first `limit` segments.
-    fn source(&self, limit: usize) -> export::Source<'_> {
+    pub(crate) fn source(&self, limit: usize) -> export::Source<'_> {
         export::Source {
             title: &self.rec.title,
             duration_sec: self.rec.duration_sec,

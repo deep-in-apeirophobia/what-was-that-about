@@ -25,6 +25,19 @@ Changes save as you make them. The API key is the exception and saves when you p
 | Analyze automatically | Off | Analyzes every recording as soon as it's transcribed. |
 | Add action items to Tasks | Off | Puts everything an analysis finds on your task list without asking. |
 
+## Connect your agents (MCP)
+
+Lets AI agents on this computer use your library. See [Connecting agents](Connecting-agents.md).
+
+| Setting | Default | What it does |
+|---|---|---|
+| Let agents on this computer connect | Off | Starts the server on `127.0.0.1`. The line under it shows whether it is listening. |
+| Agents may change things | On | Off leaves agents only reading. |
+| Agents may use the AI features | Off | Lets agents run Analyze, Ask, Docs and transcript fixes with your OpenRouter key. Needs **Agents may change things**, since these save what they make. |
+| Port | 47821 | Where agents connect. Change it only if another program uses it. |
+| Access token | Made when you first turn it on | HTTP agents send it. Copy it, or regenerate it if someone else saw it. |
+| Connect a client | | The setup for Claude Code, Claude Desktop, Codex, Cursor, VS Code, Gemini CLI, Antigravity, Zed and others, ready to copy. |
+
 ## Speakers
 
 | Setting | Default | What it does |

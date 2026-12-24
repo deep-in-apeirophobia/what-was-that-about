@@ -103,6 +103,8 @@ jobs:
       - run: cargo test --locked -p wwta-core
       - run: cargo clippy --locked -p wwta-update --all-features --all-targets -- -D warnings
       - run: cargo test --locked -p wwta-update --all-features
+      - run: cargo clippy --locked -p wwta-mcp --all-features --all-targets -- -D warnings
+      - run: cargo test --locked -p wwta-mcp --all-features
 
   # The native jobs start right away (the core, frontend and CLI jobs gate only the release):
   # the CLI build and smoke test give per-platform signal even while the app fails, and the
@@ -153,7 +155,7 @@ jobs:
           # One entry for every OS instead of a second 400 MB copy for Windows.
           enableCrossOsArchive: true
 
-      - name: Smoke test — install model with the app's downloader, transcribe a Persian clip
+      - name: Smoke test — install model with the app's downloader, transcribe a Persian clip, list MCP tools
         shell: bash
         run: |
           set -euo pipefail
@@ -164,6 +166,26 @@ jobs:
           "$cli" transcribe tests/fixtures/radio-geek-002-excerpt.mp3 --model shenava-koochik --model-file "$model" | tee transcript.txt
           # expect Persian text ("اخبار" = news) in the transcript
           grep -q "اخبار" transcript.txt
+          # MCP over stdio: initialize, list the tools, call one (stdin closes after the last
+          # line; the server answers what it has read, then exits). No app runs here, so the
+          # library (empty) is served read-only.
+          mkdir -p ci-mcp
+          echo '{"mcp":{"enabled":true}}' > ci-mcp/settings.json
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_status","arguments":{}}}' \
+            | "$cli" mcp --data-dir ci-mcp | tee mcp.txt
+          grep -q '"get_status"' mcp.txt
+          grep -q '"appRunning":false' mcp.txt
+          # stdout is the protocol: nothing but JSON-RPC messages, one per line
+          if grep -v '^{"jsonrpc":"2.0",' mcp.txt; then echo "stdout carries more than JSON-RPC" >&2; exit 1; fi
+
+      # The app's liveness check (pid, port) and the stdio forwarding differ per OS; the core
+      # job runs them on Linux only. Release profile, to reuse the CLI build's dependencies.
+      - name: MCP discovery and stdio tests
+        run: cargo test --release --locked -p wwta-mcp --all-features --lib --test stdio
 
       - name: Collect the CLI
         shell: bash

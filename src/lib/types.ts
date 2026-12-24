@@ -545,6 +545,34 @@ export interface Settings {
   updateChannel: UpdateChannel | "";
   /** ffmpeg used to find slides in videos; "" = look for it automatically. */
   ffmpegPath: string;
+  mcp: McpSettings;
+}
+
+/** The MCP server agents on this computer connect to. */
+export interface McpSettings {
+  /** Listen on 127.0.0.1 and let the stdio entry serve requests. */
+  enabled: boolean;
+  port: number;
+  /** Bearer token for HTTP; "" until MCP is first enabled (the backend fills it). */
+  token: string;
+  /** Expose tools that change the library. */
+  allowWrite: boolean;
+  /** Expose tools that run the app's AI features. */
+  allowAi: boolean;
+}
+
+export type McpState = "off" | "listening" | "portInUse" | "error";
+
+/** Returned by `mcp_status` and sent on `mcp://status`. */
+export interface McpStatus {
+  state: McpState;
+  message: string | null;
+  /** "http://127.0.0.1:47821/mcp" while listening. */
+  url: string | null;
+  /** The executable stdio clients start (with `--mcp`). */
+  exePath: string;
+  /** Requests in the last 60 seconds. */
+  recentRequests: number;
 }
 
 export type UpdateChannel = "stable" | "nightly";

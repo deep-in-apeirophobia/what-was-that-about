@@ -15,7 +15,7 @@ use wwta_core::slides::{self, Appearance, Crop, Slide, SlideScan};
 use wwta_core::types::{now_iso, Recording};
 
 use crate::events;
-use crate::state::{store_settings, AppState};
+use crate::state::AppState;
 
 type CmdResult<T> = Result<T, String>;
 
@@ -64,10 +64,9 @@ pub async fn set_ffmpeg_path(app: AppHandle, path: Option<String>) -> CmdResult<
         return Err("That file isn't a working ffmpeg (running it with -version failed).".into());
     }
     let state = app.state::<AppState>();
-    let mut s = state.settings();
-    s.ffmpeg_path = path;
-    store_settings(&state.paths.settings, &s).map_err(anyhow_err)?;
-    *state.settings.write().unwrap() = s;
+    state
+        .update_settings(|s| s.ffmpeg_path = path)
+        .map_err(anyhow_err)?;
     slides_tool_status(app.clone()).await
 }
 

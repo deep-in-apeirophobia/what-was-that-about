@@ -218,3 +218,17 @@ describe("undoing a delete", () => {
     expect(useRecording.getState().detail?.notes.map((n) => n.id)).toEqual(["n9"]);
   });
 });
+
+describe("reload", () => {
+  it("drops speakers that are gone from the filter", async () => {
+    const speakers = [{ id: 0 }, { id: 2 }];
+    mocked.getRecording.mockResolvedValue({ notes: [], segments: [], docs: [], threads: [], analysis: null, speakers });
+    // an agent merged speaker 1 into 0
+    useRecording.setState({ speakerFilter: { ids: [1, 2] } as never });
+    await useRecording.getState().reload();
+    expect(useRecording.getState().speakerFilter?.ids).toEqual([2]);
+    useRecording.setState({ speakerFilter: { ids: [1] } as never });
+    await useRecording.getState().reload();
+    expect(useRecording.getState().speakerFilter).toBeNull();
+  });
+});

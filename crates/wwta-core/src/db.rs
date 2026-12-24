@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 
 use crate::speakers::{SpeakerOverride, SpeakerWindow};
 use crate::tasks::{self as task_fields, item_key, ActionItem};
@@ -21,6 +21,9 @@ pub type TagRow = (String, String, String, Vec<u32>);
 pub struct Db {
     pub conn: Connection,
 }
+
+/// How long a statement waits for another connection's lock before failing.
+const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS recordings (
@@ -282,11 +285,26 @@ impl Db {
         Self::init(conn)
     }
 
+    /// Opens an existing library for reading only, without migrations (the MCP server when
+    /// the app is closed). Queries fail if the schema is older than this build expects.
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .with_context(|| format!("opening {} read-only", path.display()))?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        Ok(Self { conn })
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
 
     fn init(conn: Connection) -> Result<Self> {
+        // Another process (the MCP server while the app was closed) may be reading; wait it
+        // out instead of failing a write.
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -2065,10 +2083,10 @@ pub fn thread_title(question: &str, attachments: &[ChatAttachment]) -> String {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use crate::types::Tag;
+/// Fixtures shared with other crates' tests (feature `test-util`).
+#[cfg(any(test, feature = "test-util"))]
+pub mod test_util {
+    use crate::types::{now_iso, Recording, RecordingStatus};
 
     pub fn sample_recording(id: &str) -> Recording {
         Recording {
@@ -2089,6 +2107,26 @@ pub(crate) mod tests {
             tags: vec![],
             blurb: None,
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::types::Tag;
+
+    pub use super::test_util::sample_recording;
+
+    #[test]
+    fn read_only_open_reads_and_refuses_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.sqlite");
+        let db = Db::open(&path).unwrap();
+        db.insert_recording(&sample_recording("r1")).unwrap();
+        let ro = Db::open_read_only(&path).unwrap();
+        assert_eq!(ro.list_recordings().unwrap().len(), 1);
+        assert!(ro.insert_recording(&sample_recording("r2")).is_err());
+        assert!(Db::open_read_only(&dir.path().join("missing.sqlite")).is_err());
     }
 
     #[test]

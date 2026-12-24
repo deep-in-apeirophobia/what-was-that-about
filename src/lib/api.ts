@@ -20,6 +20,7 @@ import type {
   HardwareReport,
   LlmModelInfo,
   LlmStreamEvent,
+  McpStatus,
   ModelInfo,
   MoodleCourse,
   MoodleCourseRecordings,
@@ -101,6 +102,11 @@ export const EVENTS = {
   slidesProgress: "slides://progress",
   /** No payload: tasks were added outside a task call (after an automatic analysis). */
   tasksChanged: "tasks://changed",
+  /** Payload: McpStatus */
+  mcpStatus: "mcp://status",
+  /** Payload: string (recording id) — a connected agent changed its notes, transcript,
+   *  speakers or docs. */
+  recordingChanged: "library://recording-changed",
 } as const;
 
 export const onModelProgress = (cb: (p: ModelProgress) => void) => listen(EVENTS.modelProgress, cb);
@@ -114,6 +120,8 @@ export const onRecordingDeleted = (cb: (id: string) => void) => listen(EVENTS.re
 export const onSlidesProgress = (cb: (p: SlideProgress) => void) => listen(EVENTS.slidesProgress, cb);
 export const onUpdateStatus = (cb: (s: UpdateStatus) => void) => listen(EVENTS.updateStatus, cb);
 export const onTasksChanged = (cb: () => void) => listen(EVENTS.tasksChanged, cb);
+export const onMcpStatus = (cb: (s: McpStatus) => void) => listen(EVENTS.mcpStatus, cb);
+export const onRecordingChanged = (cb: (id: string) => void) => listen(EVENTS.recordingChanged, cb);
 
 /** Options for `api.importUrl`. */
 export interface ImportUrlOptions {
@@ -355,6 +363,11 @@ export const api = {
   exportSlides: (id: string, slideIds: string[], options: SlideExportOptions, path: string) =>
     invoke<void>("export_slides", { id, slideIds, options, path }),
   relinkSource: (id: string, path: string) => invoke<Recording>("relink_source", { id, path }),
+
+  // MCP server (enabling is a save_settings with mcp.enabled)
+  mcpStatus: () => invoke<McpStatus>("mcp_status"),
+  /** New access token; clients configured with the old one stop connecting. */
+  mcpRegenerateToken: () => invoke<Settings>("mcp_regenerate_token"),
 };
 
 export type Api = typeof api;

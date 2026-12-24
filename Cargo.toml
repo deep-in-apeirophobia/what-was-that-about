@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/wwta-core", "crates/wwta-cli", "crates/wwta-update", "src-tauri"]
-default-members = ["crates/wwta-core", "crates/wwta-cli", "crates/wwta-update", "src-tauri"]
+members = ["crates/wwta-core", "crates/wwta-cli", "crates/wwta-update", "crates/wwta-mcp", "src-tauri"]
+default-members = ["crates/wwta-core", "crates/wwta-cli", "crates/wwta-update", "crates/wwta-mcp", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +17,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 log = "0.4"
 whisper-rs = { version = "0.16", default-features = false }
 sherpa-onnx = { version = "2.0", default-features = false, features = ["static"] }
+schemars = "1"
+# MCP SDK. No `reqwest` feature: it turns on reqwest/rustls (aws-lc), the workspace builds ring.
+rmcp = { version = "3.16", default-features = false }
 
 [profile.release]
 codegen-units = 4
