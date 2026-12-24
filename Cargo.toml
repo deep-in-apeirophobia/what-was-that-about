@@ -26,6 +26,15 @@ lto = false
 opt-level = 3
 strip = "debuginfo"
 
+# File and line numbers in backtraces, no variable info: full debuginfo made the app binary 4x
+# bigger, and every worktree keeps its own target/. For a debugger, build with
+# CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
+
 # Native ASR code is unusably slow unoptimized; keep it fast in dev builds too.
+# With debuginfo on, `cargo clippy` also can't reuse the build scripts `cargo build` compiled,
+# and builds whisper.cpp a second time.
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
