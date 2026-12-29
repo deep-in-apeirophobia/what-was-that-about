@@ -285,9 +285,7 @@ fn model_infos(state: &AppState) -> Vec<ModelInfo> {
         .filter(|spec| {
             models::replacement(spec.id).is_none()
                 || overrides.contains_key(spec.id)
-                || models::ModelPaths::new(&state.paths.models, spec.id)
-                    .dir
-                    .exists()
+                || models::disk_used(&state.paths.models, spec.id) > 0
         })
         .map(|spec| models::model_info(&state.paths.models, spec, overrides.get(spec.id).cloned()))
         .collect()
@@ -479,6 +477,7 @@ pub fn delete_replaced(app: &AppHandle, spec: &models::ModelSpec) {
         let Some(old) = models::spec(id) else {
             continue;
         };
+        let freed_bytes = models::disk_used(&state.paths.models, id);
         if let Err(e) = models::delete(&state.paths.models, id) {
             log::warn!("couldn't delete {id}, replaced by {}: {e:#}", spec.id);
             continue;
@@ -496,7 +495,7 @@ pub fn delete_replaced(app: &AppHandle, spec: &models::ModelSpec) {
             ModelReplaced {
                 old_name: old.name.into(),
                 new_name: spec.name.into(),
-                freed_bytes: old.disk_bytes,
+                freed_bytes,
             },
         );
     }

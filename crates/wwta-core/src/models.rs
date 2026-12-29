@@ -625,12 +625,25 @@ pub fn pending_replacements(models_root: &Path) -> Vec<&'static str> {
         .collect()
 }
 
+/// Bytes in the files of `id` on this computer. 0 also for the empty folder a download that
+/// never got going leaves.
+pub fn disk_used(models_root: &Path, id: &str) -> u64 {
+    std::fs::read_dir(ModelPaths::new(models_root, id).dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|f| f.metadata().ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
+}
+
 /// Models that `id` replaces and that have files here, even if only some (an interrupted
 /// download, or a delete that failed halfway).
 pub fn replaced_by(models_root: &Path, id: &str) -> Vec<&'static str> {
     REPLACEMENTS
         .iter()
-        .filter(|(old, new)| *new == id && ModelPaths::new(models_root, old).dir.exists())
+        .filter(|(old, new)| *new == id && disk_used(models_root, old) > 0)
         .map(|(old, _)| *old)
         .collect()
 }
@@ -1755,8 +1768,11 @@ mod tests {
             write_manifest(root, id, &plain_manifest(&spec, false)).unwrap();
         };
         let (old, new) = ("shenava-koochik", "tinyasr-fa");
-        // a new install has nothing to replace
+        // a new install has nothing to replace, nor does a download that never got going
         assert!(pending_replacements(root).is_empty());
+        std::fs::create_dir_all(ModelPaths::new(root, old).dir).unwrap();
+        assert!(pending_replacements(root).is_empty());
+        assert!(replaced_by(root, new).is_empty());
         install(old);
         assert_eq!(pending_replacements(root), [new]);
         assert_eq!(current_id(root, old), old);

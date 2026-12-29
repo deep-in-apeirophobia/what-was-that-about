@@ -102,4 +102,17 @@ describe("useSettings.syncDefaultModel", () => {
     expect(saveSettings.mock.calls[0][0].defaultModelId).toBe("taraneh-wlarge");
     expect(useSettings.getState().settings?.defaultModelId).toBe("taraneh-wlarge");
   });
+
+  it("keeps a model picked while an earlier save holds the sync up", async () => {
+    let saved!: () => void;
+    saveSettings.mockImplementationOnce((s) => new Promise((r) => (saved = () => r(s))));
+    const edit = useSettings.getState().patch({ theme: "dark" });
+    const sync = useSettings.getState().syncDefaultModel();
+    const pick = useSettings.getState().patch({ defaultModelId: "taraneh-wlarge" });
+    await vi.waitFor(() => expect(saveSettings).toHaveBeenCalled());
+    saved();
+    await Promise.all([edit, sync, pick]);
+    expect(saveSettings.mock.lastCall?.[0].defaultModelId).toBe("taraneh-wlarge");
+    expect(useSettings.getState().settings?.defaultModelId).toBe("taraneh-wlarge");
+  });
 });

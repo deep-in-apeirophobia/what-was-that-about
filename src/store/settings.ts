@@ -36,8 +36,8 @@ export const useSettings = create<SettingsState>((set, get) => ({
   },
 
   syncDefaultModel: () => {
+    const before = get().settings?.defaultModelId;
     const run = async () => {
-      const before = get().settings?.defaultModelId;
       const saved = await attempt("Couldn't load settings", () => api.getSettings());
       const now = get().settings;
       // the user picked another model meanwhile: that choice is about to be saved
