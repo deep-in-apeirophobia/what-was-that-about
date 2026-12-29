@@ -216,10 +216,29 @@ jobs:
       - uses: ./.github/actions/setup-native
 
       - name: Build desktop app
+        if: runner.os != 'macOS'
         run: pnpm tauri build
         env:
           # Lets the Vite build upload source maps to Sentry (skipped when empty).
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+
+      - name: Build desktop app (macOS, without bundles)
+        if: runner.os == 'macOS'
+        run: pnpm tauri build --no-bundle
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+
+      # hdiutil fails at random with "Resource busy" while making the DMG. Everything is compiled
+      # by then, so bundle again instead of failing the job.
+      - name: Bundle desktop app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          for try in 1 2 3; do
+            if pnpm tauri bundle; then exit 0; fi
+            echo "::warning::Bundling failed (try $try of 3)"
+            sleep 10
+          done
+          exit 1
 
       - name: Show nested CMake logs (whisper.cpp)
         if: failure() && runner.os == 'Windows'
