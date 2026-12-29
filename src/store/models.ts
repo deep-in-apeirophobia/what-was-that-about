@@ -64,14 +64,14 @@ export const useModels = create<ModelsState>((set, get) => ({
     if (p.stage === "done") {
       void useHardware.getState().load();
       // a model that replaces the default one becomes the default
-      void useSettings.getState().load();
+      void useSettings.getState().syncDefaultModel();
     }
   },
 
   applyReplaced: (r) => {
     toast.info(`${r.oldName} was removed`, `${r.newName} replaces it. This freed ${formatBytes(r.freedBytes)}.`);
     void get().refresh();
-    void useSettings.getState().load();
+    void useSettings.getState().syncDefaultModel();
   },
 
   install: async (id) => {

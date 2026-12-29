@@ -133,10 +133,12 @@ impl Engine for Tiny {
                 tinyasr::DEFAULT_BEAM,
             );
             loop {
+                let piece = pieces.next();
+                // checked after the search for more speech, which can take a while in silence
                 if cancel.load(Ordering::Relaxed) {
                     bail!("cancelled");
                 }
-                let Some(piece) = pieces.next() else { break };
+                let Some(piece) = piece else { break };
                 let done = from + (pieces.position() as f64 * RATE as f64) as usize;
                 let new: Vec<Segment> = segment(piece, offset).into_iter().collect();
                 out.extend(new.iter().cloned());

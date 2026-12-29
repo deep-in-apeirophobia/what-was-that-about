@@ -85,8 +85,12 @@ pub fn save_settings(
     state: State<'_, AppState>,
     settings: Settings,
 ) -> CmdResult<Settings> {
-    store_settings(&state.paths.settings, &settings).map_err(anyhow_err)?;
-    let old = std::mem::replace(&mut *state.settings.write().unwrap(), settings.clone());
+    let old = {
+        // held while writing the file, so concurrent changes can't interleave
+        let mut current = state.settings.write().unwrap();
+        store_settings(&state.paths.settings, &settings).map_err(anyhow_err)?;
+        std::mem::replace(&mut *current, settings.clone())
+    };
     // A new default model takes effect for the next transcription (queued ones included) and
     // voice message; free the old model's memory now if the engine is idle.
     if old.default_model_id != settings.default_model_id
@@ -430,6 +434,12 @@ const REPLACEMENT_DOWNLOAD: &str = "replacement";
 /// Download the models that replace installed ones. Called when the app starts.
 pub fn download_replacements(app: &AppHandle) {
     let state = app.state::<AppState>();
+    // An app closed right after the download may not have switched the default yet.
+    for (_, new) in models::REPLACEMENTS {
+        if models::model_file(&state.paths.models, new).is_some() {
+            adopt_replacement(&state, new);
+        }
+    }
     for id in models::pending_replacements(&state.paths.models) {
         log::info!("downloading {id}, which replaces an installed model");
         if let Err(e) = download_model(app.clone(), id.into(), REPLACEMENT_DOWNLOAD) {
@@ -458,6 +468,10 @@ fn adopt_replacement(state: &AppState, new_id: &str) {
 /// in use) is only logged: the next transcription tries again.
 pub fn delete_replaced(app: &AppHandle, spec: &models::ModelSpec) {
     let state = app.state::<AppState>();
+    // The engine stays in memory when its files are deleted (by a second open app, say).
+    if !models::model_file(&state.paths.models, spec.id).is_some_and(|f| f.exists()) {
+        return;
+    }
     for id in models::replaced_by(&state.paths.models, spec.id) {
         if state.model_jobs.lock().unwrap().contains_key(id) {
             continue;

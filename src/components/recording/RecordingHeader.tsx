@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, Download, Ellipsis, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatDate, formatDuration, pluralize } from "../../lib/format";
+import { RETIRED_MODELS } from "../../lib/modelRanking";
 import { fileName, mayHaveVideo } from "../../lib/platform";
 import type { RecordingDetail } from "../../lib/types";
 import { useApp } from "../../store/app";
@@ -81,9 +82,6 @@ function EditableTitle({ id, title }: { id: string; title: string }) {
     </button>
   );
 }
-
-/** Names of models the app no longer lists, for transcripts made with them. */
-const RETIRED_MODELS: Record<string, string> = { "shenava-koochik": "Shenava Koochik v1.0" };
 
 export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
   const { recording } = detail;

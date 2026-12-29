@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import type { ModelEstimate, ModelInfo, ModelLanguage, ModelProgress } from "../lib/types";
-import { ESTIMATE_MARGIN, formatPerHour, formatSpeed, type RankedModel } from "../lib/modelRanking";
+import { ESTIMATE_MARGIN, RETIRED_MODELS, formatPerHour, formatSpeed, type RankedModel } from "../lib/modelRanking";
 import { languageName } from "../lib/languages";
 import { formatByteProgress, formatBytes } from "../lib/format";
 import { openExternal, pickModelFiles } from "../lib/platform";
@@ -325,7 +325,7 @@ export function ModelCard({
       <ConfirmDialog
         open={confirmDelete}
         title={`Delete ${model.name}?`}
-        message={`This frees ${formatBytes(model.diskBytes)}. Existing transcripts are kept; you can reinstall the model any time.`}
+        message={`This frees ${formatBytes(model.diskBytes)}. Existing transcripts are kept; ${model.id in RETIRED_MODELS ? "a newer model has replaced this one, so you can't reinstall it" : "you can reinstall the model any time"}.`}
         confirmLabel="Delete model"
         danger
         onCancel={() => setConfirmDelete(false)}
