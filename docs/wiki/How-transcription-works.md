@@ -30,7 +30,7 @@ Stretches that are close together are joined into windows. Longer windows give t
 | Kind of model | Window | Why |
 |---|---|---|
 | Parakeet, X-ASR, FastConformer (transducers) | up to 20 s | They time every word |
-| Shenava, Parakeet Japanese (CTC) | up to 12 s | They time every word |
+| Parakeet Japanese (CTC) | up to 12 s | They time every word |
 | Cohere, Qwen3 | up to 12 s | No word times, so the window sets how precise a sentence's time is |
 | FireRedASR2 | up to 10 s | The same, and it invents text on long input |
 | Whisper family | up to 20 s | Close to what Taraneh was trained on, and less is lost if the model stops early |
@@ -40,6 +40,8 @@ Because the app makes the windows itself, it knows exactly where each one starte
 ## CPU models
 
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) runs these. The app sends four windows at a time and adds half a second of silence to each, because some models otherwise drop the last syllable.
+
+TinyASR has its own small library instead. It finds the speech and the ends of sentences itself, so the app skips the steps above and hands it up to ten minutes of audio at a time.
 
 ## Whisper models
 

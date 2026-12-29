@@ -277,6 +277,14 @@ fn model_infos(state: &AppState) -> Vec<ModelInfo> {
     let overrides = state.model_status.lock().unwrap().clone();
     models::all_models()
         .iter()
+        // a replaced model is only shown while there's something of it on this computer
+        .filter(|spec| {
+            models::replacement(spec.id).is_none()
+                || overrides.contains_key(spec.id)
+                || models::ModelPaths::new(&state.paths.models, spec.id)
+                    .dir
+                    .exists()
+        })
         .map(|spec| models::model_info(&state.paths.models, spec, overrides.get(spec.id).cloned()))
         .collect()
 }
@@ -326,6 +334,7 @@ where
         let took = started.elapsed().as_secs();
         match &result {
             Ok(()) => {
+                adopt_replacement(&state, &model_id);
                 let format =
                     models::read_manifest(&state.paths.models, &model_id).map(|m| m.format);
                 state.analytics.capture(
@@ -359,6 +368,12 @@ where
                 (ModelProgressStage::Done, None)
             }
             Err(_) if cancel.load(Ordering::Relaxed) => {
+                state.model_status.lock().unwrap().remove(&model_id);
+                (ModelProgressStage::Cancelled, None)
+            }
+            // nobody asked for this download (offline, say): no error, the next start tries again
+            Err(e) if method == REPLACEMENT_DOWNLOAD => {
+                log::warn!("downloading the replacement {model_id} failed: {e:#}");
                 state.model_status.lock().unwrap().remove(&model_id);
                 (ModelProgressStage::Cancelled, None)
             }
@@ -406,8 +421,76 @@ fn progress_reporter(app: &AppHandle) -> impl FnMut(ModelProgress) + Send + 'sta
 
 #[tauri::command]
 pub fn install_model(app: AppHandle, model_id: String) -> CmdResult<()> {
+    download_model(app, model_id, "download")
+}
+
+/// Install method of a download the app started itself (see `models::REPLACEMENTS`).
+const REPLACEMENT_DOWNLOAD: &str = "replacement";
+
+/// Download the models that replace installed ones. Called when the app starts.
+pub fn download_replacements(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    for id in models::pending_replacements(&state.paths.models) {
+        log::info!("downloading {id}, which replaces an installed model");
+        if let Err(e) = download_model(app.clone(), id.into(), REPLACEMENT_DOWNLOAD) {
+            log::warn!("couldn't start downloading {id}: {e}");
+        }
+    }
+}
+
+/// If the default model is one that the newly installed `new_id` replaces, make `new_id` the
+/// default.
+fn adopt_replacement(state: &AppState, new_id: &str) {
+    let mut settings = state.settings.write().unwrap();
+    if models::replacement(&settings.default_model_id) != Some(new_id) {
+        return;
+    }
+    settings.default_model_id = new_id.into();
+    if let Err(e) = store_settings(&state.paths.settings, &settings) {
+        log::warn!("couldn't save the new default model: {e:#}");
+    }
+    drop(settings);
+    worker::defaults_changed();
+}
+
+/// Delete the installed models that `spec` replaces, now that it has transcribed a recording.
+/// Called by the worker, whose loaded engine is `spec`'s. A failure (on Windows, a file still
+/// in use) is only logged: the next transcription tries again.
+pub fn delete_replaced(app: &AppHandle, spec: &models::ModelSpec) {
+    let state = app.state::<AppState>();
+    for id in models::replaced_by(&state.paths.models, spec.id) {
+        if state.model_jobs.lock().unwrap().contains_key(id) {
+            continue;
+        }
+        let Some(old) = models::spec(id) else {
+            continue;
+        };
+        if let Err(e) = models::delete(&state.paths.models, id) {
+            log::warn!("couldn't delete {id}, replaced by {}: {e:#}", spec.id);
+            continue;
+        }
+        log::info!("deleted {id}, replaced by {}", spec.id);
+        state.model_status.lock().unwrap().remove(id);
+        // the user may have picked the old model again since the new one was installed
+        adopt_replacement(&state, spec.id);
+        state.analytics.capture(
+            "model replaced",
+            serde_json::json!({ "model": id, "replacement": spec.id }),
+        );
+        let _ = app.emit(
+            events::MODEL_REPLACED,
+            ModelReplaced {
+                old_name: old.name.into(),
+                new_name: spec.name.into(),
+                freed_bytes: old.disk_bytes,
+            },
+        );
+    }
+}
+
+fn download_model(app: AppHandle, model_id: String, method: &'static str) -> CmdResult<()> {
     let id = model_id.clone();
-    spawn_model_job(app, model_id, "download", move |app, cancel| async move {
+    spawn_model_job(app, model_id, method, move |app, cancel| async move {
         let state = app.state::<AppState>();
         let spec = models::spec(&id).unwrap();
         let settings = state.settings();

@@ -193,6 +193,7 @@ every backend event once, when `App` mounts, and routes it to the stores:
 | `transcript://fix-progress` | Updates fix progress; replaces the changed sentences |
 | `speakers://progress` | Stores the progress; reloads the open recording when done |
 | `model://progress` | `useModels.applyProgress` |
+| `model://replaced` | `useModels.applyReplaced` |
 | `llm://stream` | `useStreams.apply` (ignores requests this window didn't start) |
 | `update://status` | `useUpdates.apply` |
 | `slides://progress` | `useSlides.applyProgress` |

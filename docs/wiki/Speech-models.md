@@ -30,9 +30,15 @@ If you want to choose yourself, these are the differences that matter:
 | [Whisper large-v3 turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | 99 languages | GPU | 874 MB | MIT |
 | [Whisper large-v3](https://huggingface.co/openai/whisper-large-v3) | 99 languages | GPU | 1.1 GB | MIT |
 | [Taraneh-WLarge](https://huggingface.co/areffarhadi/Taraneh-WLarge) | Persian | GPU | 6.2 GB, 1.7 GB after conversion | MIT |
-| [Shenava Koochik v1.0](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0) | Persian | CPU | 459 MB | Apache-2.0 |
+| [TinyASR Persian](https://huggingface.co/TelegramMessenger/TinyASR) | Persian | CPU | 38 MB | Apache-2.0 |
 
 Commercial use is allowed for all of them. Detecting speakers needs one more small model, described in [Speakers](Speakers.md).
+
+## Shenava was replaced by TinyASR
+
+TinyASR Persian makes fewer mistakes than Shenava Koochik and is a twelfth of the size. If you have Shenava installed, the app downloads TinyASR (38 MB) the next time it starts. Shenava keeps working until then. After TinyASR has transcribed its first recording, the app deletes Shenava and tells you. If Shenava was your default model, TinyASR becomes the default. Your transcripts aren't changed.
+
+Without internet, the app tries again each time it starts. You can also [install TinyASR from files](#installing-without-internet).
 
 ## Languages
 

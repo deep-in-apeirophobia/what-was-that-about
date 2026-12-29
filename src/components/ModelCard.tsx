@@ -288,7 +288,7 @@ export function ModelCard({
                 <div>
                   <dt className="inline">Engine: </dt>
                   <dd className="inline text-muted">
-                    {model.engine === "whisper" ? "whisper.cpp (GPU or CPU)" : model.engine === "speakers" ? "sherpa-onnx speaker embeddings" : "ONNX (CPU)"}
+                    {model.engine === "whisper" ? "whisper.cpp (GPU or CPU)" : model.engine === "speakers" ? "sherpa-onnx speaker embeddings" : model.engine === "tinyAsr" ? "TinyASR (CPU)" : "ONNX (CPU)"}
                   </dd>
                 </div>
                 {model.params && (

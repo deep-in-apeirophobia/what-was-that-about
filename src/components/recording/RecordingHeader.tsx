@@ -82,6 +82,9 @@ function EditableTitle({ id, title }: { id: string; title: string }) {
   );
 }
 
+/** Names of models the app no longer lists, for transcripts made with them. */
+const RETIRED_MODELS: Record<string, string> = { "shenava-koochik": "Shenava Koochik v1.0" };
+
 export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
   const { recording } = detail;
   const navigate = useApp((s) => s.navigate);
@@ -101,7 +104,7 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
   const video = mayHaveVideo(recording.sourcePath);
   const slidesExport = useSlides((s) => s.exportFor === recording.id);
   const keyOk = hasApiKey(settings);
-  const modelName = recording.modelId ? (models.find((m) => m.id === recording.modelId)?.name ?? recording.modelId) : null;
+  const modelName = recording.modelId ? (models.find((m) => m.id === recording.modelId)?.name ?? RETIRED_MODELS[recording.modelId] ?? recording.modelId) : null;
 
   const installed = readyModels(models);
   const retranscribeItems: MenuItem[] = installed.length

@@ -472,7 +472,7 @@ function seed(): void {
       createdAt: ago(60 * 24 * 5),
       updatedAt: ago(60 * 24 * 5),
       status: "ready",
-      modelId: "shenava-koochik",
+      modelId: "tinyasr-fa",
     }),
     bank: "hafez",
     full: hafezFull,
@@ -1863,7 +1863,7 @@ export const handlers: Record<string, Handler> = {
         status("Transcribing the voice message…");
         await sleep(900);
         a.text = "در این جلسه دربارهٔ چه چیزهایی تصمیم گرفته شد؟";
-        a.textModel = "shenava-koochik";
+        a.textModel = "tinyasr-fa";
       }
     }
     // fold older turns into a summary once the thread gets long
