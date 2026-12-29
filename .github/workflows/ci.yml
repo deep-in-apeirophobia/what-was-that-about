@@ -31,6 +31,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       native_id: ${{ steps.meta.outputs.native_id }}
       publish: ${{ steps.meta.outputs.publish }}
+      app_platforms: ${{ steps.meta.outputs.app_platforms }}
     steps:
       - uses: actions/checkout@v7
       - id: meta
@@ -64,9 +65,17 @@ jobs:
           } | sha256sum | cut -c1-16)
           publish=false
           [ "$channel" != ci ] && publish=true
+          # Pull requests build the app for macOS on Apple Silicon only. Both macOS builds compile
+          # the same app code, and the CLI job still builds and runs the engine on Intel. Run this
+          # workflow by hand on a branch to get the Intel app too.
+          app_platforms='{"name":"windows-x64","os":"windows-2022"},{"name":"linux-x64","os":"ubuntu-22.04"},{"name":"macos-arm64","os":"macos-15"}'
+          if [ "${{ github.event_name }}" != pull_request ]; then
+            app_platforms+=',{"name":"macos-x64","os":"macos-15-intel"}'
+          fi
           {
             echo "channel=$channel"; echo "build=$build"; echo "version=$version"; echo "tag=$tag"
             echo "native_id=$native_id"; echo "publish=$publish"
+            echo "app_platforms=[$app_platforms]"
           } | tee -a "$GITHUB_OUTPUT"
 
   frontend:
@@ -186,15 +195,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: windows-x64
-            os: windows-2022
-          - name: linux-x64
-            os: ubuntu-22.04
-          - name: macos-arm64
-            os: macos-15
-          - name: macos-x64
-            os: macos-15-intel
+        include: ${{ fromJSON(needs.meta.outputs.app_platforms) }}
     runs-on: ${{ matrix.os }}
     env:
       # Build whisper.cpp for a portable baseline (AVX2 on x86-64) instead of the CI machine's CPU.

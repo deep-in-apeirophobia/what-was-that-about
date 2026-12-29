@@ -241,7 +241,7 @@ flowchart LR
 | `frontend` | `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, `pnpm build` |
 | `core` | `cargo fmt --check`, clippy with `-D warnings`, and the tests for `wwta-core` and `wwta-update` |
 | `cli` | On Windows x64, Linux x64, macOS arm64 and macOS x64: builds `wwta`, installs TinyASR Persian with the app's downloader, transcribes the test fixture and checks that the Persian word for "news" appears. Uploads the CLI binaries. |
-| `app` | On the same four platforms: `pnpm tauri build`, uploads the installers and Sentry debug symbols, and on release runs saves the inputs for the update packs |
+| `app` | On the same four platforms (pull requests skip macOS x64): `pnpm tauri build`, uploads the installers and Sentry debug symbols, and on release runs saves the inputs for the update packs |
 | `publish` | Only on `main` and `dev`: builds `wwta-release`, makes update packs and binary deltas against the channel's previous release, signs the manifest, creates the GitHub release and points the `channel-<name>` release at it |
 
 Native jobs use the composite action
