@@ -61,9 +61,13 @@ estimated (see below), then measured from your own transcriptions.
 | [Whisper large-v3 turbo](https://huggingface.co/openai/whisper-large-v3-turbo) (OpenAI) | 99 languages | GPU (or CPU, slowly) | 874 MB | MIT |
 | [Whisper large-v3](https://huggingface.co/openai/whisper-large-v3) (OpenAI) | 99 languages | GPU (or CPU, slowly) | 1.1 GB | MIT (Apache-2.0 on its HF card) |
 | [Taraneh-WLarge](https://huggingface.co/areffarhadi/Taraneh-WLarge) | Persian | GPU (or CPU, slowly) | 6.2 GB → 1.7 GB on disk | MIT |
-| [Shenava Koochik v1.0](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0) | Persian | CPU | 459 MB | Apache-2.0 |
+| [TinyASR Persian](https://huggingface.co/TelegramMessenger/TinyASR) (Telegram) | Persian | CPU | 38 MB | Apache-2.0 |
 
-All of them may be used commercially. CPU models run through
+TinyASR Persian replaces Shenava Koochik. If Shenava is installed, the app downloads TinyASR when it
+starts and deletes Shenava after TinyASR has transcribed a recording.
+
+All of them may be used commercially. TinyASR runs through its own
+[Rust library](https://github.com/dkaraush/tinyasr); the other CPU models run through
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) as int8 ONNX exports made by the sherpa-onnx
 project (the FastConformer Arabic export is a community one whose repository declares no licence of
 its own; NVIDIA's CC-BY-4.0 still covers the weights); GPU models run through whisper.cpp
@@ -91,9 +95,10 @@ server; the app runs a half-second CPU benchmark once per version and scales the
 score. GPU speeds were measured on an RTX 3070 Laptop GPU and scaled by a rough class of your GPU
 (name and memory). A model whose memory needs exceed your RAM or GPU memory is marked. After a
 model transcribes a recording longer than a minute, its measured speed replaces the estimate.
-Measured on the reference CPU (multiples of real time, VAD included): Shenava 30×, X-ASR 26×,
+Measured on the reference CPU (multiples of real time, VAD included): X-ASR 26×,
 FastConformer Arabic 23×, Parakeet Japanese 13×, Parakeet v2 and Ultra 10×, Cohere 4×, Qwen3-ASR
-3×, FireRedASR2 2×, Whisper models 0.4–0.6× (they need a GPU). On the RTX 3070 Laptop GPU, with
+3×, FireRedASR2 2×, Whisper models 0.4–0.6× (they need a GPU). TinyASR Persian is listed at 20×,
+from a run at 19–24× on an 8-core Ryzen 7 5800H. On the RTX 3070 Laptop GPU, with
 word timings: Whisper turbo 8×, large-v3 and Taraneh 5–7×.
 
 Taraneh is published as PyTorch safetensors; the app converts it on your machine into a
@@ -297,7 +302,7 @@ Every push to `main` publishes a **stable** release, every push to `dev` a **nig
 
 - **Windows 10/11:** `.exe` (per-user installer) or `.msi`. The installers aren't code-signed
   yet, so SmartScreen may warn ("More info → Run anyway"). GPU transcription uses Vulkan, which
-  ships with current NVIDIA/AMD/Intel drivers. Without it the app still runs, and Shenava works.
+  ships with current NVIDIA/AMD/Intel drivers. Without it the app still runs, and CPU models work.
 - **Linux:** `.AppImage`, `.deb` or `.rpm`. Needs `libvulkan1` (`vulkan-loader` on Fedora) for
   Whisper. On NixOS use `appimage-run`, or build from source with `nix develop`.
 - **macOS 11+:** `.dmg` (Apple Silicon and Intel). Builds aren't notarized: right-click the app →
@@ -378,8 +383,8 @@ minutes). To compile telemetry into a local build, copy `.env.example` to `.env`
 
 ```sh
 cargo run --release -p wwta-cli -- info
-cargo run --release -p wwta-cli -- install shenava-koochik --models-dir ./models
-cargo run --release -p wwta-cli -- transcribe talk.mp3 --model shenava-koochik --model-file ./models/shenava-koochik/model.onnx
+cargo run --release -p wwta-cli -- install tinyasr-fa --models-dir ./models
+cargo run --release -p wwta-cli -- transcribe talk.mp3 --model tinyasr-fa --model-file ./models/tinyasr-fa/fa.tzf.gz
 cargo run --release -p wwta-cli -- transcribe talk.mp3 --model whisper-large-v3-turbo --model-file ./models/whisper-large-v3-turbo/ggml-large-v3-turbo-q8_0.bin --language de
 cargo run --release -p wwta-cli -- bench                                           # CPU benchmark score
 cargo run --release -p wwta-cli -- convert ./Taraneh-WLarge ./ggml-model-q8_0.bin   # HF safetensors -> whisper.cpp
@@ -441,7 +446,8 @@ Some implementation notes:
 - Speex decoding by [oxideav-speex](https://github.com/OxideAV/oxideav-speex) (MIT), Nellymoser
   by [Ruffle's nellymoser-rs](https://github.com/ruffle-rs/nellymoser) (MIT).
 - Taraneh-WLarge by Aref Farhadipour (University of Zurich), MIT, based on OpenAI Whisper (MIT).
-- Shenava Koochik by Reza2kn / PersianML, Apache-2.0.
+- [TinyASR](https://github.com/dkaraush/tinyasr) by Telegram, Apache-2.0.
+- Shenava Koochik by Reza2kn / PersianML, Apache-2.0 (its rules for writing Persian numbers).
 - [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
   (Apache-2.0), [Silero VAD](https://github.com/snakers4/silero-vad) (MIT, bundled),
   [Symphonia](https://github.com/pdeljanov/Symphonia) (MPL-2.0), Tauri, React, wavesurfer.js, Vazirmatn font (OFL).

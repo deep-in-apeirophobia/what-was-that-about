@@ -4,7 +4,7 @@
 
 **It says no installed model handles my language.** Install one from **Settings → Speech models**, or pick the right language at the top of that page. The app doesn't fall back to a model for another language, because the result would be nonsense.
 
-**It's slow.** Look at the speed on the model's card. Whisper models need a graphics card. Without one, choose a CPU model such as Parakeet or Shenava. If you do have a graphics card, check that **Use GPU** is on.
+**It's slow.** Look at the speed on the model's card. Whisper models need a graphics card. Without one, choose a CPU model such as Parakeet or TinyASR. If you do have a graphics card, check that **Use GPU** is on.
 
 **The first Whisper run seems stuck.** On NVIDIA cards the driver compiles shaders once, which can take a couple of minutes. Later runs start quickly.
 

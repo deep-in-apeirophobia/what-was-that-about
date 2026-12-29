@@ -27,6 +27,7 @@ import type {
   MoodleSite,
   MoodleSiteCheck,
   ModelProgress,
+  ModelReplaced,
   Recording,
   RecordingDetail,
   SearchHit,
@@ -87,6 +88,8 @@ export async function listen<T>(event: string, cb: (payload: T) => void): Promis
 
 export const EVENTS = {
   modelProgress: "model://progress",
+  /** Payload: ModelReplaced */
+  modelReplaced: "model://replaced",
   transcriptionProgress: "transcription://progress",
   llmStream: "llm://stream",
   transcriptFix: "transcript://fix-progress",
@@ -104,6 +107,7 @@ export const EVENTS = {
 } as const;
 
 export const onModelProgress = (cb: (p: ModelProgress) => void) => listen(EVENTS.modelProgress, cb);
+export const onModelReplaced = (cb: (r: ModelReplaced) => void) => listen(EVENTS.modelReplaced, cb);
 export const onTranscriptionProgress = (cb: (p: TranscriptionProgress) => void) =>
   listen(EVENTS.transcriptionProgress, cb);
 export const onLlmStream = (cb: (p: LlmStreamEvent) => void) => listen(EVENTS.llmStream, cb);

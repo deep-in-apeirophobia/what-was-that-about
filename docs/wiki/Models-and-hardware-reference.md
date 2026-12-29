@@ -68,18 +68,34 @@ Each entry in `models::catalog()` is a `ModelSpec`:
 
 | `ModelKind` | Files | Used by |
 |---|---|---|
-| `SherpaNemoCtc` | one `.onnx` + `tokens.txt` | Shenava Koochik, Parakeet Japanese |
+| `SherpaNemoCtc` | one `.onnx` + `tokens.txt` | Parakeet Japanese, Shenava Koochik (replaced) |
 | `SherpaTransducer` | encoder, decoder, joiner + `tokens.txt` | Parakeet TDT v2, Parakeet Ultra, X-ASR, FastConformer Arabic |
 | `SherpaFireRed` | encoder, decoder + `tokens.txt` | FireRedASR2 |
 | `SherpaQwen3` | conv_frontend, encoder, decoder + `tokenizer/` folder | Qwen3-ASR 0.6B |
 | `SherpaCohere` | encoder (+ external `.onnx.data` weights), decoder + `tokens.txt` | Cohere Transcribe |
 | `WhisperGgml` | one ready-made whisper.cpp `ggml-*.bin` | Whisper large-v3 turbo, large-v3, Kotoba-Whisper |
 | `WhisperHf` | Hugging Face safetensors checkpoint, converted locally | Taraneh-WLarge |
+| `TinyAsr` | `.tzf.gz` recognizer + `silero_vad.onnx.gz`, unpacked in memory when loading | TinyASR Persian |
 | `SpeakerEmbedding` | one `.onnx` | CAM++ speaker embeddings |
 
 The speaker model lives in a separate list, `models::speaker_catalog()`, because it is not a
 speech recognizer. `models::all_models()` joins both lists for installation. Ranking and
 default selection only look at `catalog()`. See [Speakers](Speakers-reference.md).
+
+### Replaced models
+
+`models::REPLACEMENTS` lists `(old, new)` model ids. Today it has one entry: Shenava Koochik is
+replaced by TinyASR Persian.
+
+1. On startup, `commands::download_replacements` downloads the new model when the old one is
+   installed and the new one isn't. If that fails, it is only logged, and the next start tries again.
+2. When the new model is installed, `adopt_replacement` makes it the default model if the old one
+   was.
+3. After the new model has transcribed a recording and found speech in it, the worker calls
+   `delete_replaced`: the old model's files are deleted and the UI gets `model://replaced`.
+
+`list_models` leaves out a replaced model that isn't on the computer. A job queued with a model that
+has been deleted since runs with its replacement (`models::current_id`).
 
 ### Reference performance
 
@@ -91,6 +107,7 @@ CPU.
 | Model id | Kind | CPU speed (× real time) | GPU speed | Memory |
 |---|---|---|---|---|
 | `shenava-koochik` | NeMo CTC | 30 | – | 0.62 GB |
+| `tinyasr-fa` | TinyASR | 20 (Ryzen 7 5800H) | – | 0.4 GB |
 | `x-asr-zh-en` | Transducer | 26 | – | 1.3 GB |
 | `fastconformer-ar` | Transducer | 23 | – | 1.0 GB |
 | `parakeet-ja` | NeMo CTC | 13 | – | 1.0 GB |

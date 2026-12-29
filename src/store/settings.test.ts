@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../lib/types";
 
 const saveSettings = vi.fn<(s: Settings) => Promise<Settings>>();
-vi.mock("../lib/api", () => ({ api: { saveSettings: (s: Settings) => saveSettings(s) } }));
+const getSettings = vi.fn<() => Promise<Settings>>();
+vi.mock("../lib/api", () => ({ api: { saveSettings: (s: Settings) => saveSettings(s), getSettings: () => getSettings() } }));
 
 const { useSettings } = await import("./settings");
 const { useToasts } = await import("./toasts");
@@ -70,5 +71,48 @@ describe("useSettings.patch", () => {
     useSettings.setState({ settings: null });
     expect(await useSettings.getState().patch({ theme: "dark" })).toBe(false);
     expect(saveSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe("useSettings.syncDefaultModel", () => {
+  beforeEach(() => {
+    saveSettings.mockReset();
+    saveSettings.mockImplementation(async (s) => s);
+    getSettings.mockReset();
+    getSettings.mockResolvedValue({ ...base, defaultModelId: "tinyasr-fa" });
+    useSettings.setState({ settings: { ...base, defaultModelId: "shenava-koochik" } });
+  });
+
+  it("takes the new default and keeps an edit made meanwhile", async () => {
+    const sync = useSettings.getState().syncDefaultModel();
+    const edit = useSettings.getState().patch({ theme: "dark" });
+    await Promise.all([sync, edit]);
+    expect(saveSettings.mock.calls[0][0]).toMatchObject({ theme: "dark", defaultModelId: "tinyasr-fa" });
+    expect(useSettings.getState().settings).toMatchObject({ theme: "dark", defaultModelId: "tinyasr-fa" });
+  });
+
+  it("keeps a model the user picks meanwhile", async () => {
+    let answer!: (s: Settings) => void;
+    getSettings.mockReturnValue(new Promise((r) => (answer = r)));
+    const sync = useSettings.getState().syncDefaultModel();
+    await vi.waitFor(() => expect(getSettings).toHaveBeenCalled());
+    const pick = useSettings.getState().patch({ defaultModelId: "taraneh-wlarge" });
+    answer({ ...base, defaultModelId: "tinyasr-fa" });
+    await Promise.all([sync, pick]);
+    expect(saveSettings.mock.calls[0][0].defaultModelId).toBe("taraneh-wlarge");
+    expect(useSettings.getState().settings?.defaultModelId).toBe("taraneh-wlarge");
+  });
+
+  it("keeps a model picked while an earlier save holds the sync up", async () => {
+    let saved!: () => void;
+    saveSettings.mockImplementationOnce((s) => new Promise((r) => (saved = () => r(s))));
+    const edit = useSettings.getState().patch({ theme: "dark" });
+    const sync = useSettings.getState().syncDefaultModel();
+    const pick = useSettings.getState().patch({ defaultModelId: "taraneh-wlarge" });
+    await vi.waitFor(() => expect(saveSettings).toHaveBeenCalled());
+    saved();
+    await Promise.all([edit, sync, pick]);
+    expect(saveSettings.mock.lastCall?.[0].defaultModelId).toBe("taraneh-wlarge");
+    expect(useSettings.getState().settings?.defaultModelId).toBe("taraneh-wlarge");
   });
 });

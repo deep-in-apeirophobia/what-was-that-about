@@ -16,7 +16,7 @@ flowchart LR
 
 | Service | When | What it gets | Turn it off |
 |---|---|---|---|
-| Hugging Face | You install a speech model | A normal download request | Install the files [by hand](Speech-models.md#installing-without-internet) |
+| Hugging Face | You install a speech model, or the app starts and an installed model [has been replaced](Speech-models.md#shenava-was-replaced-by-tinyasr) by a better one | A normal download request | Install the files [by hand](Speech-models.md#installing-without-internet), including a replacement's |
 | OpenRouter | You use an AI feature | See below | Don't add a key |
 | GitHub | 20 seconds after launch, then every 6 hours | A normal download request, nothing about you or your library | **Settings → Update automatically** |
 | PostHog | During use | Anonymous usage counts | **Settings → Share anonymous usage statistics** |

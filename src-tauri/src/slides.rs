@@ -64,10 +64,14 @@ pub async fn set_ffmpeg_path(app: AppHandle, path: Option<String>) -> CmdResult<
         return Err("That file isn't a working ffmpeg (running it with -version failed).".into());
     }
     let state = app.state::<AppState>();
-    let mut s = state.settings();
-    s.ffmpeg_path = path;
-    store_settings(&state.paths.settings, &s).map_err(anyhow_err)?;
-    *state.settings.write().unwrap() = s;
+    {
+        // held while writing the file, so concurrent changes can't interleave
+        let mut current = state.settings.write().unwrap();
+        let mut s = current.clone();
+        s.ffmpeg_path = path;
+        store_settings(&state.paths.settings, &s).map_err(anyhow_err)?;
+        *current = s;
+    }
     slides_tool_status(app.clone()).await
 }
 

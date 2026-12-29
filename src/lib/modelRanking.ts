@@ -2,6 +2,9 @@
 
 import type { ModelEstimate, ModelInfo, ModelLanguage, Settings } from "./types";
 
+/** Models replaced by a better one (id -> name): listed only while installed. */
+export const RETIRED_MODELS: Record<string, string> = { "shenava-koochik": "Shenava Koochik v1.0" };
+
 export interface RankedModel {
   model: ModelInfo;
   /** Published accuracy for the language (null: supported, no comparable score). */
