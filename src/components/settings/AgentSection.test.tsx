@@ -202,6 +202,27 @@ describe("AI provider and agent rows", () => {
     expect(screen.getByRole("button", { name: "Test" }).textContent).toBe("Test");
   });
 
+  it("doesn't test an agent that was replaced while signing in to it", async () => {
+    useSettings.setState({ settings: { ...base, aiProvider: "agent", agent: { ...AGENT, preset: "codex", allowNpx: true } } });
+    mocked.probeAgent.mockResolvedValueOnce({
+      ok: false,
+      info: { ...INFO, name: "Codex", authMethods: [{ id: "chatgpt", name: "Sign in with ChatGPT", description: null, terminal: false }] },
+      errorKind: "auth",
+      message: "agent needs sign-in",
+      hint: "Sign in to Codex first.",
+      replyMs: null,
+    });
+    let signedIn!: () => void;
+    mocked.authenticateAgent.mockReturnValue(new Promise<void>((r) => (signedIn = r)));
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with ChatGPT" }));
+    fireEvent.click(screen.getByRole("radio", { name: /Claude Code/ }));
+    await act(async () => signedIn());
+    expect(mocked.probeAgent).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Test" }).textContent).toBe("Test");
+  });
+
   it("keeps an unfinished environment edit when a save hands back the same variables", async () => {
     const env: [string, string][] = [["A", "1"]];
     useSettings.setState({ settings: { ...base, aiProvider: "agent", agent: { ...AGENT, preset: "custom", command: "opencode", env } } });

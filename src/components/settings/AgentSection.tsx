@@ -156,6 +156,8 @@ export function useAgentProbe(agent: AgentSettings, ensureSaved?: () => Promise<
     try {
       if (ensureSaved && !(await ensureSaved())) return;
       await api.authenticateAgent(methodId);
+      // the agent was replaced while signing in: its test would push out the new one's
+      if (!isCurrent()) return;
       await test();
     } catch (e) {
       toast.error("Couldn't sign in", e);

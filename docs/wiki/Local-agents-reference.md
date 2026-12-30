@@ -324,7 +324,8 @@ The agent manages its own context, so `Context` pruning and compaction don't app
 `RunOutcome.summary` and `folded` stay empty. The doc draft lives in the app's `ToolBox` and is
 edited through `write_draft`/`edit_draft` calls, so the agent never needs file access. The
 speaker filter stays a hard filter for tool results, since the bridge exposes only that run's
-tools. It doesn't cover the rest of what the agent gets: earlier messages in the thread can quote
+tools (as on the OpenRouter path, a scoped `list_recordings` also leaves out each recording's
+topics and blurb, which come from everyone's words). It doesn't cover the rest of what the agent gets: earlier messages in the thread can quote
 other speakers, and an agent that reads files without asking (see the permission policy above)
 isn't limited by it.
 
@@ -417,10 +418,13 @@ agent or a needed sign-in, and plain words for a crash or a timeout (`probeMessa
   probe results shaped like `AgentProbe::failed`.
 - **By hand, with real agents** (Windows first): detect and test; analyze a 30-minute recording;
   Ask with search and read, and Stop mid-answer; a quiz doc and a revision; Fix transcript; a
-  logged-out and an uninstalled agent; "run `whoami`" is refused with
-  `rejected_permissions > 0` in the log; "read C:\Windows\win.ini" is refused on Claude Code
-  (its file tools are turned off), while Codex's read-only mode may read it without asking; no `node` or agent processes left after quitting,
-  after Stop, or after killing the app; no console window flashes on Windows.
+  logged-out and an uninstalled agent; "run `whoami`" doesn't run: Claude Code declines it
+  without asking (its `Bash` tool is turned off), and an agent that asks gets refused, which
+  logs "refused a permission request of the agent (not one of our tools)" and counts in the
+  `ai request` event's `rejected_permissions`; "read C:\Windows\win.ini" is declined on Claude
+  Code (its file tools are turned off), while Codex's read-only mode may read it without
+  asking; no `node` or agent processes left after quitting, after Stop, or after killing the
+  app; no console window flashes on Windows.
 
 ## Known limits
 

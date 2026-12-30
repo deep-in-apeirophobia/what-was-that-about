@@ -326,8 +326,8 @@ How the main tools work:
   each word of 3+ characters (scored 0.8×), tag hits and note hits. See
   [Data and search](Data-and-search-reference.md) for how each list is made.
 - **Speaker scope.** Ask and Docs can be limited to some speakers (`SpeakerFilter`). It is a
-  hard filter: other speakers' segments never reach the model, and the AI summary and docs
-  (made from everyone's words) are left out. Library chats can be limited to voice profiles,
+  hard filter: other speakers' segments never reach the model, and the AI summary, docs, and
+  the topics and blurbs in `list_recordings` (made from everyone's words) are left out. Library chats can be limited to voice profiles,
   which `speaker_filter` in `ai.rs` turns into allowed speakers per recording.
 - **Status labels.** `ToolBox::label` turns each call into a line for the UI, such as
   "Reading segments 120–180 of “Lecture 3”". That is what the chat shows while the model
