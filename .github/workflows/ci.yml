@@ -84,6 +84,18 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      # Same rule as check_html in crates/wwta-update/src/publish.rs, which otherwise only
+      # fails the release after main has built every platform: downloaded UI updates can't
+      # serve inline <style> or <script> (the CSP hashes for them are compiled in).
+      - name: No inline styles or scripts in the built HTML
+        shell: bash
+        run: |
+          bad=0
+          while IFS= read -r f; do
+            if grep -qi '<style' "$f"; then echo "::error file=$f::inline <style>; move it into a .css file"; bad=1; fi
+            if grep -oiE '<script[^>]*>' "$f" | grep -vi ' src=' | grep -q .; then echo "::error file=$f::inline <script>; move it into a file"; bad=1; fi
+          done < <(find dist -name '*.html')
+          exit $bad
 
   core:
     name: Core library (fmt, clippy, tests)
