@@ -1,0 +1,40 @@
+name: Retry release
+
+# GitHub sometimes finds no macOS arm64 runner for a job within 15 minutes and gives up on it:
+# "The job was not acquired by Runner of type hosted even after multiple attempts". The run fails
+# and nothing is released, although every job that ran passed. Start those jobs again. The finished
+# builds are kept, so a retry costs only the missing jobs and the publish job.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main, dev]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Start jobs that never got a runner again
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" > jobs.json
+          # Jobs without a runner are "cancelled" with an empty runner name.
+          no_runner='.conclusion == "cancelled" and (.runner_name // "") == ""'
+          missing=$(jq "[.jobs[] | select($no_runner)] | length" jobs.json)
+          # A job that ran and failed needs a person, not another try.
+          broken=$(jq "[.jobs[] | select(.conclusion != \"success\" and .conclusion != \"skipped\") | select($no_runner | not)] | length" jobs.json)
+          echo "Attempt $ATTEMPT: $missing job(s) without a runner, $broken failed"
+          if [ "$missing" -gt 0 ] && [ "$broken" -eq 0 ]; then
+            gh run rerun "$RUN" --failed --repo "$GITHUB_REPOSITORY"
+          fi
