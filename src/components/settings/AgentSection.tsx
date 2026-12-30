@@ -131,7 +131,12 @@ export function useAgentProbe(agent: AgentSettings, ensureSaved?: () => Promise<
   /** Whether `agent` as it was when this render's `test` started is still what is set. */
   const isCurrent = () => current.current === key;
 
+  // numbers each test; only the latest one shows its result (a manual test can still be
+  // running when signing in starts another)
+  const lastTest = useRef(0);
+
   const test = async (): Promise<AgentProbe> => {
+    const run = ++lastTest.current;
     setTesting(true);
     let probe: AgentProbe;
     try {
@@ -139,8 +144,10 @@ export function useAgentProbe(agent: AgentSettings, ensureSaved?: () => Promise<
     } catch (e) {
       probe = { ok: false, info: null, errorKind: "other", message: errorMessage(e), hint: null, replyMs: null };
     }
-    setResult({ key, probe });
-    setTesting(false);
+    if (run === lastTest.current) {
+      setResult({ key, probe });
+      setTesting(false);
+    }
     return probe;
   };
 
@@ -391,9 +398,11 @@ function CommitInput({
 }
 
 function EnvField({ value, onCommit }: { value: [string, string][]; onCommit: (env: [string, string][]) => void }) {
-  const [draft, setDraft] = useState(() => formatEnv(value));
+  const formatted = formatEnv(value);
+  const [draft, setDraft] = useState(formatted);
   const [bad, setBad] = useState<string[]>([]);
-  useEffect(() => setDraft(formatEnv(value)), [value]);
+  // by contents: a save hands back an equal but new array, which mustn't wipe an edit
+  useEffect(() => setDraft(formatted), [formatted]);
   return (
     <div className="space-y-1.5">
       <textarea

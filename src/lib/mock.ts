@@ -2067,7 +2067,9 @@ export const handlers: Record<string, Handler> = {
       const owner = (seg: Segment) => all.find((x) => x.seg === seg)!.r;
       answer = composeAnswer(picks, query, (seg) => `[rec:${owner(seg).rec.id}#${seg.id}]`, picks);
     }
-    if (attachments.some((a) => a.kind === "image")) answer = `Looking at the image you attached as well:\n\n${answer}`;
+    // like the backend: an agent that can't see images only knew that one was attached
+    const unseenImage = agent && !model?.inputModalities.includes("image") && attachments.some((a) => a.kind === "image" && !a.text?.trim());
+    if (attachments.some((a) => a.kind === "image") && !unseenImage) answer = `Looking at the image you attached as well:\n\n${answer}`;
     await stream(requestId, wordChunks(answer), 35);
 
     const t =
@@ -2087,7 +2089,7 @@ export const handlers: Record<string, Handler> = {
       createdAt: nowIso(),
       model: aiModelLabel(),
       attachments: [],
-      contextNote: null,
+      contextNote: unseenImage ? "The agent can't see images, so it only knew that an image was attached." : null,
     };
     t.messages.push(q, msg);
     t.thread.updatedAt = msg.createdAt;

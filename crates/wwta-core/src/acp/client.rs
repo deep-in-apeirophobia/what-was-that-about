@@ -778,14 +778,16 @@ fn flatten_choices(v: &Value, out: &mut Vec<(String, String)>) {
     }
 }
 
-/// The option value for `want`: an exact value or name (any case), and for effort the
-/// usual other words for the three levels.
+/// The option value for `want`: a value (exact, then any case), then a name (any case), and
+/// for effort the usual other words for the three levels. Values come first because settings
+/// store a value, and one choice's name may be another's value.
 fn pick_value(opt: &SelectOption, want: &str, effort: bool) -> Option<String> {
     let eq = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
     let exact = |w: &str| {
-        opt.choices
-            .iter()
-            .find(|(v, n)| eq(v, w) || eq(n, w))
+        let by = |f: &dyn Fn(&(String, String)) -> bool| opt.choices.iter().find(|c| f(c));
+        by(&|(v, _)| v == w)
+            .or_else(|| by(&|(v, _)| eq(v, w)))
+            .or_else(|| by(&|(_, n)| eq(n, w)))
             .map(|(v, _)| v.clone())
     };
     if let Some(v) = exact(want) {
@@ -1207,6 +1209,22 @@ mod tests {
         assert_eq!(pick_value(&e, "low", true).as_deref(), Some("minimal"));
         assert_eq!(pick_value(&e, "medium", true).as_deref(), Some("default"));
         assert_eq!(pick_value(&e, "high", true).as_deref(), Some("max"));
+        // a value wins over another choice's name, and an exact value over a case-blind one
+        let clash = SelectOption {
+            id: "model".into(),
+            current: String::new(),
+            choices: vec![
+                ("provider/fast".into(), "slow".into()),
+                ("SLOW".into(), "Shouty".into()),
+                ("slow".into(), "Slow (local)".into()),
+            ],
+        };
+        assert_eq!(pick_value(&clash, "slow", false).as_deref(), Some("slow"));
+        assert_eq!(pick_value(&clash, "Slow", false).as_deref(), Some("SLOW"));
+        assert_eq!(
+            pick_value(&clash, "Slow (LOCAL)", false).as_deref(),
+            Some("slow")
+        );
         assert!(select_option(&options, "mode").is_none());
         assert!(select_option(&Value::Null, "model").is_none());
     }

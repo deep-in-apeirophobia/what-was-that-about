@@ -172,6 +172,49 @@ describe("AI provider and agent rows", () => {
     expect(mocked.probeAgent).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the result of the test after signing in over an older manual test", async () => {
+    useSettings.setState({ settings: { ...base, aiProvider: "agent", agent: { ...AGENT, preset: "codex", allowNpx: true } } });
+    const needsSignIn: AgentProbe = {
+      ok: false,
+      info: { ...INFO, name: "Codex", authMethods: [{ id: "chatgpt", name: "Sign in with ChatGPT", description: null, terminal: false }] },
+      errorKind: "auth",
+      message: "agent needs sign-in",
+      hint: "Sign in to Codex first.",
+      replyMs: null,
+    };
+    let manual!: (p: AgentProbe) => void;
+    let signedIn!: () => void;
+    mocked.probeAgent
+      .mockResolvedValueOnce(needsSignIn)
+      .mockReturnValueOnce(new Promise<AgentProbe>((r) => (manual = r)))
+      .mockResolvedValueOnce({ ...ok, info: { ...INFO, name: "Codex", version: "0.9" } });
+    mocked.authenticateAgent.mockReturnValue(new Promise<void>((r) => (signedIn = r)));
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with ChatGPT" }));
+    // a manual test while the sign-in runs, then the test after it
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    await act(async () => signedIn());
+    await waitFor(() => expect(mocked.probeAgent).toHaveBeenCalledTimes(3));
+    expect(await screen.findByText(/Codex 0\.9 · ready/)).toBeTruthy();
+    await act(async () => manual(needsSignIn));
+    expect(screen.getByText(/Codex 0\.9 · ready/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Test" }).textContent).toBe("Test");
+  });
+
+  it("keeps an unfinished environment edit when a save hands back the same variables", async () => {
+    const env: [string, string][] = [["A", "1"]];
+    useSettings.setState({ settings: { ...base, aiProvider: "agent", agent: { ...AGENT, preset: "custom", command: "opencode", env } } });
+    render(<Harness />);
+    const box = screen.getByRole("textbox", { name: /Environment/ }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "A=1\nB=" } });
+    // e.g. a save of another row: equal contents, a new array
+    act(() => useSettings.setState({ settings: { ...useSettings.getState().settings!, agent: { ...agentNow(), env: [["A", "1"]] } } }));
+    expect(box.value).toBe("A=1\nB=");
+    act(() => useSettings.setState({ settings: { ...useSettings.getState().settings!, agent: { ...agentNow(), env: [["C", "3"]] } } }));
+    expect(box.value).toBe("C=3");
+  });
+
   it("shows why a test failed and drops the result when the agent changes", async () => {
     useSettings.setState({ settings: { ...base, aiProvider: "agent", agent: { ...AGENT, preset: "claude" } } });
     mocked.probeAgent.mockResolvedValue({ ok: false, info: null, errorKind: "timeout", message: "agent timed out: initialize", hint: null, replyMs: null });
