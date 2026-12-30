@@ -4244,6 +4244,11 @@
               "type": "string"
             },
             {
+              "const": "tinyAsr",
+              "description": "TinyASR (CPU)",
+              "type": "string"
+            },
+            {
               "const": "speakers",
               "description": "Voice embeddings for speaker detection (not a speech recognizer).",
               "type": "string"

@@ -538,14 +538,14 @@ const MOCK_MODELS: MockModel[] = [
   { id: "parakeet-ja", name: "Parakeet Japanese", gpu: false, recommendedFor: "Japanese · CPU", description: "NVIDIA's Japanese model, as accurate as Whisper large-v3 for Japanese but fast on a CPU.", license: "CC-BY-4.0", params: "600M", scores: [["ja", 7.23, JA]], downloadBytes: 655_571_161, files: ["model.int8.onnx", "tokens.txt"], speed: 23 },
   { id: "kotoba-whisper-v2", name: "Kotoba-Whisper v2.0 (Japanese)", gpu: true, recommendedFor: "Japanese · GPU · fast", description: "Japanese Whisper distilled from large-v3: about six times faster. Writes no punctuation.", license: "Apache-2.0", params: "756M", scores: [["ja", 8.04, JA]], downloadBytes: 537_819_875, files: ["ggml-kotoba-whisper-v2.0-q5_0.bin"], speed: 28, device: "gpu" },
   { id: "taraneh-wlarge", name: "Taraneh-WLarge", gpu: true, recommendedFor: "Best accuracy · GPU", description: "Whisper large-v3 fine-tuned on Persian speech. Most accurate Persian option; converted on this computer.", license: "MIT", params: "1.55B", scores: [["fa", 3.9, "FLEURS"]], downloadBytes: 6_175_261_627, files: ["config.json", "vocab.json", "model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"], speed: 7, device: "gpu" },
-  { id: "shenava-koochik", name: "Shenava Koochik v1.0", gpu: false, recommendedFor: "CPU · laptops · fast", description: "A small, fast Persian speech model that runs comfortably on any CPU.", license: "Apache-2.0", params: "114M", scores: [["fa", 10.6, "FLEURS"]], downloadBytes: 458_831_485, files: ["model.onnx", "tokens.txt"], speed: 55 },
+  { id: "tinyasr-fa", name: "TinyASR Persian", gpu: false, recommendedFor: "CPU · laptops · fast", description: "Telegram's small Persian model. Very fast on any CPU, with punctuation and half-spaces.", license: "Apache-2.0", params: "60M", scores: [["fa", 5.5, "FLEURS"]], downloadBytes: 37_752_551, files: ["fa.tzf.gz", "silero_vad.onnx.gz"], speed: 38 },
 ];
 
 export function initialModels(dataDir: string): ModelInfo[] {
   const speech = MOCK_MODELS.map((m): ModelInfo => ({
     id: m.id,
     name: m.name,
-    engine: m.gpu ? "whisper" : "onnx",
+    engine: m.gpu ? "whisper" : m.id.startsWith("tinyasr") ? "tinyAsr" : "onnx",
     description: m.description,
     license: m.license,
     licenseNote: m.licenseNote ?? null,
@@ -615,7 +615,7 @@ export function mockHardwareReport(useGpu: boolean): HardwareReport {
         modelId: m.id,
         speed,
         device: onGpu ? "gpu" : "cpu",
-        measured: m.id === "shenava-koochik",
+        measured: m.id === "tinyasr-fa",
         fit: speed >= 3 ? "fast" : speed >= 1 ? "good" : "slow",
         note: null,
       };

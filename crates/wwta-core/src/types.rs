@@ -13,6 +13,8 @@ pub enum EngineKind {
     /// sherpa-onnx (CPU)
     #[serde(alias = "shenava")]
     Onnx,
+    /// TinyASR (CPU)
+    TinyAsr,
     /// Voice embeddings for speaker detection (not a speech recognizer).
     Speakers,
 }
@@ -98,6 +100,16 @@ pub struct ModelProgress {
     pub done_bytes: u64,
     pub total_bytes: u64,
     pub message: Option<String>,
+}
+
+/// An old speech model was deleted after its replacement transcribed a recording.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelReplaced {
+    /// Name of the deleted model.
+    pub old_name: String,
+    pub new_name: String,
+    pub freed_bytes: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

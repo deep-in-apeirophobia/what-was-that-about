@@ -6,6 +6,7 @@ import {
   onMcpStatus,
   onLlmStream,
   onModelProgress,
+  onModelReplaced,
   onRecordingChanged,
   onRecordingDeleted,
   onRecordingUpdated,
@@ -90,6 +91,7 @@ export function useBackendEvents(): void {
       if (p.stage === "done" && useRecording.getState().id === p.recordingId) void useRecording.getState().reload();
     }),
     onModelProgress((p) => useModels.getState().applyProgress(p)),
+    onModelReplaced((r) => useModels.getState().applyReplaced(r)),
     onLlmStream((e) => useStreams.getState().apply(e)),
     onUpdateStatus((s) => useUpdates.getState().apply(s)),
     onSlidesProgress((p) => useSlides.getState().applyProgress(p)),

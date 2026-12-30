@@ -4,7 +4,7 @@
 
 /** whisper.cpp (GPU or CPU) or sherpa-onnx (CPU); "speakers": a voice embedding model for
  *  speaker detection, not a speech recognizer. */
-export type EngineKind = "whisper" | "onnx" | "speakers";
+export type EngineKind = "whisper" | "onnx" | "tinyAsr" | "speakers";
 
 export type ModelStatus =
   | "notInstalled"
@@ -102,6 +102,13 @@ export type ModelProgressStage =
   | "done"
   | "error"
   | "cancelled";
+
+/** Event `model://replaced`: an old speech model was deleted after its replacement worked. */
+export interface ModelReplaced {
+  oldName: string;
+  newName: string;
+  freedBytes: number;
+}
 
 /** Event `model://progress` */
 export interface ModelProgress {

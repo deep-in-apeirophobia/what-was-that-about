@@ -147,12 +147,12 @@ jobs:
           find target/release/build -path '*whisper-rs-sys*' \( -name CMakeConfigureLog.yaml -o -name CMakeError.log \) -print \
             | while read -r f; do echo "::group::$f"; tail -n 200 "$f"; echo "::endgroup::"; done
 
-      - name: Cache Shenava model (smoke test)
+      - name: Cache TinyASR model (smoke test)
         uses: actions/cache@v6
         with:
           path: ci-models
-          key: shenava-koochik-v1.0-8ec9237
-          # One entry for every OS instead of a second 400 MB copy for Windows.
+          key: tinyasr-fa-0b8ad96
+          # One entry for every OS.
           enableCrossOsArchive: true
 
       - name: Smoke test — install model with the app's downloader, transcribe a Persian clip, list MCP tools
@@ -162,8 +162,8 @@ jobs:
           cli=target/release/wwta
           [ -f target/release/wwta.exe ] && cli=target/release/wwta.exe
           "$cli" info
-          model=$("$cli" install shenava-koochik --models-dir ci-models | tail -1)
-          "$cli" transcribe tests/fixtures/radio-geek-002-excerpt.mp3 --model shenava-koochik --model-file "$model" | tee transcript.txt
+          model=$("$cli" install tinyasr-fa --models-dir ci-models | tail -1)
+          "$cli" transcribe tests/fixtures/radio-geek-002-excerpt.mp3 --model tinyasr-fa --model-file "$model" | tee transcript.txt
           # expect Persian text ("اخبار" = news) in the transcript
           grep -q "اخبار" transcript.txt
           # MCP over stdio: initialize, list the tools, call one (stdin closes after the last

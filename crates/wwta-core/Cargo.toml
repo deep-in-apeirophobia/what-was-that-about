@@ -7,8 +7,8 @@ license.workspace = true
 
 [features]
 default = []
-# Native speech engines (sherpa-onnx for Shenava + VAD, whisper.cpp for Taraneh).
-asr = ["dep:sherpa-onnx", "dep:whisper-rs"]
+# Speech engines (sherpa-onnx for the ONNX models + VAD, whisper.cpp for Whisper, TinyASR).
+asr = ["dep:sherpa-onnx", "dep:whisper-rs", "dep:tinyasr", "dep:flate2"]
 vulkan = ["asr", "whisper-rs/vulkan"]
 metal = ["asr", "whisper-rs/metal"]
 # Test fixtures for other crates' tests (db::test_util).
@@ -54,6 +54,9 @@ oxideav-opus = { version = "0.1.2", default-features = false }
 nellymoser-rs = { git = "https://github.com/ruffle-rs/nellymoser", rev = "d933486153d362d1bea58541ed8aacfa8575b4c3" }
 sherpa-onnx = { workspace = true, optional = true }
 whisper-rs = { workspace = true, optional = true, features = ["log_backend", "raw-api"] }
+# Pure Rust, no dependencies. Pinned: a release may change its API and the model files it reads.
+tinyasr = { version = "=0.1.0", optional = true }
+flate2 = { version = "1", optional = true }
 schemars = { workspace = true, optional = true }
 
 [dev-dependencies]

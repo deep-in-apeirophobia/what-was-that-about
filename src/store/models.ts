@@ -1,7 +1,9 @@
 import { create } from "zustand";
 import { api } from "../lib/api";
-import type { ModelInfo, ModelProgress } from "../lib/types";
+import type { ModelInfo, ModelProgress, ModelReplaced } from "../lib/types";
+import { formatBytes } from "../lib/format";
 import { useHardware } from "./hardware";
+import { useSettings } from "./settings";
 import { attempt, toast } from "./toasts";
 
 interface ModelsState {
@@ -13,6 +15,7 @@ interface ModelsState {
   progress: Record<string, ModelProgress>;
   refresh: () => Promise<void>;
   applyProgress: (p: ModelProgress) => void;
+  applyReplaced: (r: ModelReplaced) => void;
   install: (id: string) => Promise<void>;
   cancel: (id: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
@@ -58,7 +61,17 @@ export const useModels = create<ModelsState>((set, get) => ({
     if (p.stage === "error") toast.error(`Couldn't install ${name}`, p.message ?? "Unknown error");
     void get().refresh();
     // estimates use the installed file's size (an F16 conversion needs more GPU memory)
-    if (p.stage === "done") void useHardware.getState().load();
+    if (p.stage === "done") {
+      void useHardware.getState().load();
+      // a model that replaces the default one becomes the default
+      void useSettings.getState().syncDefaultModel();
+    }
+  },
+
+  applyReplaced: (r) => {
+    toast.info(`${r.oldName} was removed`, `${r.newName} replaces it. This freed ${formatBytes(r.freedBytes)}.`);
+    void get().refresh();
+    void useSettings.getState().syncDefaultModel();
   },
 
   install: async (id) => {

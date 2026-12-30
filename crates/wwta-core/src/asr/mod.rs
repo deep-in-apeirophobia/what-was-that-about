@@ -1,8 +1,10 @@
 //! Speech recognition pipeline: Silero VAD -> engine (sherpa-onnx models on the CPU, Whisper
-//! models through whisper.cpp) -> post-processing (Persian digits, sentence splitting, ids).
+//! models through whisper.cpp, TinyASR with its own VAD) -> post-processing
+//! (Persian digits, sentence splitting, ids).
 
 pub mod sherpa;
 pub mod speaker;
+pub mod tiny;
 pub mod vad;
 pub mod whisper;
 
@@ -80,6 +82,11 @@ pub trait Engine: Send {
     /// Human readable description of where it runs (e.g. "Vulkan: NVIDIA RTX 3070").
     fn device(&self) -> String;
 
+    /// The engine finds speech itself: `transcribe` gets no regions.
+    fn finds_speech(&self) -> bool {
+        false
+    }
+
     /// Language the last transcription detected, for engines that detect one.
     fn detected_language(&self) -> Option<String> {
         None
@@ -110,6 +117,13 @@ pub fn load_engine(
     let dir = model_file
         .parent()
         .ok_or_else(|| anyhow::anyhow!("invalid model path"))?;
+    if spec.kind == ModelKind::TinyAsr {
+        return Ok(Box::new(tiny::Tiny::load(
+            spec,
+            dir,
+            effective_threads(opts.threads),
+        )?));
+    }
     Ok(Box::new(sherpa::Sherpa::load(
         spec,
         dir,
@@ -134,13 +148,18 @@ pub fn transcribe(
     progress: &mut Progress<'_>,
 ) -> Result<Vec<Segment>> {
     crate::audio::ensure_audible(samples)?;
-    let regions = vad::speech_regions(samples, vad_model, max_region_secs, cancel)?;
-    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-        bail!("cancelled");
-    }
-    if regions.is_empty() {
-        return Ok(vec![]);
-    }
+    let regions = if engine.finds_speech() {
+        vec![]
+    } else {
+        let regions = vad::speech_regions(samples, vad_model, max_region_secs, cancel)?;
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            bail!("cancelled");
+        }
+        if regions.is_empty() {
+            return Ok(vec![]);
+        }
+        regions
+    };
     let digits = opts.persian_digits && opts.language == "fa";
     let post = |mut segs: Vec<Segment>| -> Vec<Segment> {
         if digits {

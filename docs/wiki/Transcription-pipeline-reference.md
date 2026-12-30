@@ -175,6 +175,11 @@ If the VAD finds no speech, the transcript is empty and the UI says "No speech w
 this recording." Inputs shorter than 0.1 s are rejected before the VAD runs
 (`audio::ensure_audible`).
 
+TinyASR skips this stage and the next (`Engine::finds_speech`): it runs the Silero VAD and the
+end-of-sentence detector that come with its model. [`asr/tiny.rs`](../../crates/wwta-core/src/asr/tiny.rs)
+gives it blocks of up to 10 minutes, each ending in the quietest half second of its last 30 seconds,
+because the library copies the audio it is given. It uses at most 4 threads; more were slower.
+
 ## Stage 3: chunking
 
 The VAD output is a list of short regions. Engines work better with more context, so both
@@ -192,7 +197,7 @@ sample offset, so a time reported inside the window maps directly back to the or
 | Engine | Window limit | Padding |
 |---|---|---|
 | Whisper (all GGML models) | 20 s | 0.2 s |
-| sherpa NeMo CTC (Shenava, Parakeet Japanese) | 12 s | 0.25 s |
+| sherpa NeMo CTC (Parakeet Japanese) | 12 s | 0.25 s |
 | sherpa transducer (Parakeet v2 / Ultra, X-ASR, FastConformer Arabic) | 20 s | 0.25 s |
 | sherpa FireRedASR2 | 10 s | 0.25 s |
 | sherpa Qwen3-ASR, Cohere Transcribe | 12 s | 0.25 s |
