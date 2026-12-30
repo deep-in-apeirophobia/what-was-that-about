@@ -224,8 +224,8 @@ cargo run --release -p wwta-cli -- <command> …
 Examples from the README:
 
 ```sh
-cargo run --release -p wwta-cli -- install shenava-koochik --models-dir ./models
-cargo run --release -p wwta-cli -- transcribe talk.mp3 --model shenava-koochik --model-file ./models/shenava-koochik/model.onnx
+cargo run --release -p wwta-cli -- install tinyasr-fa --models-dir ./models
+cargo run --release -p wwta-cli -- transcribe talk.mp3 --model tinyasr-fa --model-file ./models/tinyasr-fa/fa.tzf.gz
 cargo run --release -p wwta-cli -- transcribe talk.mp3 --model whisper-large-v3-turbo --model-file ./models/whisper-large-v3-turbo/ggml-large-v3-turbo-q8_0.bin --language de
 ```
 
@@ -258,7 +258,7 @@ flowchart LR
 | `meta` | Works out the channel (`stable` for `main`, `nightly` for `dev`, `ci` otherwise), the build number (the workflow's run number), the release tag, and `native_id`: a hash of everything compiled into the executable. Release runs fail here if the update signing secret or public key is missing. |
 | `frontend` | `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, `pnpm build` |
 | `core` | `cargo fmt --check`, clippy with `-D warnings`, and the tests for `wwta-core` and `wwta-update` |
-| `cli` | On Windows x64, Linux x64, macOS arm64 and macOS x64: builds `wwta`, installs Shenava Koochik with the app's downloader, transcribes the test fixture and checks that the Persian word for "news" appears. Then runs `wwta agent detect` and `wwta agent probe --command wwta --arg fake-acp-agent --tool-roundtrip`, checks that no `wwta` process is left running, and so exercises real pipes, the relay process, `CREATE_NO_WINDOW`, the job object and, on Windows, the same through a generated `.cmd` shim. Uploads the CLI binaries. |
+| `cli` | On Windows x64, Linux x64, macOS arm64 and macOS x64: builds `wwta`, installs TinyASR Persian with the app's downloader, transcribes the test fixture and checks that the Persian word for "news" appears. Then runs `wwta agent detect` and `wwta agent probe --command wwta --arg fake-acp-agent --tool-roundtrip`, checks that no `wwta` process is left running, and so exercises real pipes, the relay process, `CREATE_NO_WINDOW`, the job object and, on Windows, the same through a generated `.cmd` shim. Uploads the CLI binaries. |
 | `app` | On the same four platforms: `pnpm tauri build`, uploads the installers and Sentry debug symbols, and on release runs saves the inputs for the update packs |
 | `publish` | Only on `main` and `dev`: builds `wwta-release`, makes update packs and binary deltas against the channel's previous release, signs the manifest, creates the GitHub release and points the `channel-<name>` release at it |
 

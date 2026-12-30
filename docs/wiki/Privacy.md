@@ -18,7 +18,7 @@ flowchart LR
 
 | Service | When | What it gets | Turn it off |
 |---|---|---|---|
-| Hugging Face | You install a speech model | A normal download request | Install the files [by hand](Speech-models.md#installing-without-internet) |
+| Hugging Face | You install a speech model, or the app starts and an installed model [has been replaced](Speech-models.md#shenava-was-replaced-by-tinyasr) by a better one | A normal download request | Install the files [by hand](Speech-models.md#installing-without-internet), including a replacement's |
 | OpenRouter | You use an AI feature with **OpenRouter** as the provider, or semantic search with either provider | See below | Don't add a key |
 | Your local agent (Claude Code, Codex, …) | You use an AI feature with **Local agent** selected | The same text OpenRouter would get, sent by the agent to its own provider under your account | Switch the provider back to OpenRouter, or don't pick an agent |
 | npm | You turn on **Run with npx** for an agent that isn't installed, and it starts | A normal download of the agent's adapter, made by `npx` | Leave **Run with npx** off and install the adapter yourself |

@@ -32,6 +32,8 @@ pub enum ModelKind {
     WhisperHf,
     /// Ready-made whisper.cpp GGML file
     WhisperGgml,
+    /// TinyASR: a gzipped .tzf recognizer + gzipped Silero VAD (unpacked when loading)
+    TinyAsr,
     /// Speaker embedding ONNX model for sherpa-onnx (speaker detection): one .onnx
     SpeakerEmbedding,
 }
@@ -161,6 +163,8 @@ fn hf(repo: &str, rev: &str, file: &str) -> String {
 
 const TARANEH_REPO: &str = "areffarhadi/Taraneh-WLarge";
 const TARANEH_REV: &str = "876da71621f711fbd41e63310c166614caef0b31";
+const TINYASR_REPO: &str = "TelegramMessenger/TinyASR";
+const TINYASR_REV: &str = "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239";
 const SHENAVA_REPO: &str = "Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx";
 const SHENAVA_REV: &str = "8ec923790853cc3e516cbca048dfb8a5b10592d5";
 
@@ -536,13 +540,46 @@ pub fn catalog() -> Vec<ModelSpec> {
             alignment_heads: &[(23, 3), (26, 7)],
         },
         ModelSpec {
+            id: "tinyasr-fa",
+            name: "TinyASR Persian",
+            engine: EngineKind::TinyAsr,
+            kind: ModelKind::TinyAsr,
+            description: "Telegram's small Persian model. Very fast on any CPU, with punctuation \
+                and half-spaces. The best Persian choice for computers without a capable GPU.",
+            license: "Apache-2.0",
+            license_note: Some("TinyASR by Telegram (github.com/dkaraush/tinyasr), with the Silero VAD (MIT). Telegram does not endorse this app."),
+            recommended_for: "CPU · laptops · fast",
+            homepage: "https://huggingface.co/TelegramMessenger/TinyASR",
+            params: "60M",
+            languages: &[LangScore { code: "fa", error_rate: 5.5, benchmark: "FLEURS" }],
+            other_languages: &[],
+            perf: Perf { cpu_speed: 20.0, gpu_speed: None, mem_bytes: 400_000_000 },
+            files: vec![
+                FileSpec {
+                    name: "fa.tzf.gz",
+                    url: hf(TINYASR_REPO, TINYASR_REV, "models/fa.tzf.gz"),
+                    size: 35_815_690,
+                    sha256: Some("88dce8f9af55e337f325834222808017fe5764a35e5a8ac52375b4779808e71f"),
+                },
+                FileSpec {
+                    name: "silero_vad.onnx.gz",
+                    url: hf(TINYASR_REPO, TINYASR_REV, "models/silero_vad.onnx.gz"),
+                    size: 1_936_861,
+                    sha256: Some("4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"),
+                },
+            ],
+            disk_bytes: 37_752_551,
+            alignment_heads: &[],
+        },
+        // Replaced by TinyASR (see `REPLACEMENTS`); kept so installs of it work until then.
+        ModelSpec {
             id: "shenava-koochik",
             name: "Shenava Koochik v1.0",
             engine: EngineKind::Onnx,
             kind: ModelKind::SherpaNemoCtc,
             description: "114M-parameter Persian FastConformer CTC model (Reza2kn / PersianML). \
-                Runs fast on any CPU, including laptops. \
-                Good default when there is no capable GPU. 459 MB download.",
+                Runs fast on any CPU, including laptops. Replaced by TinyASR Persian, which is \
+                more accurate and smaller; removed after the first transcription with it.",
             license: "Apache-2.0",
             license_note: None,
             recommended_for: "CPU · laptops · fast",
@@ -564,6 +601,60 @@ pub fn catalog() -> Vec<ModelSpec> {
             alignment_heads: &[],
         },
     ]
+}
+
+/// Models replaced by a better one, as (old, new) ids. An install of the old model downloads
+/// the new one when the app starts, and is deleted once the new one has transcribed a recording.
+pub const REPLACEMENTS: &[(&str, &str)] = &[("shenava-koochik", "tinyasr-fa")];
+
+/// The model that replaces `id`, if any.
+pub fn replacement(id: &str) -> Option<&'static str> {
+    REPLACEMENTS
+        .iter()
+        .find(|(old, _)| *old == id)
+        .map(|(_, new)| *new)
+}
+
+/// New models to download: their old model is installed and they aren't.
+pub fn pending_replacements(models_root: &Path) -> Vec<&'static str> {
+    let installed = |id: &str| read_manifest(models_root, id).is_some();
+    REPLACEMENTS
+        .iter()
+        .filter(|(old, new)| installed(old) && !installed(new))
+        .map(|(_, new)| *new)
+        .collect()
+}
+
+/// Bytes in the files of `id` on this computer. 0 also for the empty folder a download that
+/// never got going leaves.
+pub fn disk_used(models_root: &Path, id: &str) -> u64 {
+    std::fs::read_dir(ModelPaths::new(models_root, id).dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|f| f.metadata().ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// Models that `id` replaces and that have files here, even if only some (an interrupted
+/// download, or a delete that failed halfway).
+pub fn replaced_by(models_root: &Path, id: &str) -> Vec<&'static str> {
+    REPLACEMENTS
+        .iter()
+        .filter(|(old, new)| *new == id && disk_used(models_root, old) > 0)
+        .map(|(old, _)| *old)
+        .collect()
+}
+
+/// `id`, or its replacement when only that is installed (a job queued with the old model).
+pub fn current_id<'a>(models_root: &Path, id: &'a str) -> &'a str {
+    let installed = |id: &str| read_manifest(models_root, id).is_some();
+    match replacement(id) {
+        Some(new) if !installed(id) && installed(new) => new,
+        _ => id,
+    }
 }
 
 /// Models that handle `language`, most accurate first (published error rate; models without
@@ -803,11 +894,12 @@ fn plain_manifest(spec: &ModelSpec, manual: bool) -> InstalledManifest {
         version: 1,
         model_file: spec.files[0].name.into(),
         extra_files: spec.files[1..].iter().map(|f| f.name.to_string()).collect(),
-        format: if spec.kind == ModelKind::WhisperGgml {
-            "ggml".into()
-        } else {
-            "onnx".into()
-        },
+        format: match spec.kind {
+            ModelKind::WhisperGgml => "ggml",
+            ModelKind::TinyAsr => "tzf",
+            _ => "onnx",
+        }
+        .into(),
         installed_at: crate::types::now_iso(),
         manual,
     }
@@ -1248,6 +1340,7 @@ pub fn import_files(
         | ModelKind::SherpaFireRed
         | ModelKind::SherpaQwen3
         | ModelKind::SherpaCohere
+        | ModelKind::TinyAsr
         | ModelKind::SpeakerEmbedding => {
             let onnx_count = spec
                 .files
@@ -1613,6 +1706,9 @@ mod tests {
                 }
                 ModelKind::WhisperGgml => assert_eq!(m.files.len(), 1),
                 ModelKind::WhisperHf => {}
+                ModelKind::TinyAsr => {
+                    assert!(m.file_named(".tzf").is_some() && m.file_named("silero_vad").is_some());
+                }
                 ModelKind::SpeakerEmbedding => panic!("{} is a speaker model", m.id),
             }
             for f in &m.files {
@@ -1656,6 +1752,57 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("wrong size"), "{err}");
         assert!(model_file(root.path(), s.id).is_none());
+    }
+
+    #[test]
+    fn replacements_follow_what_is_installed() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let install = |id: &str| {
+            let spec = spec(id).unwrap();
+            let dir = ModelPaths::new(root, id).dir;
+            std::fs::create_dir_all(&dir).unwrap();
+            for f in &spec.files {
+                std::fs::write(dir.join(f.name), b"x").unwrap();
+            }
+            write_manifest(root, id, &plain_manifest(&spec, false)).unwrap();
+        };
+        let (old, new) = ("shenava-koochik", "tinyasr-fa");
+        // a new install has nothing to replace, nor does a download that never got going
+        assert!(pending_replacements(root).is_empty());
+        std::fs::create_dir_all(ModelPaths::new(root, old).dir).unwrap();
+        assert!(pending_replacements(root).is_empty());
+        assert!(replaced_by(root, new).is_empty());
+        install(old);
+        assert_eq!(pending_replacements(root), [new]);
+        assert_eq!(current_id(root, old), old);
+        // both installed: nothing to download, the old one can go
+        install(new);
+        assert!(pending_replacements(root).is_empty());
+        assert_eq!(replaced_by(root, new), [old]);
+        assert!(replaced_by(root, "taraneh-wlarge").is_empty());
+        assert_eq!(current_id(root, old), old);
+        // the better model is used as soon as it's there
+        assert_eq!(
+            resolve_default(
+                "",
+                "fa",
+                |id| read_manifest(root, id).is_some(),
+                |_| Some((20.0, false))
+            ),
+            Some(new)
+        );
+        // files left by a delete that failed halfway still count
+        std::fs::remove_file(ModelPaths::new(root, old).manifest()).unwrap();
+        assert_eq!(replaced_by(root, new), [old]);
+        // only the new one left: jobs queued with the old one use it
+        delete(root, old).unwrap();
+        assert!(replaced_by(root, new).is_empty());
+        assert_eq!(current_id(root, old), new);
+        for (old, new) in REPLACEMENTS {
+            assert!(spec(old).is_some() && spec(new).is_some());
+            assert!(replacement(new).is_none(), "{new} is replaced itself");
+        }
     }
 
     #[test]

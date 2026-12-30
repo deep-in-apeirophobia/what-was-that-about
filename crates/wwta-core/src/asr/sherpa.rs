@@ -97,6 +97,7 @@ impl Sherpa {
             ModelKind::WhisperHf | ModelKind::WhisperGgml => {
                 bail!("{} is a whisper.cpp model", spec.name)
             }
+            ModelKind::TinyAsr => bail!("{} is a TinyASR model", spec.name),
             ModelKind::SpeakerEmbedding => {
                 bail!("{} is a speaker model, not a speech recognizer", spec.name)
             }

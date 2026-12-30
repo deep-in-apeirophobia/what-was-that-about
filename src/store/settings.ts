@@ -9,6 +9,8 @@ interface SettingsState {
   system: SystemInfo | null;
   load: () => Promise<void>;
   loadSystem: () => Promise<void>;
+  /** Take over a default model the backend changed, keeping other edits that aren't saved yet. */
+  syncDefaultModel: () => Promise<void>;
   /**
    * Apply a change optimistically and persist the whole settings object. Saves are
    * serialized so quick successive changes can't overwrite each other. On failure the
@@ -31,6 +33,20 @@ export const useSettings = create<SettingsState>((set, get) => ({
   loadSystem: async () => {
     const system = await attempt("Couldn't read system information", () => api.getSystemInfo());
     if (system) set({ system });
+  },
+
+  syncDefaultModel: () => {
+    const before = get().settings?.defaultModelId;
+    const run = async () => {
+      const saved = await attempt("Couldn't load settings", () => api.getSettings());
+      const now = get().settings;
+      // the user picked another model meanwhile: that choice is about to be saved
+      if (!saved || !now || now.defaultModelId !== before || saved.defaultModelId === before) return;
+      set({ settings: { ...now, defaultModelId: saved.defaultModelId } });
+    };
+    const p = queue.then(run, run);
+    queue = p;
+    return p;
   },
 
   patch: (partial) => {

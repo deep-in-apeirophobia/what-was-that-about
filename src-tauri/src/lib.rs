@@ -155,6 +155,7 @@ pub fn run() {
             });
             telemetry_app_opened(app.handle().clone());
             worker::spawn(app.handle().clone(), rx);
+            commands::download_replacements(app.handle());
             attachments::sweep(app.handle());
             updater::spawn_checks(app.handle().clone());
             // Voice messages record through getUserMedia; WebKitGTK ships with media

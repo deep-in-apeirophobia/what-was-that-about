@@ -494,8 +494,8 @@ fn device_kind(device: &str) -> &'static str {
 
 /// Transcribe a voice message (16 kHz mono) with an installed speech model and return the
 /// text with the model id. Reuses the worker's loaded engine while it's idle; during a
-/// recording's transcription it loads a separate one for the clip (Shenava when installed,
-/// since it's small, CPU-only and quick to load).
+/// recording's transcription it loads a separate one for the clip (a small CPU model when one
+/// is installed, since it's quick to load).
 pub fn transcribe_clip(
     app: &AppHandle,
     samples: &[f32],
@@ -516,7 +516,7 @@ pub fn transcribe_clip(
     let pick = |prefer_light: bool| -> Option<&(ModelSpec, std::path::PathBuf)> {
         let light = installed.iter().find(|(m, _)| {
             prefer_light
-                && m.engine == EngineKind::Onnx
+                && m.engine != EngineKind::Whisper
                 && m.supports(&language)
                 && m.perf.mem_bytes < 2_000_000_000
         });
@@ -752,6 +752,8 @@ fn run_job(
              one from Settings → Speech models, or pick a model from the menu next to Transcribe."
         );
     }
+    // a job queued with a model that has been replaced since
+    let model_id = models::current_id(&state.paths.models, model_id);
     let spec = models::spec(model_id).ok_or_else(|| anyhow!("unknown model {model_id}"))?;
     let model_file = models::model_file(&state.paths.models, spec.id).ok_or_else(|| {
         anyhow!(
@@ -901,6 +903,10 @@ fn run_job(
         },
         vec![],
     );
+    // it works here: models it replaces aren't needed anymore
+    if !segments.is_empty() {
+        crate::commands::delete_replaced(app, &spec);
+    }
     // speakers first, so the analysis can name them
     if settings.detect_speakers && !segments.is_empty() && speaker_model(app).is_some() {
         let result = detect_speakers(app, id, Some(samples), cancel);

@@ -40,9 +40,9 @@ The core's tests don't need the speech engines, because those are optional featu
 ```sh
 cargo run --release -p wwta-cli -- info
 cargo run --release -p wwta-cli -- bench
-cargo run --release -p wwta-cli -- install shenava-koochik --models-dir ./models
+cargo run --release -p wwta-cli -- install tinyasr-fa --models-dir ./models
 cargo run --release -p wwta-cli -- transcribe talk.mp3 \
-    --model shenava-koochik --model-file ./models/shenava-koochik/model.onnx
+    --model tinyasr-fa --model-file ./models/tinyasr-fa/fa.tzf.gz
 ```
 
 | Command | Does |

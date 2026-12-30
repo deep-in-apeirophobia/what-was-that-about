@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, Download, Ellipsis, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { formatDate, formatDuration, pluralize } from "../../lib/format";
+import { RETIRED_MODELS } from "../../lib/modelRanking";
 import { fileName, mayHaveVideo } from "../../lib/platform";
 import type { RecordingDetail } from "../../lib/types";
 import { useApp } from "../../store/app";
@@ -101,7 +102,7 @@ export function RecordingHeader({ detail }: { detail: RecordingDetail }) {
   const video = mayHaveVideo(recording.sourcePath);
   const slidesExport = useSlides((s) => s.exportFor === recording.id);
   const keyOk = hasApiKey(settings);
-  const modelName = recording.modelId ? (models.find((m) => m.id === recording.modelId)?.name ?? recording.modelId) : null;
+  const modelName = recording.modelId ? (models.find((m) => m.id === recording.modelId)?.name ?? RETIRED_MODELS[recording.modelId] ?? recording.modelId) : null;
 
   const installed = readyModels(models);
   const retranscribeItems: MenuItem[] = installed.length

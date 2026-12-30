@@ -245,6 +245,7 @@ mounts, and routes each event to a store.
 | Event | Rust constant | Payload | Sent when | Handled by (UI) |
 |---|---|---|---|---|
 | `model://progress` | `MODEL_PROGRESS` | `ModelProgress`: model id, stage, file, done/total bytes, message | A model downloads, verifies, converts, finishes or fails | `useModels.applyProgress` |
+| `model://replaced` | `MODEL_REPLACED` | `ModelReplaced`: old and new model names, freed bytes | An old model was deleted after its replacement transcribed a recording | `useModels.applyReplaced` |
 | `transcription://progress` | `TRANSCRIPTION_PROGRESS` | `TranscriptionProgress`: recording id, stage (`queued`, `decoding`, `loadingModel`, `transcribing`, `saving`, `done`, `error`, `cancelled`), progress 0–1, message, `newSegments` | Every step of decoding and transcription. While transcribing, `newSegments` carries freshly recognized sentences so the transcript fills in live. | `useLibrary.applyProgress`, `useRecording.appendSegments` |
 | `speakers://progress` | `SPEAKER_PROGRESS` | `SpeakerProgress`: recording id, stage, progress, message | Speaker detection steps | `useLibrary.applySpeakerProgress`; reloads the open recording when done |
 | `transcript://fix-progress` | `TRANSCRIPT_FIX` | `FixProgress`: recording id, batches done/total, the segments this batch changed | Each batch of an AI transcript fix | `useLibrary.applyFixProgress`, `useRecording.updateSegments` |

@@ -4,6 +4,8 @@ use tauri::{AppHandle, Emitter};
 use wwta_core::db::Db;
 
 pub const MODEL_PROGRESS: &str = "model://progress";
+/// An old speech model was deleted after its replacement worked. Payload: `ModelReplaced`.
+pub const MODEL_REPLACED: &str = "model://replaced";
 pub const TRANSCRIPTION_PROGRESS: &str = "transcription://progress";
 pub const LLM_STREAM: &str = "llm://stream";
 pub const TRANSCRIPT_FIX: &str = "transcript://fix-progress";
