@@ -246,6 +246,10 @@ flowchart LR
 | `app` | On the same four platforms: `pnpm tauri build`, uploads the installers and Sentry debug symbols, and on release runs saves the inputs for the update packs |
 | `publish` | Only on `main` and `dev`: builds `wwta-release`, makes update packs and binary deltas against the channel's previous release, signs the manifest, creates the GitHub release and points the `channel-<name>` release at it |
 
+When a push to `main` or `dev` fails only because GitHub found no runner for a job (it happens with
+macOS arm64), [`retry-release.yml`](../../.github/workflows/retry-release.yml) starts the missing
+jobs again. Jobs that ran and failed are left for you.
+
 Native jobs use the composite action
 [`.github/actions/setup-native`](../../.github/actions/setup-native/action.yml): it installs the
 Linux system packages, a trimmed Vulkan SDK on Windows and Linux (cached), the sherpa-onnx prebuilt

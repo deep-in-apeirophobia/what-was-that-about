@@ -169,11 +169,7 @@ pub fn start_download(
             // Deleted while downloading. The delete may not have been able to remove the
             // folder while a file in it was open (Windows), and a late step may have
             // recreated part of it: remove it now that nothing writes there.
-            let state = app2.state::<AppState>();
-            let dir = state.paths.recording_dir(&id);
-            if dir.starts_with(&state.paths.library) && dir.exists() {
-                let _ = std::fs::remove_dir_all(dir);
-            }
+            app2.state::<AppState>().paths.remove_recording_dir(&id);
             return;
         }
         match result {

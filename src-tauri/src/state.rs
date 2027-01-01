@@ -43,6 +43,16 @@ impl Paths {
     pub fn recording_dir(&self, id: &str) -> PathBuf {
         self.library.join(id)
     }
+    /// Remove a recording's folder. Ids come from the UI, so anything that isn't the name of a
+    /// folder directly in the library (empty, `..`, a path) is left alone.
+    pub fn remove_recording_dir(&self, id: &str) {
+        // `file_name` ignores a trailing `/` or `/.`, which the comparison catches
+        let plain = Path::new(id).file_name().is_some_and(|name| name == id);
+        let dir = self.recording_dir(id);
+        if plain && dir.exists() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
     pub fn pcm_path(&self, id: &str) -> PathBuf {
         self.recording_dir(id).join("pcm16k.wav")
     }
@@ -164,5 +174,45 @@ impl AppState {
 
     pub fn settings(&self) -> Settings {
         self.settings.read().unwrap().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_folders_in_the_library_are_removed() {
+        let data = std::env::temp_dir().join(format!("wwta-state-{}", uuid::Uuid::new_v4()));
+        let dir = |name: &str| data.join(name);
+        let paths = Paths {
+            models: dir("models"),
+            library: dir("library"),
+            attachments: dir("attachments"),
+            settings: dir("settings.json"),
+            vad_model: dir("vad"),
+            data: data.clone(),
+        };
+        for d in ["models", "library/a/slides", "library/b"] {
+            std::fs::create_dir_all(dir(d)).unwrap();
+        }
+        let absolute = dir("models").to_string_lossy().into_owned();
+        for id in [
+            "",
+            ".",
+            "..",
+            "../models",
+            "a/slides",
+            "a/",
+            "a/.",
+            "missing",
+            &absolute,
+        ] {
+            paths.remove_recording_dir(id);
+        }
+        assert!(dir("models").exists() && dir("library/a/slides").exists());
+        paths.remove_recording_dir("a");
+        assert!(!dir("library/a").exists() && dir("library/b").exists());
+        std::fs::remove_dir_all(&data).unwrap();
     }
 }

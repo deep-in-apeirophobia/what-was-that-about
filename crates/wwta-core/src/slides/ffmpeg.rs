@@ -6,6 +6,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -198,6 +200,19 @@ fn drain_stderr(child: &mut Child) -> std::thread::JoinHandle<String> {
     })
 }
 
+/// How often a slide scan looks for a cancel.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+
+/// A process that is ended when this goes out of scope, however that happens.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 impl Ffmpeg {
     pub fn probe(&self, input: &Path) -> Result<MediaInfo> {
         let out = command(&self.path)
@@ -251,32 +266,55 @@ impl Ffmpeg {
             .spawn()
             .context("starting ffmpeg")?;
         let errors = drain_stderr(&mut child);
+        let mut child = Running(child);
         let mut out = child
+            .0
             .stdout
             .take()
             .ok_or_else(|| anyhow!("no ffmpeg output"))?;
-        let mut buf = vec![0u8; w * h];
-        let mut n = 0u64;
-        let result = loop {
-            if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                break Err(anyhow!("cancelled"));
+        // Another thread reads, because a frame can take long and the wait for it couldn't be
+        // cancelled. It isn't joined: when `path` is a launcher (Windows package managers
+        // install those), ending it leaves ffmpeg itself running, with the pipe open. The
+        // thread then stops at the next frame, which closes the pipe and ends ffmpeg.
+        let (tx, frames) = std::sync::mpsc::sync_channel::<std::io::Result<Vec<u8>>>(4);
+        std::thread::spawn(move || loop {
+            let mut buf = vec![0u8; w * h];
+            let frame = match out.read_exact(&mut buf) {
+                Ok(()) => Ok(buf),
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return,
+                Err(e) => Err(e),
+            };
+            let failed = frame.is_err();
+            if tx.send(frame).is_err() || failed {
+                return;
             }
-            match out.read_exact(&mut buf) {
-                Ok(()) => {
-                    on_frame(n as f64 * every, &buf);
+        });
+        let check = || -> Result<()> {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("cancelled");
+            }
+            Ok(())
+        };
+        let mut n = 0u64;
+        loop {
+            check()?;
+            match frames.recv_timeout(CANCEL_POLL) {
+                Ok(frame) => {
+                    on_frame(n as f64 * every, &frame?);
                     n += 1;
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break Ok(()),
-                Err(e) => {
-                    let _ = child.kill();
-                    break Err(e.into());
-                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
             }
+        }
+        let status = loop {
+            check()?;
+            if let Some(status) = child.0.try_wait()? {
+                break status;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         };
-        let status = child.wait()?;
         let tail = errors.join().unwrap_or_default();
-        result?;
         if !status.success() && n == 0 {
             bail!("ffmpeg failed: {}", tail.trim());
         }
@@ -330,6 +368,74 @@ impl Ffmpeg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An ffmpeg that runs `script` instead.
+    #[cfg(unix)]
+    fn fake(dir: &Path, script: &str) -> Ffmpeg {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("ffmpeg");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // another test starting a program can briefly keep the new file busy
+        while let Err(e) = Command::new("/bin/sh").arg("-n").arg(&path).status() {
+            assert_eq!(e.kind(), std::io::ErrorKind::ExecutableFileBusy);
+        }
+        Ffmpeg {
+            path,
+            version: String::new(),
+        }
+    }
+
+    #[cfg(unix)]
+    fn sample(
+        ff: &Ffmpeg,
+        cancel: &AtomicBool,
+        on_frame: impl Fn(f64, &[u8]),
+    ) -> Result<Option<String>> {
+        loop {
+            let r = ff.sample_gray(Path::new("x"), 1.0, None, 4, 4, cancel, &on_frame);
+            match r {
+                Err(e) if format!("{e:#}").contains("busy") => continue,
+                r => return r,
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_ends_a_scan_whatever_ffmpeg_is_doing() {
+        let silent = "exec sleep 20";
+        let launcher = "sleep 20\nexit 0";
+        let closed_its_output = "exec >&-\nexec sleep 20";
+        for script in [silent, launcher, closed_its_output] {
+            let dir = tempfile::tempdir().unwrap();
+            let ff = fake(dir.path(), script);
+            let cancel = AtomicBool::new(false);
+            let started = std::time::Instant::now();
+            let err = std::thread::scope(|s| {
+                s.spawn(|| {
+                    std::thread::sleep(Duration::from_millis(200));
+                    cancel.store(true, Ordering::Relaxed);
+                });
+                sample(&ff, &cancel, |_, _| {}).unwrap_err()
+            });
+            assert_eq!(err.to_string(), "cancelled", "{script}");
+            assert!(started.elapsed() < Duration::from_secs(5), "{script}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn frames_arrive_in_order_and_a_failure_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = "printf aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbcc\necho damaged >&2\nexit 1";
+        let ff = fake(dir.path(), script);
+        let seen = std::sync::Mutex::new(Vec::new());
+        let cancel = AtomicBool::new(false);
+        let failed = sample(&ff, &cancel, |t, f| seen.lock().unwrap().push((t, f[0]))).unwrap();
+        assert_eq!(failed.as_deref(), Some("damaged"));
+        assert_eq!(*seen.lock().unwrap(), [(0.0, b'a'), (1.0, b'b')]);
+    }
 
     #[test]
     fn parses_stream_summary() {
