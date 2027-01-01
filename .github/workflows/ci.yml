@@ -94,9 +94,15 @@ jobs:
         with:
           toolchain: "1.100.0" # same as rust-toolchain.toml
           components: rustfmt, clippy
+      # Like in setup-native, but this job builds with the dev and test profiles.
+      - name: Hash the build settings
+        id: settings
+        run: |
+          hash=$({ awk '/^\[/ { on = /^\[profile\.(dev|test)/ } on && !/^[[:space:]]*(#|$)/' Cargo.toml; cat .cargo/config.toml; } | git hash-object --stdin)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
         with:
-          key: core-${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
+          key: core-${{ steps.settings.outputs.hash }}
           save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --locked -p wwta-core --all-targets -- -D warnings

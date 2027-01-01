@@ -253,7 +253,7 @@ impl LlmJob {
 /// Resolves once the user stops the job.
 async fn stopped(job: &LlmJob) {
     while !job.cancel.load(Ordering::Relaxed) {
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
 }
 

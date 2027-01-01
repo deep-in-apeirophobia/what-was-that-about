@@ -195,8 +195,9 @@ Notes per codec:
   placed at time 0.
 - **PCM.** 8-bit unsigned or 16-bit little-endian samples, downmixed to mono and resampled.
 
-All codecs end at 16 kHz mono through `audio::resample`, the same Kaiser-windowed sinc
-resampler the rest of the app uses. A stream with no audio tags returns `None`. A standalone
+All codecs end at 16 kHz mono through the same Kaiser-windowed sinc resampler the rest of the app
+uses. AAC and PCM tags that follow each other share one resampler (`Timeline::push`): rounding
+every tag up to a whole sample would make 44.1 kHz audio drift by 14 s in 3 hours. A stream with no audio tags returns `None`. A standalone
 FLV without audio is reported as "this FLV file has no audio".
 
 MP3 files from phone bridges are not FLV. They are decoded with

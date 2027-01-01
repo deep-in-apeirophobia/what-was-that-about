@@ -110,16 +110,17 @@ struct Track {
     start_ms: Option<u64>,
 }
 
-fn decode_entry(name: &str, reader: impl Read) -> Result<Option<Vec<f32>>> {
+fn decode_entry(name: &str, reader: impl Read, cancel: &AtomicBool) -> Result<Option<Vec<f32>>> {
     if name.to_ascii_lowercase().ends_with(".mp3") {
         let mut bytes = Vec::new();
         let mut r = reader;
         r.read_to_end(&mut bytes)?;
-        return Ok(Some(crate::audio::decode_bytes_to_16k_mono(bytes, "mp3")?));
+        return Ok(Some(crate::audio::decode_bytes_to_16k_mono(
+            bytes, "mp3", cancel,
+        )?));
     }
-    crate::flv::decode_tags_to_16k(crate::flv::read_audio_tags(
-        std::io::BufReader::with_capacity(1 << 20, reader),
-    )?)
+    let tags = crate::flv::read_audio_tags(std::io::BufReader::with_capacity(1 << 20, reader))?;
+    crate::flv::decode_tags_to_16k(tags, cancel)
 }
 
 /// Mix decoded tracks onto one timeline. Tracks without a known start are appended after the
@@ -216,7 +217,7 @@ pub fn decode_zip(
         }
         let entry = z.by_index(i)?;
         let name = base_name(&entry.name()?);
-        match decode_entry(&name, entry) {
+        match decode_entry(&name, entry, cancel) {
             Ok(Some(pcm)) => {
                 let stem = name
                     .rsplit_once('.')
@@ -231,6 +232,7 @@ pub fn decode_zip(
                 });
             }
             Ok(None) => {}
+            Err(_) if cancel.load(Ordering::Relaxed) => bail!("cancelled"),
             Err(e) => log::warn!("skipping {name}: {e:#}"),
         }
         done += size;
@@ -264,7 +266,7 @@ pub fn decode_dir(
         }
         let name = base_name(&p.to_string_lossy());
         let f = std::fs::File::open(&p)?;
-        match decode_entry(&name, f) {
+        match decode_entry(&name, f, cancel) {
             Ok(Some(pcm)) => {
                 let stem = name
                     .rsplit_once('.')
@@ -278,6 +280,7 @@ pub fn decode_dir(
                 });
             }
             Ok(None) => {}
+            Err(_) if cancel.load(Ordering::Relaxed) => bail!("cancelled"),
             Err(e) => log::warn!("skipping {name}: {e:#}"),
         }
         progress((k + 1) as f32 / n as f32);
@@ -351,6 +354,7 @@ fn place_shares(
 /// Screen-share streams of a Connect source ZIP or folder. Streams inside a ZIP are
 /// extracted to `scratch` (ffmpeg needs a file).
 pub fn screen_shares(path: &Path, scratch: &Path) -> Result<Vec<ScreenShare>> {
+    let never = AtomicBool::new(false);
     if path.is_dir() {
         let starts = std::fs::read_to_string(path.join("mainstream.xml"))
             .map(|x| stream_starts(&x))
@@ -366,7 +370,7 @@ pub fn screen_shares(path: &Path, scratch: &Path) -> Result<Vec<ScreenShare>> {
             }
         }
         let zero = audio_origin(&starts, &voice, |name| {
-            decode_entry(name, std::fs::File::open(path.join(name))?)
+            decode_entry(name, std::fs::File::open(path.join(name))?, &never)
         });
         return Ok(place_shares(&starts, zero, shares));
     }
@@ -401,7 +405,7 @@ pub fn screen_shares(path: &Path, scratch: &Path) -> Result<Vec<ScreenShare>> {
         shares.push((name, dest));
     }
     let zero = audio_origin(&starts, &voice, |name| {
-        decode_entry(&base_name(name), z.by_name(name)?)
+        decode_entry(&base_name(name), z.by_name(name)?, &never)
     });
     Ok(place_shares(&starts, zero, shares))
 }

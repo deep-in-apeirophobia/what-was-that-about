@@ -3,11 +3,11 @@
 //! has been idle for `UNLOAD_IDLE` (a loaded model holds hundreds of MB to a few GB). Speaker
 //! detection runs in the same queue, after a transcription or on its own.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, LazyLock, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
@@ -44,14 +44,17 @@ pub struct Job {
 
 /// What the worker thread receives.
 pub enum Msg {
-    Job(Job),
+    /// A job was added to the queue.
+    Queued,
     /// The cached engine was just used outside a job (a voice message): restart its idle clock.
     EngineUsed,
 }
 
 pub struct Worker {
     tx: Mutex<Sender<Msg>>,
-    pub queue: Mutex<VecDeque<String>>,
+    /// The jobs themselves wait here, not in the channel: one that is cancelled is gone, and
+    /// queueing the recording again runs the new job, with its model and language.
+    queue: Mutex<VecDeque<Job>>,
     pub current: Mutex<Option<(String, Arc<AtomicBool>)>>,
 }
 
@@ -70,14 +73,14 @@ impl Worker {
 
     pub fn enqueue(&self, job: Job) -> Result<()> {
         let mut q = self.queue.lock().unwrap();
-        if q.contains(&job.recording_id) {
+        if q.iter().any(|j| j.recording_id == job.recording_id) {
             return Ok(());
         }
-        q.push_back(job.recording_id.clone());
+        q.push_back(job);
         self.tx
             .lock()
             .unwrap()
-            .send(Msg::Job(job))
+            .send(Msg::Queued)
             .map_err(|_| anyhow!("transcription worker stopped"))
     }
 
@@ -89,7 +92,7 @@ impl Worker {
     /// Returns true if the job was queued or running and is now being cancelled.
     pub fn cancel(&self, id: &str) -> bool {
         let mut q = self.queue.lock().unwrap();
-        if let Some(pos) = q.iter().position(|x| x == id) {
+        if let Some(pos) = q.iter().position(|j| j.recording_id == id) {
             q.remove(pos);
             return true;
         }
@@ -103,8 +106,26 @@ impl Worker {
         false
     }
 
+    /// Start the next job, if it wasn't cancelled: it leaves the queue and becomes the current
+    /// one in one step, so a cancel always finds it.
+    fn next(&self) -> Option<(Job, Arc<AtomicBool>)> {
+        let mut queue = self.queue.lock().unwrap();
+        let job = queue.pop_front()?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        *self.current.lock().unwrap() = Some((job.recording_id.clone(), cancel.clone()));
+        Some((job, cancel))
+    }
+
+    pub fn is_queued(&self, id: &str) -> bool {
+        self.queue
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|j| j.recording_id == id)
+    }
+
     pub fn is_active(&self, id: &str) -> bool {
-        self.queue.lock().unwrap().iter().any(|x| x == id)
+        self.is_queued(id)
             || self
                 .current
                 .lock()
@@ -254,8 +275,35 @@ pub enum Prepared {
     NeedsDecode,
 }
 
+/// Recordings being decoded now.
+static DECODING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+/// Held while a recording is decoded, so the import, the player and the transcription don't
+/// decode it at the same time and write the same files.
+struct DecodeGuard<'a>(&'a str);
+
+impl<'a> DecodeGuard<'a> {
+    /// Wait for another decode of this recording to end.
+    fn wait(id: &'a str, cancel: &AtomicBool) -> Result<Self> {
+        while !DECODING.lock().unwrap().insert(id.to_string()) {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("cancelled");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(Self(id))
+    }
+}
+
+impl Drop for DecodeGuard<'_> {
+    fn drop(&mut self) {
+        DECODING.lock().unwrap().remove(self.0);
+    }
+}
+
 /// Make sure the 16 kHz PCM cache, waveform peaks and duration exist for a recording.
 pub fn prepare_audio(app: &AppHandle, id: &str, cancel: &AtomicBool) -> Result<Prepared> {
+    let _decoding = DecodeGuard::wait(id, cancel)?;
     let state = app.state::<AppState>();
     let pcm = state.paths.pcm_path(id);
     if pcm.is_file() {
@@ -301,6 +349,11 @@ pub fn store_pcm(app: &AppHandle, id: &str, samples: &[f32]) -> Result<()> {
         &audio::peaks(samples, audio::PEAKS_PER_SECOND),
     )?;
     let db = state.db.lock().unwrap();
+    if db.get_recording(id)?.is_none() {
+        // deleted while this was written: don't leave its folder behind
+        state.paths.remove_recording_dir(id);
+        bail!("cancelled");
+    }
     db.set_duration(id, audio::duration_secs(samples.len()))?;
     events::recording_updated(app, &db, id);
     Ok(())
@@ -601,8 +654,11 @@ pub fn spawn(app: AppHandle, rx: Receiver<Msg>) {
                     None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     Some(due) => rx.recv_timeout(due.saturating_duration_since(Instant::now())),
                 };
-                let job = match msg {
-                    Ok(Msg::Job(job)) => job,
+                let (job, cancel) = match msg {
+                    Ok(Msg::Queued) => match state.worker.next() {
+                        Some(next) => next,
+                        None => continue, // cancelled while queued
+                    },
                     Ok(Msg::EngineUsed) => continue,
                     Err(RecvTimeoutError::Timeout) => {
                         unload_idle_engine(&state);
@@ -610,18 +666,6 @@ pub fn spawn(app: AppHandle, rx: Receiver<Msg>) {
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
-                {
-                    let mut q = state.worker.queue.lock().unwrap();
-                    match q.iter().position(|x| x == &job.recording_id) {
-                        Some(pos) => {
-                            q.remove(pos);
-                        }
-                        None => continue, // cancelled while queued
-                    }
-                }
-                let cancel = Arc::new(AtomicBool::new(false));
-                *state.worker.current.lock().unwrap() =
-                    Some((job.recording_id.clone(), cancel.clone()));
                 let format = state
                     .db
                     .lock()
@@ -680,6 +724,10 @@ pub fn spawn(app: AppHandle, rx: Receiver<Msg>) {
                         };
                         let _ = db.set_status(id, status, None);
                         events::recording_updated(&app, &db, id);
+                        // deleted while it decoded: a late step may have made its folder again
+                        if matches!(db.get_recording(id), Ok(None)) {
+                            state.paths.remove_recording_dir(id);
+                        }
                         progress(&app, id, TranscriptionStage::Cancelled, 0.0, None, vec![]);
                         state.analytics.capture(
                             "transcription cancelled",
@@ -922,4 +970,42 @@ fn run_job(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(id: &str, model: &str) -> Job {
+        Job {
+            recording_id: id.into(),
+            model_id: Some(model.into()),
+            language: None,
+            kind: JobKind::Transcribe,
+        }
+    }
+
+    #[test]
+    fn a_job_queued_again_after_a_cancel_uses_its_own_model() {
+        let (w, rx) = Worker::new();
+        w.enqueue(job("a", "first")).unwrap();
+        w.enqueue(job("b", "other")).unwrap();
+        w.enqueue(job("a", "ignored: already queued")).unwrap();
+        assert!(w.cancel("a") && !w.is_queued("a") && !w.cancel("a"));
+        w.enqueue(job("a", "second")).unwrap();
+
+        let ran: Vec<(String, String)> = rx
+            .try_iter()
+            .filter_map(|_| w.next())
+            .map(|(j, _)| (j.recording_id, j.model_id.unwrap()))
+            .collect();
+        let want = [("b", "other"), ("a", "second")];
+        assert_eq!(ran, want.map(|(id, m)| (id.to_string(), m.to_string())));
+
+        // a job that was taken off the queue can be cancelled at once
+        w.enqueue(job("c", "m")).unwrap();
+        let (_, cancel) = w.next().unwrap();
+        assert!(w.is_active("c") && !w.is_queued("c"));
+        assert!(w.cancel("c") && cancel.load(Ordering::Relaxed));
+    }
 }

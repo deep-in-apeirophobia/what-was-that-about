@@ -156,16 +156,26 @@ runs:
       with:
         toolchain: "1.100.0"
 
+    # rust-cache's own key doesn't cover [profile] or rustflags. Hash only the release profile
+    # (without comments) and .cargo/config.toml, not all of Cargo.toml: with the whole file, a pull
+    # request that adds a workspace member or dependency found no cache at all and compiled
+    # everything again, whisper.cpp included.
+    - name: Hash the build settings
+      id: settings
+      shell: bash
+      run: |
+        hash=$({ awk '/^\[/ { on = /^\[profile\.release/ } on && !/^[[:space:]]*(#|$)/' Cargo.toml; cat .cargo/config.toml; } | git hash-object --stdin)
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
     # One cache per job and platform (the key includes the job id): the CLI and the app resolve
     # dependency features differently, so they compile different sets of dependencies.
     # Only complete builds outside pull requests save: a failed or cancelled build would save
     # a partial cache, and an exact key hit is never saved again, so every later build would
     # recompile what's missing. Pull requests restore main's cache. For the same reason the key
-    # hashes the root manifest and .cargo/config.toml: rust-cache's own key doesn't cover
-    # [profile] or rustflags, so changing them would keep restoring stale builds.
+    # covers the build settings: changing them would keep restoring stale builds.
     - uses: Swatinem/rust-cache@v2
       with:
-        key: native-${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
+        key: native-${{ steps.settings.outputs.hash }}
         save-if: ${{ github.event_name != 'pull_request' }}
 
     # Node first: pnpm v11 has no standalone binary for Intel macOS and runs on this Node.

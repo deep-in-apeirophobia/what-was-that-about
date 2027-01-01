@@ -35,8 +35,28 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The level of the quick second attempt in `make_patch`.
+const QUICK_LEVEL: i32 = 3;
+
 /// A delta that turns `old` into `new` (same format as `zstd --patch-from`).
+///
+/// No one level is best: between published builds, 19 makes patches a quarter to a third smaller
+/// than 3, but when little changed it can miss the long matches and make them 150 times larger.
+/// So both are tried (the quick one takes about a second) and the smaller patch wins.
 pub fn make_patch(old: &[u8], new: &[u8], level: i32) -> Result<Vec<u8>> {
+    let patch = patch_at(old, new, level)?;
+    if level <= QUICK_LEVEL {
+        return Ok(patch);
+    }
+    let quick = patch_at(old, new, QUICK_LEVEL)?;
+    Ok(if quick.len() < patch.len() {
+        quick
+    } else {
+        patch
+    })
+}
+
+fn patch_at(old: &[u8], new: &[u8], level: i32) -> Result<Vec<u8>> {
     let mut enc = zstd::stream::write::Encoder::with_ref_prefix(Vec::new(), level, old)?;
     enc.include_checksum(true)?;
     enc.long_distance_matching(true)?;

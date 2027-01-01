@@ -35,7 +35,7 @@ type Source = { url: string | null; kind: "original" | "fallback"; error: string
 
 /** Owns the single media element (<audio>, or <video> for a video) and keeps the player store
  *  in sync with it. */
-function useMediaElement(recording: Recording, video: boolean) {
+export function useMediaElement(recording: Recording, video: boolean) {
   const ref = useRef<HTMLMediaElement | null>(null);
   const [el, setEl] = useState<HTMLMediaElement | null>(null);
   const [source, setSource] = useState<Source>(() => ({
@@ -47,41 +47,47 @@ function useMediaElement(recording: Recording, video: boolean) {
   const resumeAt = useRef<number | null>(null);
   const sourceRef = useRef(source);
   sourceRef.current = source;
+  // Also visible at once to `tryFallback`, which may run before the next render.
+  const update = useCallback((next: Source) => {
+    sourceRef.current = next;
+    setSource(next);
+  }, []);
 
   const tryFallback = useCallback(async () => {
     if (sourceRef.current.kind === "fallback" || sourceRef.current.preparing) {
-      setSource((s) => ({ ...s, preparing: false, error: s.error ?? "This audio format can't be played in the app." }));
+      const { current } = sourceRef;
+      update({ ...current, preparing: false, error: current.error ?? "This audio format can't be played in the app." });
       return;
     }
     resumeAt.current = usePlayer.getState().time;
-    setSource((s) => ({ ...s, preparing: true }));
+    update({ ...sourceRef.current, preparing: true });
     try {
       const path = await api.preparePlaybackWav(recording.id);
       const url = await playableUrl(path);
-      setSource({ url, kind: "fallback", error: null, preparing: false });
+      update({ url, kind: "fallback", error: null, preparing: false });
     } catch (e) {
-      setSource({ url: null, kind: "fallback", error: errorMessage(e), preparing: false });
+      update({ url: null, kind: "fallback", error: errorMessage(e), preparing: false });
     }
-  }, [recording.id]);
+  }, [recording.id, update]);
 
   // New file (e.g. after in-browser decoding) → start over with the original source.
   useEffect(() => {
     let cancelled = false;
     if (!ASSET_NEEDS_BLOB) {
       const url = mediaUrl(recording.audioPath);
-      setSource({ url, kind: "original", error: null, preparing: false });
+      update({ url, kind: "original", error: null, preparing: false });
       if (!url) void tryFallback();
       return;
     }
-    setSource({ url: null, kind: "original", error: null, preparing: true });
+    update({ url: null, kind: "original", error: null, preparing: true });
     playableUrl(recording.audioPath).then(
       (url) => {
-        if (!cancelled) setSource({ url, kind: "original", error: null, preparing: false });
+        if (!cancelled) update({ url, kind: "original", error: null, preparing: false });
         else if (url.startsWith("blob:")) URL.revokeObjectURL(url);
       },
       () => {
         if (!cancelled) {
-          setSource((s) => ({ ...s, preparing: false }));
+          update({ ...sourceRef.current, preparing: false });
           void tryFallback();
         }
       },
@@ -89,7 +95,7 @@ function useMediaElement(recording: Recording, video: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [recording.audioPath, tryFallback]);
+  }, [recording.audioPath, tryFallback, update]);
 
   // Release blob URLs when the source changes or the player unmounts.
   useEffect(() => {

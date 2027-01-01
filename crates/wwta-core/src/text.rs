@@ -8,44 +8,47 @@ use crate::types::{Segment, Word};
 pub fn normalize_for_search(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        match c {
-            'ي' | 'ى' | 'ئ' => out.push('ی'),
-            'ك' => out.push('ک'),
-            'ة' => out.push('ه'),
-            'أ' | 'إ' | 'ٱ' | 'آ' => out.push('ا'),
-            'ؤ' => out.push('و'),
-            '\u{064B}'..='\u{065F}'
-            | '\u{0670}'
-            | '\u{0640}'
-            | '\u{200C}'
-            | '\u{200D}'
-            | '\u{200F}'
-            | '\u{200E}' => {}
-            '۰'..='۹' => out.push(char::from(b'0' + (c as u32 - '۰' as u32) as u8)),
-            '٠'..='٩' => out.push(char::from(b'0' + (c as u32 - '٠' as u32) as u8)),
-            _ => {
-                for l in c.to_lowercase() {
-                    out.push(l);
-                }
-            }
-        }
+        normalize_char(c, |n| out.push(n));
     }
     out
+}
+
+/// What one character becomes in `normalize_for_search`: nothing, one character or a few.
+fn normalize_char(c: char, mut push: impl FnMut(char)) {
+    match c {
+        ' '..='~' => push(c.to_ascii_lowercase()),
+        'ي' | 'ى' | 'ئ' => push('ی'),
+        'ك' => push('ک'),
+        'ة' => push('ه'),
+        'أ' | 'إ' | 'ٱ' | 'آ' => push('ا'),
+        'ؤ' => push('و'),
+        '\u{064B}'..='\u{065F}'
+        | '\u{0670}'
+        | '\u{0640}'
+        | '\u{200C}'
+        | '\u{200D}'
+        | '\u{200F}'
+        | '\u{200E}' => {}
+        '۰'..='۹' => push(char::from(b'0' + (c as u32 - '۰' as u32) as u8)),
+        '٠'..='٩' => push(char::from(b'0' + (c as u32 - '٠' as u32) as u8)),
+        // no upper and lower case in the Arabic block
+        '\u{0600}'..='\u{06FF}' => push(c),
+        _ => c.to_lowercase().for_each(push),
+    }
 }
 
 /// Normalize and return, for every char of the normalized string, the UTF-16 offset of the
 /// source char it came from (plus one trailing entry for the end). Used to map match
 /// positions back to highlight ranges in the original text.
 pub fn normalize_with_map(s: &str) -> (Vec<char>, Vec<u32>) {
-    let mut chars = Vec::new();
-    let mut map = Vec::new();
+    let mut chars = Vec::with_capacity(s.len());
+    let mut map = Vec::with_capacity(s.len() + 1);
     let mut u16_pos = 0u32;
     for c in s.chars() {
-        let n = normalize_for_search(c.encode_utf8(&mut [0u8; 4]));
-        for nc in n.chars() {
-            chars.push(nc);
+        normalize_char(c, |n| {
+            chars.push(n);
             map.push(u16_pos);
-        }
+        });
         u16_pos += c.len_utf16() as u32;
     }
     map.push(u16_pos);
@@ -388,16 +391,17 @@ fn ends_sentence(word: &str) -> bool {
 /// the largest pause between words. Segment ids are reassigned sequentially.
 pub fn split_segments(segments: Vec<Segment>, max_secs: f64) -> Vec<Segment> {
     let mut out: Vec<Segment> = Vec::new();
-    for seg in segments {
+    for mut seg in segments {
         if seg.words.len() < 2 {
             out.push(seg);
             continue;
         }
         // 1) punctuation
         let mut pieces: Vec<Vec<Word>> = vec![Vec::new()];
-        for w in &seg.words {
-            pieces.last_mut().unwrap().push(w.clone());
-            if ends_sentence(&w.text) {
+        for w in std::mem::take(&mut seg.words) {
+            let ends = ends_sentence(&w.text);
+            pieces.last_mut().unwrap().push(w);
+            if ends {
                 pieces.push(Vec::new());
             }
         }
@@ -414,7 +418,7 @@ pub fn split_segments(segments: Vec<Segment>, max_secs: f64) -> Vec<Segment> {
         // 2) long pieces: split at the biggest pause, recursively
         let mut final_pieces = Vec::new();
         let mut stack: Vec<Vec<Word>> = merged.into_iter().rev().collect();
-        while let Some(p) = stack.pop() {
+        while let Some(mut p) = stack.pop() {
             let dur = p.last().unwrap().end - p[0].start;
             if dur <= max_secs || p.len() < 4 {
                 final_pieces.push(p);
@@ -433,9 +437,9 @@ pub fn split_segments(segments: Vec<Segment>, max_secs: f64) -> Vec<Segment> {
                     best = k;
                 }
             }
-            let (a, b) = p.split_at(best);
-            stack.push(b.to_vec());
-            stack.push(a.to_vec());
+            let rest = p.split_off(best);
+            stack.push(rest);
+            stack.push(p);
         }
         let n_pieces = final_pieces.len();
         for (k, p) in final_pieces.into_iter().enumerate() {
