@@ -737,7 +737,9 @@ pub(crate) fn prepare_and_queue(app: &AppHandle, id: String, source: &'static st
         match outcome {
             Ok(Ok(worker::Prepared::Samples(_))) => {
                 track_import(&app2, &id, source, false);
-                if default_model_ready(&state).is_some() {
+                if state.worker.is_active(&id) {
+                    // the user already started a transcription, maybe with another model
+                } else if default_model_ready(&state).is_some() {
                     let _ = queue_transcription(&app2, &id, None, None);
                 } else {
                     let db = state.db.lock().unwrap();
@@ -900,6 +902,11 @@ pub fn rename_recording(
 pub fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
     let attachments = {
         let db = state.db.lock().unwrap();
+        if db.get_recording(&id).map_err(anyhow_err)?.is_none() {
+            // No such recording. Its folder name could still match another one's: Windows
+            // ignores upper and lower case.
+            return Ok(());
+        }
         let paths = db.recording_attachment_paths(&id).unwrap_or_default();
         db.delete_recording(&id).map_err(anyhow_err)?;
         paths
@@ -1076,6 +1083,10 @@ pub async fn prepare_playback_wav(app: AppHandle, id: String) -> CmdResult<Strin
     // instead of decoding the file a second time.
     let state = app.state::<AppState>();
     let pcm = state.paths.pcm_path(&id);
+    // Still coming in: its file may not be there yet, and the import decodes it anyway.
+    while crate::remote_import::is_downloading(&id) || IMPORTS.lock().unwrap().contains_key(&id) {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     if !pcm.is_file() {
         let (app2, id2) = (app.clone(), id.clone());
         let prepared = tokio::task::spawn_blocking(move || {

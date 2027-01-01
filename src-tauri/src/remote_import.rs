@@ -36,6 +36,10 @@ pub fn cancel_download(id: &str) {
     }
 }
 
+pub fn is_downloading(id: &str) -> bool {
+    DOWNLOADS.lock().unwrap().contains_key(id)
+}
+
 /// At startup, before `reset_interrupted`: recordings whose download the last run didn't
 /// finish (still `transcribing` or `queued`, and their source file, inside the recording's
 /// folder, missing) become `error` with a message, and their partial files are removed.
