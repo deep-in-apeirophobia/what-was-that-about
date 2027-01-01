@@ -990,8 +990,12 @@ impl Throttle {
 }
 
 pub fn http_client() -> Result<reqwest::Client> {
+    Ok(http_client_builder().build()?)
+}
+
+fn http_client_builder() -> reqwest::ClientBuilder {
     crate::ensure_crypto_provider();
-    Ok(reqwest::Client::builder()
+    reqwest::Client::builder()
         .user_agent(concat!("what-was-that-about/", env!("CARGO_PKG_VERSION")))
         .redirect(redirect_policy())
         // reqwest would send the previous URL along with a redirect, and links can carry tokens
@@ -999,7 +1003,6 @@ pub fn http_client() -> Result<reqwest::Client> {
         .referer(false)
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(60))
-        .build()?)
 }
 
 /// Follow up to 10 redirects, like reqwest's default, but never closer to this machine than
@@ -1555,12 +1558,13 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let to = format!("{base}/file.mp4");
-        let server = std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
             let answers = [
                 format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\n"),
                 "HTTP/1.1 200 OK\r\n".to_string(),
             ];
-            answers.map(|head| {
+            for head in answers {
                 let (mut s, _) = listener.accept().unwrap();
                 let mut request = Vec::new();
                 while !request.ends_with(b"\r\n\r\n") {
@@ -1569,12 +1573,15 @@ mod tests {
                     request.push(byte[0]);
                 }
                 write!(s, "{head}Content-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-                String::from_utf8(request).unwrap().to_lowercase()
-            })
+                tx.send(String::from_utf8(request).unwrap().to_lowercase())
+                    .unwrap();
+            }
         });
         let url = format!("{base}/pluginfile.php?token=s3cret");
-        http_client().unwrap().get(url).send().await.unwrap();
-        let [first, second] = server.join().unwrap();
+        let client = http_client_builder().no_proxy().build().unwrap();
+        client.get(url).send().await.unwrap();
+        let request = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (first, second) = (request(), request());
         assert!(first.contains("s3cret"));
         assert!(second.starts_with("get /file.mp4"));
         assert!(

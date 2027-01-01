@@ -240,6 +240,7 @@ const HALF_SPACE_GLYPH: u32 = 1029;
 /// PDF readers (PDFium, poppler, MuPDF and pdf.js were tried) turn a right-to-left line around
 /// one character at a time. A glyph that stands for several letters, like the lam-alef of
 /// "سلام", has to give them in visual order, or it comes out as "سالم", another word.
+/// A letter with a mark is no exception: as typed, PDFium copies "واقعاً" as "اعقاو".
 /// The shaper also draws the half-space as an invisible space; a glyph of its own keeps it a
 /// half-space in readers that ignore `ActualText`.
 fn copy_text(text: &str, glyphs: &mut [KrillaGlyph]) -> String {
