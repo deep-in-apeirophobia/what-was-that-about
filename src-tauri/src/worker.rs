@@ -321,6 +321,10 @@ pub fn prepare_audio(app: &AppHandle, id: &str, cancel: &AtomicBool) -> Result<P
         } else {
             rec.audio_path.clone()
         };
+    // Not "unsupported": a failed download must keep its own error, not ask for a browser decode.
+    if !Path::new(&input).exists() {
+        bail!("this recording's file is missing");
+    }
     let decoded = audio::decode_to_16k_mono(Path::new(&input), cancel, &mut |p| {
         progress(&app2, &id2, TranscriptionStage::Decoding, p, None, vec![]);
     });
