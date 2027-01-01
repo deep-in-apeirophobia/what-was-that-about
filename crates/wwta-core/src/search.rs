@@ -33,54 +33,59 @@ pub fn lexical(
     if terms.is_empty() {
         return Ok(vec![]);
     }
-    let mut sql = String::from(
-        "SELECT s.recording_id, r.title, s.idx, s.start, s.end, s.text, s.norm FROM segments s \
-         JOIN recordings r ON r.id = s.recording_id WHERE 1=1",
-    );
-    let mut args: Vec<String> = Vec::new();
+    let mut sql =
+        String::from("SELECT idx, start, end, text, norm FROM segments WHERE recording_id = ?1");
+    let mut args: Vec<String> = vec![String::new()];
     for t in &terms {
         args.push(like_escape(&normalize_for_search(t)));
-        sql.push_str(&format!(" AND s.norm LIKE ?{} ESCAPE '\\'", args.len()));
+        sql.push_str(&format!(" AND norm LIKE ?{} ESCAPE '\\'", args.len()));
     }
-    if let Some(id) = recording_id {
-        args.push(id.to_string());
-        sql.push_str(&format!(" AND s.recording_id = ?{}", args.len()));
-    }
-    sql.push_str(&format!(
-        " ORDER BY r.created_at DESC, s.idx LIMIT {}",
-        limit.max(1) * 4
-    ));
+    let most = limit.max(1) * 4;
+    sql.push_str(&format!(" ORDER BY idx LIMIT {most}"));
     let mut st = db.conn.prepare(&sql)?;
     let phrase = normalize_for_search(&terms.join(" "));
-    let rows = st.query_map(params_from_iter(args.iter()), |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
-            r.get::<_, f64>(3)?,
-            r.get::<_, f64>(4)?,
-            r.get::<_, String>(5)?,
-            r.get::<_, String>(6)?,
-        ))
-    })?;
+    let recordings: Vec<(String, String)> = db
+        .conn
+        .prepare(
+            "SELECT id, title FROM recordings WHERE ?1 IS NULL OR id = ?1 ORDER BY created_at DESC",
+        )?
+        .query_map([recording_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
     let mut hits = Vec::new();
-    for row in rows {
-        let (rid, title, idx, start, end, text, norm) = row?;
-        let exact = norm.contains(&phrase);
-        let whole_word = norm.split_whitespace().any(|w| w == phrase);
-        let score = 0.6 + if exact { 0.25 } else { 0.0 } + if whole_word { 0.15 } else { 0.0 };
-        hits.push(SearchHit {
-            recording_id: rid,
-            recording_title: title,
-            segment_id: idx as u32,
-            start,
-            end,
-            highlights: find_highlights(&text, &terms),
-            note_id: None,
-            text,
-            score,
-            kind: HitKind::Lexical,
-        });
+    // Newest recording first, and no further than needed: a word that is said often fills the
+    // list from the first few, without reading the whole library.
+    for (rid, title) in recordings {
+        args[0] = rid;
+        let rows = st.query_map(params_from_iter(args.iter()), |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, f64>(1)?,
+                r.get::<_, f64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?;
+        for row in rows.take(most - hits.len()) {
+            let (idx, start, end, text, norm) = row?;
+            let exact = norm.contains(&phrase);
+            let whole_word = norm.split_whitespace().any(|w| w == phrase);
+            let score = 0.6 + if exact { 0.25 } else { 0.0 } + if whole_word { 0.15 } else { 0.0 };
+            hits.push(SearchHit {
+                recording_id: args[0].clone(),
+                recording_title: title.clone(),
+                segment_id: idx as u32,
+                start,
+                end,
+                highlights: find_highlights(&text, &terms),
+                note_id: None,
+                text,
+                score,
+                kind: HitKind::Lexical,
+            });
+        }
+        if hits.len() >= most {
+            break;
+        }
     }
     hits.sort_by(|a, b| b.score.total_cmp(&a.score));
     hits.truncate(limit);
@@ -524,28 +529,31 @@ mod tests {
     use crate::db::Db;
     use crate::types::{now_iso, Analysis, Recording, RecordingStatus, Tag};
 
+    fn rec(id: &str, title: &str) -> Recording {
+        Recording {
+            id: id.into(),
+            title: title.into(),
+            source_path: String::new(),
+            audio_path: String::new(),
+            playback_wav_path: None,
+            duration_sec: None,
+            created_at: now_iso(),
+            updated_at: now_iso(),
+            status: RecordingStatus::New,
+            model_id: None,
+            language: None,
+            error: None,
+            segment_count: 0,
+            has_analysis: false,
+            tags: vec![],
+            blurb: None,
+        }
+    }
+
     fn setup() -> Db {
         let mut db = Db::open_in_memory().unwrap();
         for (id, title) in [("a", "جلسه اول"), ("b", "پادکست")] {
-            db.insert_recording(&Recording {
-                id: id.into(),
-                title: title.into(),
-                source_path: String::new(),
-                audio_path: String::new(),
-                playback_wav_path: None,
-                duration_sec: None,
-                created_at: now_iso(),
-                updated_at: now_iso(),
-                status: RecordingStatus::New,
-                model_id: None,
-                language: None,
-                error: None,
-                segment_count: 0,
-                has_analysis: false,
-                tags: vec![],
-                blurb: None,
-            })
-            .unwrap();
+            db.insert_recording(&rec(id, title)).unwrap();
         }
         let seg = |i: u32, t: &str| Segment {
             id: i,
@@ -610,6 +618,40 @@ mod tests {
         let only_b = lexical(&db, "هوش", Some("b"), 10).unwrap();
         assert_eq!(only_b.len(), 1);
         assert!(lexical(&db, "100%", None, 10).unwrap().is_empty());
+    }
+
+    /// Enough matches in the newest recording fill the list; otherwise older ones follow.
+    #[test]
+    fn lexical_takes_the_newest_recordings_first() {
+        let mut db = Db::open_in_memory().unwrap();
+        let segments: Vec<Segment> = (0..6)
+            .map(|id| Segment {
+                id,
+                start: id as f64,
+                end: id as f64 + 1.0,
+                text: "the same word".into(),
+                words: vec![],
+                original_text: None,
+                speaker: None,
+            })
+            .collect();
+        for (id, day) in [("old", 1), ("new", 3), ("mid", 2)] {
+            let mut r = rec(id, id);
+            r.created_at = format!("2026-12-0{day}T00:00:00Z");
+            db.insert_recording(&r).unwrap();
+            db.replace_segments(id, "m", None, &segments).unwrap();
+        }
+        let found = |limit| -> Vec<(String, u32)> {
+            let hits = lexical(&db, "same word", None, limit).unwrap();
+            hits.into_iter()
+                .map(|h| (h.recording_id, h.segment_id))
+                .collect()
+        };
+        assert_eq!(found(2), [("new".into(), 0), ("new".into(), 1)]);
+        let all = found(50);
+        assert_eq!(all.len(), 18);
+        let order: Vec<&str> = all.iter().step_by(6).map(|(id, _)| id.as_str()).collect();
+        assert_eq!(order, ["new", "mid", "old"]);
     }
 
     #[test]
