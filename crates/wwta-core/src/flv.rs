@@ -3,10 +3,11 @@
 //! nor web views can read them.
 
 use std::io::{Cursor, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{anyhow, bail, Context, Result};
 
-use crate::audio::{resample, TARGET_RATE};
+use crate::audio::{resample, Resampler, TARGET_RATE};
 
 /// FLV SoundFormat values (FLV spec, section E.4.2.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,28 +129,77 @@ pub fn audio_tags(bytes: &[u8]) -> Result<Vec<AudioTag>> {
     read_audio_tags(bytes)
 }
 
-pub fn decode_file(path: &std::path::Path) -> Result<Option<Vec<f32>>> {
+pub fn decode_file(path: &std::path::Path, cancel: &AtomicBool) -> Result<Option<Vec<f32>>> {
     let f = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    decode_tags_to_16k(read_audio_tags(std::io::BufReader::with_capacity(
-        1 << 20,
-        f,
-    ))?)
+    let tags = read_audio_tags(std::io::BufReader::with_capacity(1 << 20, f))?;
+    decode_tags_to_16k(tags, cancel)
 }
 
 /// Places decoded chunks on a 16 kHz timeline using their tag timestamps, so gaps inside a
 /// stream (muted mic, dropped packets) stay silent instead of shifting later speech.
+#[derive(Default)]
 struct Timeline {
     out: Vec<f32>,
+    run: Option<Run>,
+}
+
+/// Tags that follow each other without a gap. They share one resampler: a tag rarely fills a
+/// whole number of 16 kHz samples, and rounding each one up made long recordings drift (44.1 kHz
+/// AAC by 14 s in 3 hours).
+struct Run {
+    resampler: Resampler,
+    rate: u32,
+    /// Where it starts in `out`.
+    start: usize,
+    /// Samples received, at `rate`.
+    received: u64,
 }
 
 impl Timeline {
-    fn put(&mut self, time_ms: u32, pcm16k: &[f32]) {
+    /// Where a tag belongs, if that leaves a real gap after `end`. Small jitter is normal; only
+    /// more than 120 ms of missing audio counts.
+    fn after_gap(time_ms: u32, end: usize) -> Option<usize> {
         let at = (time_ms as u64 * TARGET_RATE as u64 / 1000) as usize;
-        // Small jitter is normal; only open a gap for > 120 ms of missing audio.
-        if at > self.out.len() + (TARGET_RATE as usize * 12 / 100) {
+        (at > end + (TARGET_RATE as usize * 12 / 100)).then_some(at)
+    }
+
+    /// Add a chunk that is already at 16 kHz.
+    fn put(&mut self, time_ms: u32, pcm16k: &[f32]) {
+        self.end_run();
+        if let Some(at) = Self::after_gap(time_ms, self.out.len()) {
             self.out.resize(at, 0.0);
         }
         self.out.extend_from_slice(pcm16k);
+    }
+
+    /// Add one tag's mono samples. Call `end_run` after the last one.
+    fn push(&mut self, time_ms: u32, samples: &[f32], rate: u32) {
+        if let Some(run) = &self.run {
+            let end =
+                run.start + (run.received * TARGET_RATE as u64).div_ceil(run.rate as u64) as usize;
+            if run.rate != rate || Self::after_gap(time_ms, end).is_some() {
+                self.end_run();
+            }
+        }
+        if self.run.is_none() {
+            if let Some(at) = Self::after_gap(time_ms, self.out.len()) {
+                self.out.resize(at, 0.0);
+            }
+        }
+        let run = self.run.get_or_insert_with(|| Run {
+            resampler: Resampler::new(rate, TARGET_RATE),
+            rate,
+            start: self.out.len(),
+            received: 0,
+        });
+        run.received += samples.len() as u64;
+        run.resampler.push(samples, &mut self.out);
+    }
+
+    fn end_run(&mut self) {
+        if let Some(mut run) = self.run.take() {
+            run.resampler.finish(&mut self.out);
+        }
     }
 }
 
@@ -173,16 +223,18 @@ fn downmix(interleaved: &[f32], channels: usize) -> Vec<f32> {
 
 /// Decode all audio in an FLV file to 16 kHz mono. Returns None if it has no audio track.
 pub fn decode_to_16k(bytes: &[u8]) -> Result<Option<Vec<f32>>> {
-    decode_tags_to_16k(audio_tags(bytes)?)
+    decode_tags_to_16k(audio_tags(bytes)?, &AtomicBool::new(false))
 }
 
-pub fn decode_tags_to_16k(tags: Vec<AudioTag>) -> Result<Option<Vec<f32>>> {
+pub fn decode_tags_to_16k(tags: Vec<AudioTag>, cancel: &AtomicBool) -> Result<Option<Vec<f32>>> {
+    // looked at for every tag; whatever was decoded by then is dropped at the end
+    let going = || !cancel.load(Ordering::Relaxed);
     let Some(first) = tags.iter().find(|t| !t.aac_config) else {
         return Ok(None);
     };
     let t0 = first.time_ms;
     let format = first.format;
-    let mut tl = Timeline { out: Vec::new() };
+    let mut tl = Timeline::default();
     let rel = |t: &AudioTag| t.time_ms.saturating_sub(t0);
 
     match format {
@@ -190,7 +242,11 @@ pub fn decode_tags_to_16k(tags: Vec<AudioTag>) -> Result<Option<Vec<f32>>> {
             // Flash always encodes Speex wideband at 16 kHz, mono.
             let mut dec = oxideav_speex::SpeexStreamDecoder::for_sample_rate(16_000)
                 .map_err(|e| anyhow!("speex decoder: {e:?}"))?;
-            for t in tags.iter().filter(|t| t.format == SoundFormat::Speex) {
+            for t in tags
+                .iter()
+                .filter(|t| t.format == SoundFormat::Speex)
+                .take_while(|_| going())
+            {
                 match dec.decode_packet_pcm_i16(&t.data) {
                     Ok(pcm) => {
                         let f: Vec<f32> = pcm.iter().map(|s| *s as f32 / 32768.0).collect();
@@ -218,6 +274,7 @@ pub fn decode_tags_to_16k(tags: Vec<AudioTag>) -> Result<Option<Vec<f32>>> {
                 // the decoder emits 16-bit-range floats
                 let pcm: Vec<f32> = nellymoser_rs::Decoder::new(Cursor::new(bytes), rate)
                     .skip(256)
+                    .take_while(|_| going())
                     .map(|s| s / 32768.0)
                     .collect();
                 tl.put(rel(run[0]), &to_16k(pcm, rate));
@@ -242,7 +299,11 @@ pub fn decode_tags_to_16k(tags: Vec<AudioTag>) -> Result<Option<Vec<f32>>> {
         }
         SoundFormat::PcmLe | SoundFormat::PcmPlatform => {
             let ch = if first.stereo { 2 } else { 1 };
-            for t in tags.iter().filter(|t| t.format == format) {
+            for t in tags
+                .iter()
+                .filter(|t| t.format == format)
+                .take_while(|_| going())
+            {
                 let samples: Vec<f32> = if t.sixteen_bit {
                     t.data
                         .as_chunks::<2>()
@@ -253,25 +314,29 @@ pub fn decode_tags_to_16k(tags: Vec<AudioTag>) -> Result<Option<Vec<f32>>> {
                 } else {
                     t.data.iter().map(|b| (*b as f32 - 128.0) / 128.0).collect()
                 };
-                tl.put(rel(t), &to_16k(downmix(&samples, ch), t.rate));
+                tl.push(rel(t), &downmix(&samples, ch), t.rate);
             }
         }
-        SoundFormat::Aac => decode_aac(&tags, t0, &mut tl)?,
+        SoundFormat::Aac => decode_aac(&tags, t0, &mut tl, cancel)?,
         SoundFormat::Mp3 | SoundFormat::Mp3_8k => {
             // MP3 tags carry whole frames; decode the concatenation as one MP3 stream.
             let mut mp3 = Vec::new();
             for t in tags.iter().filter(|t| t.format == format) {
                 mp3.extend_from_slice(&t.data);
             }
-            let pcm = crate::audio::decode_bytes_to_16k_mono(mp3, "mp3")?;
+            let pcm = crate::audio::decode_bytes_to_16k_mono(mp3, "mp3", cancel)?;
             tl.put(0, &pcm);
         }
         other => bail!("unsupported FLV audio codec {other:?}"),
     }
+    if !going() {
+        bail!("cancelled");
+    }
+    tl.end_run();
     Ok(Some(tl.out))
 }
 
-fn decode_aac(tags: &[AudioTag], t0: u32, tl: &mut Timeline) -> Result<()> {
+fn decode_aac(tags: &[AudioTag], t0: u32, tl: &mut Timeline, cancel: &AtomicBool) -> Result<()> {
     use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
     use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoderOptions};
     use symphonia::core::packet::Packet;
@@ -306,6 +371,7 @@ fn decode_aac(tags: &[AudioTag], t0: u32, tl: &mut Timeline) -> Result<()> {
     for t in tags
         .iter()
         .filter(|t| t.format == SoundFormat::Aac && !t.aac_config)
+        .take_while(|_| !cancel.load(Ordering::Relaxed))
     {
         let pkt = Packet::new(
             0,
@@ -319,7 +385,7 @@ fn decode_aac(tags: &[AudioTag], t0: u32, tl: &mut Timeline) -> Result<()> {
                 let r = audio.spec().rate();
                 buf.resize(audio.samples_interleaved(), 0.0);
                 audio.copy_to_slice_interleaved(&mut buf[..]);
-                tl.put(t.time_ms.saturating_sub(t0), &to_16k(downmix(&buf, ch), r));
+                tl.push(t.time_ms.saturating_sub(t0), &downmix(&buf, ch), r);
             }
             Err(e) => log::debug!("skipping bad AAC frame: {e}"),
         }
@@ -364,6 +430,44 @@ mod tests {
         let pcm16 = decode_to_16k(&bytes).unwrap().unwrap();
         assert!(pcm16.len() >= 16_000);
         assert!(pcm16[8_000].abs() < 1e-6);
+    }
+
+    /// A 440 Hz tone, cut into tags of 1024 samples as AAC frames are.
+    #[test]
+    fn short_tags_do_not_drift() {
+        let (rate, secs, tag) = (44_100usize, 60, 1024);
+        let tone = |i: usize, rate: usize| {
+            (i as f64 * 440.0 * std::f64::consts::TAU / rate as f64).sin() * 0.5
+        };
+        let pcm: Vec<u8> = (0..rate * secs)
+            .flat_map(|i| ((tone(i, rate) * 32768.0) as i16).to_le_bytes())
+            .collect();
+        let tags: Vec<(u8, u32, Vec<u8>)> = pcm
+            .chunks(tag * 2)
+            .enumerate()
+            .map(|(n, c)| {
+                let mut data = vec![0x3E]; // PCM LE, 44.1 kHz, 16-bit, mono
+                data.extend_from_slice(c);
+                (8, (n * tag * 1000 / rate) as u32, data)
+            })
+            .collect();
+        let out = decode_to_16k(&flv_with_tags(&tags)).unwrap().unwrap();
+        assert_eq!(out.len(), 16_000 * secs);
+        // still in phase at the end, and smooth where tags meet
+        for (i, got) in out.iter().enumerate().take(out.len() - 1000).skip(1000) {
+            let want = tone(i, 16_000) as f32;
+            assert!((got - want).abs() < 0.01, "{i}: {got} {want}");
+        }
+        let cancel = AtomicBool::new(true);
+        let tags_read = audio_tags(&flv_with_tags(&tags)).unwrap();
+        let stopped = decode_tags_to_16k(tags_read, &cancel).unwrap_err();
+        assert_eq!(stopped.to_string(), "cancelled");
+        // a real gap still becomes silence, and later tags keep their time
+        let mut gap = tags[..50].to_vec();
+        gap.push((8, 5000, tags[0].2.clone()));
+        let out = decode_to_16k(&flv_with_tags(&gap)).unwrap().unwrap();
+        assert_eq!(out.len(), 80_000 + 372);
+        assert!(out[40_000..79_000].iter().all(|v| *v == 0.0));
     }
 
     #[test]

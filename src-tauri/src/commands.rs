@@ -1,8 +1,9 @@
 //! Tauri commands. Names and argument shapes mirror `src/lib/api.ts`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use wwta_core::types::*;
@@ -708,18 +709,31 @@ fn track_import(app: &AppHandle, id: &str, source: &str, decoded_in_webview: boo
     );
 }
 
+/// Imports being decoded now, by recording id: their cancel flags.
+static IMPORTS: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(Default::default);
+
 pub(crate) fn prepare_and_queue(app: &AppHandle, id: String, source: &'static str) {
     let app2 = app.clone();
+    let cancel = Arc::new(AtomicBool::new(false));
+    IMPORTS.lock().unwrap().insert(id.clone(), cancel.clone());
     tauri::async_runtime::spawn(async move {
         let app3 = app2.clone();
         let id2 = id.clone();
+        let stop = cancel.clone();
         let outcome = tauri::async_runtime::spawn_blocking(move || {
             let state = app3.state::<AppState>();
             let _permit = state.decode_slots.acquire();
-            worker::prepare_audio(&app3, &id2, &AtomicBool::new(false))
+            worker::prepare_audio(&app3, &id2, &stop)
         })
         .await;
         let state = app2.state::<AppState>();
+        IMPORTS.lock().unwrap().remove(&id);
+        if cancel.load(Ordering::Relaxed) {
+            // Deleted while it was decoded: that's no failed import, and the folder may have
+            // been made again by the last step.
+            state.paths.remove_recording_dir(&id);
+            return;
+        }
         match outcome {
             Ok(Ok(worker::Prepared::Samples(_))) => {
                 track_import(&app2, &id, source, false);
@@ -829,6 +843,10 @@ pub fn submit_decoded_audio(
     let rate: u32 = header("x-sample-rate")
         .and_then(|r| r.parse().ok())
         .ok_or("missing x-sample-rate")?;
+    // a recording deleted meanwhile must not get a folder again
+    let state = app.state::<AppState>();
+    let known = state.db.lock().unwrap().recording(&id);
+    known.map_err(anyhow_err)?;
     let samples: Vec<f32> = bytes
         .as_chunks::<4>()
         .0
@@ -844,7 +862,6 @@ pub fn submit_decoded_audio(
         return Err("decoded audio is empty".into());
     }
     worker::store_pcm(&app, &id, &samples).map_err(anyhow_err)?;
-    let state = app.state::<AppState>();
     let pcm = state.paths.pcm_path(&id).to_string_lossy().into_owned();
     {
         let db = state.db.lock().unwrap();
@@ -881,22 +898,24 @@ pub fn rename_recording(
 
 #[tauri::command]
 pub fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    state.worker.cancel(&id);
-    crate::remote_import::cancel_download(&id);
-    if let Some(scan) = state.slide_jobs.lock().unwrap().get(&id) {
-        scan.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
     let attachments = {
         let db = state.db.lock().unwrap();
         let paths = db.recording_attachment_paths(&id).unwrap_or_default();
         db.delete_recording(&id).map_err(anyhow_err)?;
         paths
     };
-    crate::attachments::remove_files(&attachments);
-    let dir = state.paths.recording_dir(&id);
-    if dir.starts_with(&state.paths.library) && dir.exists() {
-        let _ = std::fs::remove_dir_all(dir);
+    // Only now: what these stop removes the recording's folder, which has to stay if the
+    // recording couldn't be deleted.
+    state.worker.cancel(&id);
+    crate::remote_import::cancel_download(&id);
+    if let Some(import) = IMPORTS.lock().unwrap().get(&id) {
+        import.store(true, Ordering::Relaxed);
     }
+    if let Some(scan) = state.slide_jobs.lock().unwrap().get(&id) {
+        scan.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    crate::attachments::remove_files(&attachments);
+    state.paths.remove_recording_dir(&id);
     let _ = app.emit(events::RECORDING_DELETED, id);
     state
         .analytics
@@ -950,7 +969,7 @@ pub fn transcribe(
 
 #[tauri::command]
 pub fn cancel_transcription(app: AppHandle, state: State<'_, AppState>, id: String) {
-    let was_queued = state.worker.queue.lock().unwrap().contains(&id);
+    let was_queued = state.worker.is_queued(&id);
     if state.worker.cancel(&id) && was_queued {
         let db = state.db.lock().unwrap();
         let ready = db
@@ -1793,7 +1812,7 @@ pub fn detect_speakers(app: AppHandle, id: String) -> CmdResult<()> {
 
 #[tauri::command]
 pub fn cancel_speakers(app: AppHandle, state: State<'_, AppState>, id: String) {
-    let was_queued = state.worker.queue.lock().unwrap().contains(&id);
+    let was_queued = state.worker.is_queued(&id);
     if state.worker.cancel(&id) && was_queued {
         worker::speaker_progress(&app, &id, SpeakerStage::Cancelled, 0.0, None);
     }

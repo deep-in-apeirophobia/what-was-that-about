@@ -396,7 +396,9 @@ flowchart TD
   `--unsigned` exists only for local experiments; apps refuse unsigned manifests.
 
 Compression uses zstd level 19 by default (`--level`), with long-distance matching and a window
-large enough to reference a whole executable (`codec::window_log`).
+large enough to reference a whole executable (`codec::window_log`). Executable deltas are also made
+at level 3, and the smaller one is published: level 19 wins when much changed, but can miss long
+matches when little did.
 
 ### One-time setup
 
