@@ -29,6 +29,7 @@ const MAX_SHORT: usize = 80;
 
 /// Something to do that the analysis found in a recording.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ActionItem {
     /// The task as a short imperative.

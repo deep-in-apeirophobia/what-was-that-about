@@ -19,6 +19,7 @@ A desktop app for Windows, Linux and macOS that turns recordings into text you c
 | [Using a local agent](Using-a-local-agent.md) | Running the AI features through Claude Code, Codex, Gemini CLI or Antigravity |
 | [Slides](Slides.md) | Getting the slides out of a video |
 | [Exporting](Exporting.md) | PDF, Word, Markdown, subtitles and data formats |
+| [Connecting agents](Connecting-agents.md) | Let Claude Code, Codex, Cursor and other agents use your library |
 | [Settings](Settings.md) | Every setting and its default |
 | [Keyboard shortcuts](Keyboard-shortcuts.md) | All of them on one page |
 | [Privacy](Privacy.md) | What leaves your computer, and when |
@@ -62,6 +63,7 @@ For people who change the code. These pages go through the same parts in full, w
 | [Sign-in window](Sign-in-window-reference.md) | The browser window for sites with a login: its two web views, how results reach the app, the threat model, cookies |
 | [Moodle](Moodle-reference.md) | Sign-in, the web service calls, finding recordings, BigBlueButton, web sessions |
 | [AI and agent](AI-and-agent-reference.md) | The agent loop, its tools, context limits, attachments |
+| [MCP server](MCP-reference.md) | The tools agents get, both transports, the security checks |
 | [Local agents](Local-agents-reference.md) | ACP client, the tool bridge and relay, permission policy, Windows spawning, the fake agent |
 | [Docs sandbox](Docs-sandbox-reference.md) | The frame, its security policy and the `window.WWTA` bridge |
 | [Slides and exports](Slides-and-exports-reference.md) | The slide algorithm step by step, and each export format |

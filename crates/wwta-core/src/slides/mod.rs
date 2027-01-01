@@ -43,6 +43,7 @@ impl Crop {
 
 /// One time a slide was on screen (seconds on the recording's timeline).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct Appearance {
     pub start: f64,
     pub end: f64,
@@ -50,6 +51,7 @@ pub struct Appearance {
 
 /// A distinct slide: one image, shown one or more times.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Slide {
     pub id: String,

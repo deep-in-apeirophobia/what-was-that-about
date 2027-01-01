@@ -3,9 +3,11 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   api,
   onFixProgress,
+  onMcpStatus,
   onLlmStream,
   onModelProgress,
   onModelReplaced,
+  onRecordingChanged,
   onRecordingDeleted,
   onRecordingUpdated,
   onSpeakerProgress,
@@ -19,6 +21,7 @@ import { useApp } from "../store/app";
 import { useChats } from "../store/chat";
 import { useHardware } from "../store/hardware";
 import { useLibrary } from "../store/library";
+import { useMcp } from "../store/mcp";
 import { useModels } from "../store/models";
 import { useRecording } from "../store/recording";
 import { invalidateSegmentTimes } from "../store/segmentTimes";
@@ -93,6 +96,11 @@ export function useBackendEvents(): void {
     onUpdateStatus((s) => useUpdates.getState().apply(s)),
     onSlidesProgress((p) => useSlides.getState().applyProgress(p)),
     onTasksChanged(() => void useTasks.getState().load()),
+    onMcpStatus((s) => useMcp.getState().apply(s)),
+    // an agent changed notes, the transcript, speakers or docs of this recording
+    onRecordingChanged((id) => {
+      if (useRecording.getState().id === id) void useRecording.getState().reload();
+    }),
   ]);
 }
 
@@ -106,6 +114,7 @@ export function useInitialLoad(): void {
     void useLibrary.getState().refresh();
     void useTasks.getState().load();
     void useUpdates.getState().load();
+    void useMcp.getState().load();
     // The UI is up, so a just-installed update works (it is rolled back otherwise).
     void api.markUpdateHealthy();
   }, []);

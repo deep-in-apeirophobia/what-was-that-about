@@ -86,12 +86,9 @@ pub fn save_settings(
     state: State<'_, AppState>,
     settings: Settings,
 ) -> CmdResult<Settings> {
-    let old = {
-        // held while writing the file, so concurrent changes can't interleave
-        let mut current = state.settings.write().unwrap();
-        store_settings(&state.paths.settings, &settings).map_err(anyhow_err)?;
-        std::mem::replace(&mut *current, settings.clone())
-    };
+    let (old, settings) = state
+        .update_settings(|s| crate::mcp::before_save(s, settings))
+        .map_err(anyhow_err)?;
     // A new default model takes effect for the next transcription (queued ones included) and
     // voice message; free the old model's memory now if the engine is idle.
     if old.default_model_id != settings.default_model_id
@@ -112,8 +109,9 @@ pub fn save_settings(
     crate::telemetry::set_crash_reports(settings.crash_reports_enabled);
     // With automatic updates off, nothing downloads until the user checks.
     if settings.auto_update && (old.update_channel != settings.update_channel || !old.auto_update) {
-        crate::updater::check_soon(app);
+        crate::updater::check_soon(app.clone());
     }
+    crate::mcp::settings_changed(&app, &old, &settings);
     let (o, n) = (
         serde_json::to_value(&old).unwrap_or_default(),
         serde_json::to_value(&settings).unwrap_or_default(),
@@ -144,6 +142,7 @@ pub fn save_settings(
                 "auto_add_tasks": settings.auto_add_tasks,
                 "theme": settings.theme,
                 "openrouter_key_set": !settings.openrouter_api_key.trim().is_empty(),
+                "mcp_enabled": settings.mcp.enabled,
                 "ai_provider": crate::ai::provider_id(&settings),
                 "agent_preset": crate::ai::preset_id(&settings.agent.preset),
             }),
@@ -285,7 +284,7 @@ pub async fn send_hardware_profile(app: AppHandle) -> CmdResult<()> {
 
 // ------------------------------------------------------------------ models
 
-fn model_infos(state: &AppState) -> Vec<ModelInfo> {
+pub(crate) fn model_infos(state: &AppState) -> Vec<ModelInfo> {
     let overrides = state.model_status.lock().unwrap().clone();
     models::all_models()
         .iter()
@@ -627,10 +626,13 @@ pub async fn import_files(app: AppHandle, paths: Vec<String>) -> CmdResult<Vec<R
                 .unwrap_or_else(|| "bin".into());
             let dst = dir.join(format!("source.{ext}"));
             let (s, d) = (src.clone(), dst.clone());
-            tokio::task::spawn_blocking(move || std::fs::copy(&s, &d))
+            let copied = tokio::task::spawn_blocking(move || std::fs::copy(&s, &d))
                 .await
-                .map_err(err)?
-                .map_err(|e| format!("copying {p}: {e}"))?;
+                .map_err(err)?;
+            if let Err(e) = copied {
+                state.paths.remove_recording_dir(&id);
+                return Err(format!("copying {p}: {e}"));
+            }
             dst
         } else {
             src.clone()
@@ -666,11 +668,10 @@ pub async fn import_files(app: AppHandle, paths: Vec<String>) -> CmdResult<Vec<R
             .map_err(anyhow_err)?;
         allow_asset(&app, &rec.audio_path);
         allow_asset(&app, &rec.source_path);
-        created.push(rec);
-    }
-    // Decode in the background (waveform + duration), then queue transcription.
-    for rec in &created {
+        // Decode in the background (waveform + duration), then queue transcription. Right away:
+        // a later file that fails ends this, and the ones before it are in the library.
         prepare_and_queue(&app, rec.id.clone(), "file");
+        created.push(rec);
     }
     Ok(created)
 }
@@ -756,6 +757,8 @@ pub(crate) fn prepare_and_queue(app: &AppHandle, id: String, source: &'static st
                     let db = state.db.lock().unwrap();
                     let _ = db.set_status(&id, RecordingStatus::New, None);
                     events::recording_updated(&app2, &db, &id);
+                    drop(db);
+                    crate::mcp::import_not_queued(&app2, &id);
                 }
             }
             Ok(Ok(worker::Prepared::NeedsDecode)) => {
@@ -887,6 +890,10 @@ pub fn submit_decoded_audio(
     track_import(&app, &id, source.unwrap_or("file"), true);
     if default_model_ready(&state).is_some() {
         queue_transcription(&app, &id, None, None).map_err(anyhow_err)?;
+    } else {
+        // the status changed after `store_pcm` sent the recording
+        events::recording_updated(&app, &state.db.lock().unwrap(), &id);
+        crate::mcp::import_not_queued(&app, &id);
     }
     let rec = state.db.lock().unwrap().recording(&id);
     rec.map_err(anyhow_err)
@@ -1122,7 +1129,7 @@ pub async fn prepare_playback_wav(app: AppHandle, id: String) -> CmdResult<Strin
 }
 
 /// One recording's data for an export.
-struct ExportData {
+pub(crate) struct ExportData {
     rec: Recording,
     segs: Vec<Segment>,
     analysis: Option<Analysis>,
@@ -1132,7 +1139,7 @@ struct ExportData {
 }
 
 impl ExportData {
-    fn load(state: &AppState, id: &str) -> CmdResult<Self> {
+    pub(crate) fn load(state: &AppState, id: &str) -> CmdResult<Self> {
         let db = state.db.lock().unwrap();
         Ok(Self {
             rec: db.recording(id).map_err(anyhow_err)?,
@@ -1145,7 +1152,7 @@ impl ExportData {
     }
 
     /// The export source, with only the first `limit` segments.
-    fn source(&self, limit: usize) -> export::Source<'_> {
+    pub(crate) fn source(&self, limit: usize) -> export::Source<'_> {
         export::Source {
             title: &self.rec.title,
             duration_sec: self.rec.duration_sec,

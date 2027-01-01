@@ -98,6 +98,10 @@ The list belongs to the current page. A new page load clears it.
 4. `remote_import::import_url` downloads in the background, then decodes and queues, like a pasted link. The download keeps the cookie only on its own host; `reqwest` drops it on a redirect to another host.
 5. `events::recording_updated` tells the main window about the new recording.
 
+Agents connected over [MCP](MCP-reference.md) can't open the sign-in window or import through
+it: browsing and signing in are the user's to do. They can import a link that needs no sign-in
+with `import_url`.
+
 ## Threat model
 
 The site may be hostile: a compromised portal, a malicious link a student followed, an ad in a frame. Its goals would be to read the library, change or delete it, run app commands, read files, or start downloads in the user's name.

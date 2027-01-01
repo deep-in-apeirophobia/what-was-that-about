@@ -14,6 +14,7 @@ flowchart LR
     app -->|"asks for updates"| gh["GitHub"]
     app -->|"anonymous counts"| ph["PostHog"]
     app -->|"crash reports"| se["Sentry"]
+    text -->|"only if you connect one,<br/>when it asks"| ag["Your AI agent"]
 ```
 
 | Service | When | What it gets | Turn it off |
@@ -28,6 +29,7 @@ flowchart LR
 | The server in a link you import (Adobe Connect, BigBlueButton or any other) | You import a recording by link | Requests for the recording's files, with the session in the link (Connect's `?session=`) or the cookies of a sign-in, if any | Download the recording yourself and import the file |
 | Sites you open in the sign-in window | You browse there, or import a recording found there | What any browser sends. For an import, the download request carries that site's cookies from the sign-in window | Don't use the sign-in window |
 | Your Moodle site | You connect it, open a course or import from it | Your username and password once, then the sign-in token Moodle gave the app | Remove the site in **Moodle course…** |
+| An agent you connect | It calls one of the app's tools | Whatever the tool returns: transcripts, summaries, notes, tasks, chats, docs | **Settings → Let agents on this computer connect** (off by default) |
 
 Builds you compile yourself send nothing to PostHog or Sentry unless you add keys at build time. They don't update themselves either.
 
@@ -58,11 +60,17 @@ Other things to know:
 - OpenRouter gets nothing in this mode, except your search words and transcript text for [semantic search](Search-and-topics.md#search-by-meaning) if you turned that on, since local agents can't make embeddings.
 - The app shows no prompt before it first sends something to the agent. Choosing **Local agent** and an agent is the consent, as adding an OpenRouter key is.
 
+## Agents you connect
+
+With **Settings → Connect your agents (MCP)** turned on, AI agents on this computer, such as Claude Code or Codex, can read your library through the app. The app's server only accepts connections from this computer and asks HTTP clients for an access token. It contacts other services only when an agent uses a tool that needs them, described below.
+
+What an agent reads is then sent by the agent to the company that runs its AI model, under that company's terms. That can include whole transcripts. The app doesn't control this, so connect only agents you trust with your recordings. **Agents may change things** and **Agents may use the AI features** limit what they can do. If you allow the AI features, an agent's requests use your AI provider and send transcript text to OpenRouter or your local agent as described above. While the app is open, any connected agent can have it list the courses and recordings of a Moodle site you connected, which contacts that site with your sign-in, as the **Moodle course…** dialog does. With **Agents may change things** on, an agent can also have the app import a recording from a link or from a Moodle site you connected, and the app then contacts that server as it does when you import yourself. An agent can't connect a new Moodle site or use the sign-in window. [Connecting agents](Connecting-agents.md) has the details.
+
 ## What the statistics contain
 
 Included: a random install id, the app version, your operating system, CPU, memory and graphics card, which models and languages you use, file formats, recording lengths in seconds, speeds, AI response times and costs, and counts of things like searches, notes and exports.
 
-Never included: audio, transcripts, notes, tasks, chats, attachments, generated docs, titles, file names, search text or API keys. With a local agent, the statistics name the agent preset (such as `claude`) and the model id you chose, never the agent's output, its error log or the path it was found at.
+Never included: audio, transcripts, notes, tasks, chats, attachments, generated docs, titles, file names, search text or API keys. When agents use the app, the statistics count which tools they call and which agent it was, never what they asked or got back. With a local agent, the statistics name the agent preset (such as `claude`) and the model id you chose, never the agent's output, its error log or the path it was found at.
 
 Events wait in a file while you are offline. Turning statistics off deletes that file. The [telemetry reference](Telemetry-reference.md) lists every event.
 
@@ -78,4 +86,4 @@ Everything is in one folder:
 
 The sign-in window keeps its cookies apart, in `browser-profile` (on Windows in `%LOCALAPPDATA%\com.whatwasthatabout.desktop`). **Clear sign-ins** deletes them.
 
-It isn't encrypted. The OpenRouter key and any environment variables you give a local agent (which may include its API keys) are in `settings.json`, and Moodle sign-in tokens are in `moodle-sites.json`, all as plain text. On Linux and macOS only your user account can read those files. Your Moodle password is not stored. To back up your library, close the app and copy the folder. [How storage works](How-storage-works.md) describes what's inside.
+It isn't encrypted. The OpenRouter key, the agents' access token and any environment variables you give a local agent (which may include its API keys) are in `settings.json`, and Moodle sign-in tokens are in `moodle-sites.json`, all as plain text. On Linux and macOS only your user account can read those files. Your Moodle password is not stored. To back up your library, close the app and copy the folder. [How storage works](How-storage-works.md) describes what's inside.

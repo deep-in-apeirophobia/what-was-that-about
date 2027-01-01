@@ -65,6 +65,11 @@ sequenceDiagram
 A site whose token stops working (`invalidtoken`, `accessexception`) gets `needsSignIn` in the
 sites file, and the dialog offers **Sign in again**.
 
+Agents connected over [MCP](MCP-reference.md) reach the last four through `list_moodle_sites`,
+`list_moodle_courses`, `list_moodle_recordings` and `import_moodle_recordings` (the app must be
+running). Their results leave out tokens, the username and the user's full name. Adding a site
+stays in the app, since it takes the user's password.
+
 ## The site address
 
 `normalize_address` turns what the user typed into the site's root:

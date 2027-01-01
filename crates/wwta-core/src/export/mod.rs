@@ -63,6 +63,7 @@ impl Format {
 /// What goes into an export. Formats ignore options that don't apply to them: subtitles always
 /// carry timings, and plain text, subtitles and CSV hold only the transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct ExportOptions {
     pub timestamps: bool,

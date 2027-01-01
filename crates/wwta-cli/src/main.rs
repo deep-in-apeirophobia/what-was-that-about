@@ -8,6 +8,8 @@
 //! wwta install <model-id> --models-dir <dir> [--f16]
 //! wwta speakers <audio> --speaker-model <onnx> (--segments <json> | --model <id> --model-file <path>)
 //!      [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]
+//! wwta mcp [--data-dir <dir>]  MCP server on stdin/stdout for agents: forwards to the running
+//!      app, or serves its library read-only while it is closed (logs on stderr)
 //! wwta agent detect          which local agents (ACP) are installed
 //! wwta agent probe (--preset <id> [--npx] | --command <program> [--arg <a>]…)
 //!      [--model <id>] [--effort low|medium|high] [--prompt <text>] [--tool-roundtrip]
@@ -52,6 +54,7 @@ fn usage() -> ! {
          wwta install <model-id> --models-dir <dir> [--f16]\n  \
          wwta speakers <audio> --speaker-model <onnx> (--segments <json> | --model <id> --model-file <path>) \
          [--speakers N] [--thresholds 0.5,0.6] [--segments-out <json>]\n  \
+         wwta mcp [--data-dir <dir>]   MCP server on stdin/stdout (default: the app's data directory)\n  \
          wwta agent detect\n  \
          wwta agent probe (--preset <id> [--npx] | --command <program> [--arg <a>]...) \
          [--model <id>] [--effort low|medium|high] [--prompt <text>] [--tool-roundtrip]\n  \
@@ -62,8 +65,14 @@ fn usage() -> ! {
 
 #[tokio::main(flavor = "multi_thread")]
 async fn main() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // stdout is the protocol in `mcp`; env_logger writes to stderr, and the server's own
+    // lines (forwarding to the app or not) help when a client shows its server log
+    let default_log = match args.first().map(String::as_str) {
+        Some("mcp") => "warn,wwta_mcp=info",
+        _ => "warn",
+    };
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default_log)).init();
     match args.first().map(String::as_str) {
         Some("info") => info(),
         Some("bench") => bench(),
@@ -138,6 +147,13 @@ async fn main() -> Result<()> {
         Some("transcribe") => transcribe(&args).await,
         #[cfg(feature = "asr")]
         Some("speakers") => speakers(&args),
+        Some("mcp") => {
+            let data_dir = match args.iter().position(|a| a == "--data-dir") {
+                Some(i) => PathBuf::from(args.get(i + 1).unwrap_or_else(|| usage())),
+                None => wwta_mcp::discovery::default_data_dir(),
+            };
+            wwta_mcp::stdio::run(data_dir).await
+        }
         _ => usage(),
     }
 }

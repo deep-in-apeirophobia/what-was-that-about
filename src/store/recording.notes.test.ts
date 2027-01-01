@@ -218,3 +218,113 @@ describe("undoing a delete", () => {
     expect(useRecording.getState().detail?.notes.map((n) => n.id)).toEqual(["n9"]);
   });
 });
+
+describe("reload", () => {
+  it("drops speakers that are gone from the filter", async () => {
+    const speakers = [{ id: 0 }, { id: 2 }];
+    mocked.getRecording.mockResolvedValue({ notes: [], segments: [], docs: [], threads: [], analysis: null, speakers });
+    // an agent merged speaker 1 into 0
+    useRecording.setState({ speakerFilter: { ids: [1, 2] } as never });
+    await useRecording.getState().reload();
+    expect(useRecording.getState().speakerFilter?.ids).toEqual([2]);
+    useRecording.setState({ speakerFilter: { ids: [1] } as never });
+    await useRecording.getState().reload();
+    expect(useRecording.getState().speakerFilter).toBeNull();
+  });
+
+  const detail = (notes: Note[]) => ({ recording: { status: "ready" }, notes, segments: [], docs: [], threads: [], analysis: null, speakers: [] });
+
+  it("loads the waveform when an agent's change supersedes the opening load", async () => {
+    useRecording.setState({ id: null, detail: null, waveform: null, waveformError: null });
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    mocked.getRecording.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    mocked.getWaveform.mockResolvedValue({ peaks: [], durationSec: 1 });
+    const opening = useRecording.getState().open("r1");
+    const change = useRecording.getState().reload();
+    first.resolve(detail([]));
+    await opening;
+    second.resolve(detail([]));
+    await change;
+    await vi.waitFor(() => expect(useRecording.getState().waveform).not.toBeNull());
+  });
+
+  it("doesn't bring back a note deleted while it was reading", async () => {
+    const read = deferred<unknown>();
+    const agents = { ...base, id: "n2", body: "from the agent" };
+    mocked.getRecording.mockReturnValueOnce(read.promise).mockResolvedValue(detail([agents]));
+    const reloading = useRecording.getState().reload();
+    mocked.deleteNote.mockResolvedValue(undefined);
+    await useRecording.getState().deleteNote("n1");
+    read.resolve(detail([base, agents]));
+    await reloading;
+    expect(notes().map((n) => n.id)).not.toContain("n1");
+    // and reads again for what the agent changed
+    await vi.waitFor(() => expect(notes().map((n) => n.id)).toEqual(["n2"]));
+  });
+
+  it("waits for a write in flight before taking the notes", async () => {
+    const write = deferred<void>();
+    mocked.deleteNote.mockReturnValue(write.promise);
+    const deleting = useRecording.getState().deleteNote("n1");
+    mocked.getRecording.mockResolvedValueOnce(detail([base])).mockResolvedValue(detail([]));
+    await useRecording.getState().reload();
+    expect(notes()).toEqual([]);
+    expect(mocked.getRecording).toHaveBeenCalledTimes(1);
+    write.resolve();
+    await deleting;
+    await vi.waitFor(() => expect(mocked.getRecording).toHaveBeenCalledTimes(2));
+    expect(notes()).toEqual([]);
+  });
+
+  describe("when an agent deletes the note being edited", () => {
+    beforeEach(async () => {
+      useRecording.getState().editNote({ id: "n1", where: "panel" });
+      mocked.getRecording.mockResolvedValue(detail([]));
+      await useRecording.getState().reload();
+      await useRecording.getState().reload();
+    });
+
+    it("keeps the editor open and says so once", () => {
+      expect(notes().map((n) => n.id)).toEqual(["n1"]);
+      expect(useRecording.getState().noteEditor).toMatchObject({ id: "n1", deleted: true });
+      expect(toastTitles()).toEqual(["The note you're editing was deleted"]);
+    });
+
+    it("saves the text as a new note", async () => {
+      mocked.addNote.mockResolvedValue({ ...base, id: "n5", body: "mine" });
+      await useRecording.getState().saveEdit("n1", { start: 10, end: 12, body: "mine", color: null });
+      expect(mocked.updateNote).not.toHaveBeenCalled();
+      expect(mocked.addNote).toHaveBeenCalledWith("r1", 10, 12, "mine", null);
+      expect(notes().map((n) => n.id)).toEqual(["n5"]);
+    });
+
+    it("keeps the text when that fails", async () => {
+      mocked.addNote.mockRejectedValue(new Error("disk full"));
+      await useRecording.getState().saveEdit("n1", { start: 10, end: 12, body: "mine", color: null });
+      expect(notes()).toEqual([]);
+      expect(useRecording.getState().noteDraft).toMatchObject({ body: "mine" });
+    });
+
+    it("keeps the text in the transcript when it was edited there", async () => {
+      const { detail: d, noteEditor } = useRecording.getState();
+      const segments = [
+        { id: 3, start: 0, end: 10 },
+        { id: 4, start: 10, end: 12 },
+        { id: 5, start: 12, end: 20 },
+      ] as unknown as RecordingDetail["segments"];
+      useRecording.setState({
+        detail: { ...d!, notes: d!.notes.map((n) => ({ ...n, start: 10, end: 12 })), segments },
+        noteEditor: { ...noteEditor!, where: "transcript" },
+      });
+      mocked.addNote.mockRejectedValue(new Error("disk full"));
+      await useRecording.getState().saveEdit("n1", { start: 10, end: 12, body: "mine", color: null });
+      expect(useRecording.getState().noteDraft).toMatchObject({ body: "mine", anchorSegmentId: 4 });
+    });
+
+    it("lets the note go when the edit is cancelled", () => {
+      useRecording.getState().editNote(null);
+      expect(notes()).toEqual([]);
+    });
+  });
+});

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { FileAudio, Search, StickyNote } from "lucide-react";
-import { api } from "../lib/api";
+import { api, onRecordingChanged } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatDate, pluralize } from "../lib/format";
 import { groupNotesByRecording, noteColor } from "../lib/notes";
@@ -19,12 +19,22 @@ export function NotesView() {
 
   useEffect(() => {
     let alive = true;
-    api
-      .listAllNotes()
-      .then((n) => alive && (setNotes(n), setError(null)))
-      .catch((e) => alive && setError(errorMessage(e)));
+    // answers can arrive out of order: only the latest request's counts
+    let latest = 0;
+    const load = () => {
+      const seq = ++latest;
+      const current = () => alive && seq === latest;
+      return api
+        .listAllNotes()
+        .then((n) => current() && (setNotes(n), setError(null)))
+        .catch((e) => current() && setError(errorMessage(e)));
+    };
+    void load();
+    // a connected agent added, edited or deleted a note
+    const unlisten = onRecordingChanged(() => void load());
     return () => {
       alive = false;
+      void unlisten.then((f) => f());
     };
   }, []);
 

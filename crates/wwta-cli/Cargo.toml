@@ -16,6 +16,7 @@ asr = ["wwta-core/asr"]
 [dependencies]
 # acp-fake: the scripted agent behind `wwta fake-acp-agent`.
 wwta-core = { path = "../wwta-core", features = ["acp-fake"] }
+wwta-mcp = { path = "../wwta-mcp" }
 anyhow.workspace = true
 serde_json.workspace = true
 # io-std: `wwta fake-acp-agent` serves ACP on stdin/stdout.

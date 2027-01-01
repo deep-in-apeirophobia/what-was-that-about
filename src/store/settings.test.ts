@@ -33,6 +33,7 @@ const base: Settings = {
   autoUpdate: true,
   updateChannel: "",
   ffmpegPath: "",
+  mcp: { enabled: false, port: 47821, token: "", allowWrite: true, allowAi: false },
   aiProvider: "openrouter",
   agent: { preset: "", command: "", args: [], env: [], allowNpx: false, model: "" },
 };
