@@ -1,6 +1,6 @@
 # What Was That About
 
-A desktop app for Windows, Linux and macOS that turns recordings into text you can read, search and ask questions about. Speech recognition runs on your own computer. The AI features are optional and use the network. The app also downloads speech models, checks for updates and sends anonymous statistics and crash reports, which you can turn off. [Privacy](Privacy.md) lists all of it.
+A desktop app for Windows, Linux and macOS that turns recordings into text you can read, search and ask questions about. Speech recognition runs on your own computer. The AI features are optional and use the network, through OpenRouter or through a coding agent such as Claude Code that you already use. The app also downloads speech models, checks for updates and sends anonymous statistics and crash reports, which you can turn off. [Privacy](Privacy.md) lists all of it.
 
 ![A recording open in the app: the transcript on the left, an AI answer with clickable timestamps on the right, the waveform below](images/recording-light.png)
 
@@ -16,6 +16,7 @@ A desktop app for Windows, Linux and macOS that turns recordings into text you c
 | [Notes and tasks](Notes-and-tasks.md) | Notes on a moment, and a to-do list across recordings |
 | [Search and topics](Search-and-topics.md) | Finding a moment in any recording |
 | [AI features](AI-features.md) | Summaries, transcript fixes, Ask and Docs |
+| [Using a local agent](Using-a-local-agent.md) | Running the AI features through Claude Code, Codex, Gemini CLI or Antigravity |
 | [Slides](Slides.md) | Getting the slides out of a video |
 | [Exporting](Exporting.md) | PDF, Word, Markdown, subtitles and data formats |
 | [Settings](Settings.md) | Every setting and its default |
@@ -61,6 +62,7 @@ For people who change the code. These pages go through the same parts in full, w
 | [Sign-in window](Sign-in-window-reference.md) | The browser window for sites with a login: its two web views, how results reach the app, the threat model, cookies |
 | [Moodle](Moodle-reference.md) | Sign-in, the web service calls, finding recordings, BigBlueButton, web sessions |
 | [AI and agent](AI-and-agent-reference.md) | The agent loop, its tools, context limits, attachments |
+| [Local agents](Local-agents-reference.md) | ACP client, the tool bridge and relay, permission policy, Windows spawning, the fake agent |
 | [Docs sandbox](Docs-sandbox-reference.md) | The frame, its security policy and the `window.WWTA` bridge |
 | [Slides and exports](Slides-and-exports-reference.md) | The slide algorithm step by step, and each export format |
 | [Updates and releases](Updates-and-releases-reference.md) | The manifest, deltas, rollback, publishing |

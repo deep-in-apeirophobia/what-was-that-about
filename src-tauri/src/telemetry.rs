@@ -281,6 +281,15 @@ pub fn error_kind(msg: &str) -> &'static str {
     let m = msg.to_ascii_lowercase();
     if m.contains("cancel") {
         "cancelled"
+    // a local agent's errors (wwta_core::acp::AcpError), before the broader words below
+    } else if m.contains("agent not installed") {
+        "agent_missing"
+    } else if m.contains("agent needs sign-in") {
+        "agent_auth"
+    } else if m.contains("agent stopped unexpectedly") {
+        "agent_crashed"
+    } else if m.contains("agent timed out") {
+        "agent_timeout"
     } else if m.contains("401") || m.contains("api key") {
         "auth"
     } else if m.contains("402") || m.contains("credits") {
@@ -1351,13 +1360,16 @@ mod tests {
             event["debug_meta"]["images"][0]["code_file"],
             "/assets/index-x.js"
         );
-        // other items pass unchanged, with their length
+        // other items pass unchanged, with their length (the header's key order depends on
+        // serde_json's `preserve_order`, which a dependency turns on)
         let attachment = "C:\\Users\n\\Ali";
-        let tail = format!(
-            "{{\"length\":{},\"type\":\"attachment\"}}\n{attachment}\n",
-            attachment.len()
+        assert!(out.ends_with(&format!("\n{attachment}\n")), "{out}");
+        let header = &out[..out.len() - attachment.len() - 2];
+        let header: Value = serde_json::from_str(header.rsplit('\n').next().unwrap()).unwrap();
+        assert_eq!(
+            header,
+            json!({ "type": "attachment", "length": attachment.len() })
         );
-        assert!(out.ends_with(&tail), "{out}");
         assert!(scrub_raw_envelope(b"not an envelope").is_none());
         // the webview's SDK ends the last item without a line break
         let js = scrub_raw_envelope(raw.strip_suffix(b"\n").unwrap()).unwrap();
@@ -1432,5 +1444,25 @@ mod tests {
         assert_eq!(error_kind("cancelled"), "cancelled");
         assert_eq!(format_of(Path::new("/x/y/Lecture.M4A")), "m4a");
         assert_eq!(format_of(Path::new("/x/y/noext")), "none");
+    }
+
+    #[test]
+    fn agent_error_kinds() {
+        use wwta_core::acp::AcpError;
+        let kind = |e: AcpError| error_kind(&format!("{:#}", anyhow::Error::from(e)));
+        let hint = "Install it with `npm i -g @agentclientprotocol/claude-agent-acp`".to_string();
+        assert_eq!(kind(AcpError::Missing { hint }), "agent_missing");
+        let hint = "run `claude` in a terminal and log in".to_string();
+        let methods = vec![];
+        assert_eq!(kind(AcpError::Auth { hint, methods }), "agent_auth");
+        assert_eq!(kind(AcpError::Crashed), "agent_crashed");
+        assert_eq!(kind(AcpError::Timeout("initialize")), "agent_timeout");
+        assert_eq!(kind(AcpError::Cancelled), "cancelled");
+        assert_eq!(kind(AcpError::Refused), "other");
+        // with context in front, as `{e:#}` prints a chain
+        let e = anyhow::Error::from(AcpError::Crashed).context("analysis failed");
+        assert_eq!(error_kind(&format!("{e:#}")), "agent_crashed");
+        // the speech-model wording keeps its kind
+        assert_eq!(error_kind("the model is not installed"), "missing_model");
     }
 }

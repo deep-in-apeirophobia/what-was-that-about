@@ -1,5 +1,6 @@
 //! Core library for What Was That About.
 
+pub mod acp;
 pub mod adobe_connect;
 pub mod agent;
 pub mod audio;

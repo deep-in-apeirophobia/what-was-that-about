@@ -759,6 +759,11 @@ impl ToolBox {
                 "\n{alias} “{}” · {date} · {length} · {state}",
                 r.title
             ));
+            // topics and blurb come from the analysis of everyone's words, which a speaker
+            // scope leaves out
+            if self.speakers.is_some() {
+                continue;
+            }
             if !r.tags.is_empty() {
                 out.push_str(&format!(" · topics: {}", r.tags.join(", ")));
             }
@@ -1598,12 +1603,37 @@ mod tests {
 
     #[test]
     fn a_library_scope_lists_only_recordings_with_that_voice() {
-        let db = with_speakers();
+        let mut db = with_speakers();
+        // the analysis is of everyone's words: its topics and blurb stay out of a scoped list
+        let analysis = crate::types::Analysis {
+            summary: "خلاصهٔ همه".into(),
+            tags: vec![crate::types::Tag {
+                name: "موضوع همه".into(),
+                description: String::new(),
+                segments: vec![1],
+            }],
+            created_at: "2024-01-01T00:00:00Z".into(),
+            ..Default::default()
+        };
+        db.save_analysis("uuid-a", &analysis).unwrap();
+        let unscoped = ToolBox::new(Scope::Library, false).run(
+            &db,
+            &call("list_recordings", json!({})),
+            vec![],
+        );
+        assert!(
+            unscoped.contains("موضوع همه") && unscoped.contains("خلاصهٔ همه"),
+            "{unscoped}"
+        );
         let mut t = ToolBox::new(Scope::Library, false).with_speakers(only("uuid-a", &[0], "Sara"));
         let list = t.run(&db, &call("list_recordings", json!({})), vec![]);
         assert!(list.starts_with("1 recordings where Sara speaks"), "{list}");
         assert!(
             list.contains("جلسه بودجه") && !list.contains("پادکست"),
+            "{list}"
+        );
+        assert!(
+            !list.contains("موضوع همه") && !list.contains("خلاصهٔ همه"),
             "{list}"
         );
         let b = t.alias("uuid-b");

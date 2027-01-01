@@ -14,10 +14,12 @@ default = ["asr"]
 asr = ["wwta-core/asr"]
 
 [dependencies]
-wwta-core = { path = "../wwta-core" }
+# acp-fake: the scripted agent behind `wwta fake-acp-agent`.
+wwta-core = { path = "../wwta-core", features = ["acp-fake"] }
 anyhow.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+# io-std: `wwta fake-acp-agent` serves ACP on stdin/stdout.
+tokio = { workspace = true, features = ["io-std"] }
 env_logger = "0.11"
 log.workspace = true
 

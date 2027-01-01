@@ -152,7 +152,7 @@ These functions in `telemetry.rs` turn raw values into safe categories:
 | `duration_bucket` | `<1m`, `1-10m`, `10-30m`, `30-60m`, `1-2h`, `>2h` |
 | `size_bucket_mb` | `<10MB`, `10-100MB`, `100-500MB`, `0.5-2GB`, `>2GB` |
 | `format_of` | The lowercase file extension only (`m4a`), `folder`, or `none`; never the name or path |
-| `error_kind` | A category for an error message: `cancelled`, `auth`, `credits`, `rate_limited`, `checksum`, `unsupported_media`, `gpu`, `missing_model`, `network`, `disk` or `other` |
+| `error_kind` | A category for an error message: `cancelled`, `auth`, `credits`, `rate_limited`, `checksum`, `unsupported_media`, `gpu`, `missing_model`, `network`, `disk`, `agent_missing`, `agent_auth`, `agent_crashed`, `agent_timeout` or `other` |
 
 ### Events sent by the backend
 
@@ -161,8 +161,8 @@ properties are counts, flags, ids of models or settings, buckets, timings or err
 
 | Event | Where | Main properties |
 |---|---|---|
-| `app opened` | `lib.rs` | Installed model ids; counts of recordings, notes and open tasks; CPU cores; RAM (GB); default model; transcription language; AI model (only if an OpenRouter key is set); `ai_enabled`; AI language; theme |
-| `settings changed` | `commands.rs` | Names of the changed settings, plus the model choices, languages, GPU and quantization choices, theme, and whether an OpenRouter key is set (never the key) |
+| `app opened` | `lib.rs` | Installed model ids; counts of recordings, notes and open tasks; CPU cores; RAM (GB); default model; transcription language; AI model (only when AI is set up: the OpenRouter model id, or the agent label `agent:<preset>[/<model id>]` as in `ai request`); `ai_enabled` (`Settings::ai_ready()`: a key with OpenRouter, a chosen agent with a local agent); AI language; theme |
+| `settings changed` | `commands.rs` | Names of the changed settings, plus the model choices, languages, GPU and quantization choices, theme, whether an OpenRouter key is set (never the key), `ai_provider` (`openrouter` or `agent`) and `agent_preset` (`claude`, `codex`, `gemini`, `antigravity`, `custom`, `none` when no agent is chosen, or `other`; never the program path, arguments or environment) |
 | `hardware profile` | `commands.rs` (`send_hardware_profile`) | CPU threads, RAM, GPUs (name, memory, discrete), Whisper runtime, GPU use, language, estimated speed and fit of each model |
 | `recording imported` | `commands.rs` | Source kind (`file`, `media_link`, `adobe_connect_link` or `bbb_link`; a recording the web view decoded keeps the kind it was imported with), file format, duration (rounded seconds and bucket), size bucket, whether the web view had to decode it |
 | `recording needs webview decode`, `recording import failed` | `commands.rs`, `remote_import.rs` | Format or error kind, source kind; for a link, whether it hit a login page. A BigBlueButton link that fails before the recording exists (refused or not found) is reported too. Never the link, the server's name or the meeting name |
@@ -174,7 +174,7 @@ properties are counts, flags, ids of models or settings, buckets, timings or err
 | `transcription cancelled`, `transcription failed` | `worker.rs` | Model, format, error kind |
 | `speakers detected` | `worker.rs` | Model, number of speakers, audio length, processing time |
 | `model installed`, `model install cancelled`, `model install failed` | `commands.rs` | Model id, method (download or import), file format, seconds taken, error kind |
-| `ai request` | `ai.rs` (`track_ai`) | Kind (`analyze`, `fix_transcript`, `name_speakers`, `embed`, `semantic_search`, `ask`, `ask_library`, `generate_doc`, `revise_doc`), model, success, latency, prompt and completion tokens, cost in USD, error kind; for Ask also counts of attached images and voice messages and agent statistics |
+| `ai request` | `ai.rs` (`track_ai`) | Kind (`analyze`, `fix_transcript`, `name_speakers`, `embed`, `semantic_search`, `ask`, `ask_library`, `generate_doc`, `revise_doc`), model (for a local agent `agent:<preset>` or `agent:<preset>/<model id>`, and just `agent:custom` for a custom agent; a model id with spaces, a backslash, a drive letter, more than two `/`, a leading `/`, `.` or `~`, or over 64 characters is sent as `other`), `provider` (`openrouter` or `agent`), success, latency, prompt and completion tokens (0 with an agent), cost in USD (when the agent reports it), error kind; for Ask also counts of attached images and voice messages; for Ask and Docs agent statistics (requests, tool calls, compactions, nudges, pruned results and, with a local agent, `rejected_permissions`: permission requests the app refused) |
 | `search performed` | `commands.rs` | Scope, query **length** in characters, result counts by kind, whether semantic search was available |
 | `note created`, `note deleted` | `commands.rs` | Length in characters, whether it has a link, color, time span |
 | `tasks added`, `task completed`, `task deleted` | `commands.rs` | Count, source, how many have a due date, count per category; for completion the category and whether it was overdue |
@@ -230,7 +230,9 @@ see what the app runs on and which speech models are fast enough there. Consent 
 Besides crashes and panics, the app reports some handled failures with `report_error`: failed
 imports, failed transcriptions, failed speaker detection, failed model installs (except network
 errors) and failed AI requests (except cancelled, auth, credits, rate-limit and network errors,
-which are the user's situation rather than bugs). Each report is a message
+and a local agent that is missing, needs sign-in, crashed or timed out, which are the user's
+situation rather than bugs). Other local agent errors are reported with the app's own error
+message only, never the agent's output or its stderr, which can hold prompt text and paths. Each report is a message
 `"<what>: <scrubbed error>"` with coarse tags such as the model id or format.
 
 CI builds keep line tables in release binaries (`CARGO_PROFILE_RELEASE_DEBUG: line-tables-only`)

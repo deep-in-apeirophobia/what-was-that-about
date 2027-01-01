@@ -26,7 +26,7 @@ The app doesn't include speech models. On first launch it asks which language yo
 
 Take the one marked **Recommended for this computer** unless you have a reason not to. You can add others later from **Settings → Speech models**. If this computer has no internet, see [installing without internet](Speech-models.md#installing-without-internet).
 
-The next step asks for an OpenRouter key for the AI features. You can skip it. Transcription, search, notes, speakers, slides and exports all work without one.
+The next step sets up the AI features. Paste an OpenRouter key, or choose **Use an agent installed on this computer** to use Claude Code, Codex, Gemini CLI or Antigravity if you have one signed in; the app lists the ones it finds ([Using a local agent](Using-a-local-agent.md)). You can skip this step. Transcription, search, notes, speakers, slides and exports all work without AI.
 
 ## 3. Add a recording
 
@@ -39,10 +39,10 @@ Drop an audio or video file onto the window, or choose **Audio or video files…
 - Click any sentence to play it.
 - Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on a Mac) to search everything.
 - Press <kbd>N</kbd> to write a note on the current sentence.
-- With an OpenRouter key set, choose **Fix transcript & analyze** for a summary, chapters, topics and action items.
+- With an OpenRouter key or a local agent set up, choose **Fix transcript & analyze** for a summary, chapters, topics and action items.
 
 Press <kbd>?</kbd> for the full list of [keyboard shortcuts](Keyboard-shortcuts.md).
 
 ## Next
 
-[Reading and playback](Reading-and-playback.md) covers the main screen. [AI features](AI-features.md) explains what a key gets you and what it costs.
+[Reading and playback](Reading-and-playback.md) covers the main screen. [AI features](AI-features.md) explains what the AI features do and what they cost.
