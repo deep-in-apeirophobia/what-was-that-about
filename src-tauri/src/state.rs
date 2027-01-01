@@ -375,11 +375,6 @@ mod tests {
         assert!(exe.is_absolute());
         assert_eq!(args, ["--wwta-tool-relay"]);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     #[test]
     fn only_folders_in_the_library_are_removed() {
