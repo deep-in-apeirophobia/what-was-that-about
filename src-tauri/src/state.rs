@@ -46,12 +46,8 @@ impl Paths {
     /// Remove a recording's folder. Ids come from the UI, so anything that isn't the name of a
     /// folder directly in the library (empty, `..`, a path) is left alone.
     pub fn remove_recording_dir(&self, id: &str) {
-        use std::path::Component;
-        let mut parts = Path::new(id).components();
-        let plain = matches!(
-            (parts.next(), parts.next()),
-            (Some(Component::Normal(_)), None)
-        );
+        // `file_name` ignores a trailing `/` or `/.`, which the comparison catches
+        let plain = Path::new(id).file_name().is_some_and(|name| name == id);
         let dir = self.recording_dir(id);
         if plain && dir.exists() {
             let _ = std::fs::remove_dir_all(dir);
@@ -172,7 +168,17 @@ mod tests {
             std::fs::create_dir_all(dir(d)).unwrap();
         }
         let absolute = dir("models").to_string_lossy().into_owned();
-        for id in ["", ".", "..", "../models", "a/slides", "missing", &absolute] {
+        for id in [
+            "",
+            ".",
+            "..",
+            "../models",
+            "a/slides",
+            "a/",
+            "a/.",
+            "missing",
+            &absolute,
+        ] {
             paths.remove_recording_dir(id);
         }
         assert!(dir("models").exists() && dir("library/a/slides").exists());

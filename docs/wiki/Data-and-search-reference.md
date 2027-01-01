@@ -351,7 +351,7 @@ hits (default 50, at most 500).
    `،؛؟«»` from each word.
 2. **Lexical** (`search::lexical`). Recording by recording, newest first: `norm LIKE '%term%'`
    for **every** term (AND). It stops at four times `limit` matches, so a common word doesn't read
-   the whole library. `LIKE` wildcards in the query are
+   the whole library. Recordings imported in the same second take turns. `LIKE` wildcards in the query are
    escaped. Because it is substring matching, `کتاب` also finds `کتابخانه`. Each row is scored:
 
    | Condition | Score |

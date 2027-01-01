@@ -451,7 +451,7 @@ pub fn decode_to_16k_mono(
             }
             crate::adobe_connect::decode_zip(path, cancel, progress).map_err(connect_err)
         }
-        "flv" | "f4a" => match crate::flv::decode_file(path) {
+        "flv" | "f4a" => match crate::flv::decode_file(path, cancel) {
             Ok(Some(pcm)) => {
                 progress(1.0);
                 Ok(pcm)
@@ -459,6 +459,7 @@ pub fn decode_to_16k_mono(
             Ok(None) => Err(DecodeError::Unsupported(
                 "this FLV file has no audio".into(),
             )),
+            Err(_) if cancel.load(Ordering::Relaxed) => Err(DecodeError::Cancelled),
             Err(e) => Err(DecodeError::Unsupported(format!("{e:#}"))),
         },
         _ => symphonia_to_16k(Input::Path(path), cancel, progress),
@@ -466,13 +467,13 @@ pub fn decode_to_16k_mono(
 }
 
 /// Decode an in-memory file (e.g. an MP3 inside an archive) to 16 kHz mono.
-pub fn decode_bytes_to_16k_mono(bytes: Vec<u8>, ext: &str) -> Result<Vec<f32>> {
-    symphonia_to_16k(
-        Input::Bytes(bytes, ext),
-        &AtomicBool::new(false),
-        &mut |_| {},
-    )
-    .map_err(|e| anyhow::anyhow!("{e}"))
+pub fn decode_bytes_to_16k_mono(
+    bytes: Vec<u8>,
+    ext: &str,
+    cancel: &AtomicBool,
+) -> Result<Vec<f32>> {
+    symphonia_to_16k(Input::Bytes(bytes, ext), cancel, &mut |_| {})
+        .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 fn symphonia_to_16k(

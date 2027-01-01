@@ -898,6 +898,14 @@ pub fn rename_recording(
 
 #[tauri::command]
 pub fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let attachments = {
+        let db = state.db.lock().unwrap();
+        let paths = db.recording_attachment_paths(&id).unwrap_or_default();
+        db.delete_recording(&id).map_err(anyhow_err)?;
+        paths
+    };
+    // Only now: what these stop removes the recording's folder, which has to stay if the
+    // recording couldn't be deleted.
     state.worker.cancel(&id);
     crate::remote_import::cancel_download(&id);
     if let Some(import) = IMPORTS.lock().unwrap().get(&id) {
@@ -906,12 +914,6 @@ pub fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) 
     if let Some(scan) = state.slide_jobs.lock().unwrap().get(&id) {
         scan.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    let attachments = {
-        let db = state.db.lock().unwrap();
-        let paths = db.recording_attachment_paths(&id).unwrap_or_default();
-        db.delete_recording(&id).map_err(anyhow_err)?;
-        paths
-    };
     crate::attachments::remove_files(&attachments);
     state.paths.remove_recording_dir(&id);
     let _ = app.emit(events::RECORDING_DELETED, id);

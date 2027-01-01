@@ -44,45 +44,53 @@ pub fn lexical(
     sql.push_str(&format!(" ORDER BY idx LIMIT {most}"));
     let mut st = db.conn.prepare(&sql)?;
     let phrase = normalize_for_search(&terms.join(" "));
-    let recordings: Vec<(String, String)> = db
+    let recordings: Vec<(String, String, String)> = db
         .conn
         .prepare(
-            "SELECT id, title FROM recordings WHERE ?1 IS NULL OR id = ?1 ORDER BY created_at DESC",
+            "SELECT id, title, created_at FROM recordings WHERE ?1 IS NULL OR id = ?1 \
+             ORDER BY created_at DESC",
         )?
-        .query_map([recording_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map([recording_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut hits = Vec::new();
+    let mut hits: Vec<SearchHit> = Vec::new();
     // Newest recording first, and no further than needed: a word that is said often fills the
     // list from the first few, without reading the whole library.
-    for (rid, title) in recordings {
-        args[0] = rid;
-        let rows = st.query_map(params_from_iter(args.iter()), |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, f64>(1)?,
-                r.get::<_, f64>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-            ))
-        })?;
-        for row in rows.take(most - hits.len()) {
-            let (idx, start, end, text, norm) = row?;
-            let exact = norm.contains(&phrase);
-            let whole_word = norm.split_whitespace().any(|w| w == phrase);
-            let score = 0.6 + if exact { 0.25 } else { 0.0 } + if whole_word { 0.15 } else { 0.0 };
-            hits.push(SearchHit {
-                recording_id: args[0].clone(),
-                recording_title: title.clone(),
-                segment_id: idx as u32,
-                start,
-                end,
-                highlights: find_highlights(&text, &terms),
-                note_id: None,
-                text,
-                score,
-                kind: HitKind::Lexical,
-            });
+    for together in recordings.chunk_by(|a, b| a.2 == b.2) {
+        let (before, room) = (hits.len(), most - hits.len());
+        for (rid, title, _) in together {
+            args[0] = rid.clone();
+            let rows = st.query_map(params_from_iter(args.iter()), |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, f64>(1)?,
+                    r.get::<_, f64>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })?;
+            for row in rows.take(room) {
+                let (idx, start, end, text, norm) = row?;
+                let exact = norm.contains(&phrase);
+                let whole_word = norm.split_whitespace().any(|w| w == phrase);
+                let score =
+                    0.6 + if exact { 0.25 } else { 0.0 } + if whole_word { 0.15 } else { 0.0 };
+                hits.push(SearchHit {
+                    recording_id: args[0].clone(),
+                    recording_title: title.clone(),
+                    segment_id: idx as u32,
+                    start,
+                    end,
+                    highlights: find_highlights(&text, &terms),
+                    note_id: None,
+                    text,
+                    score,
+                    kind: HitKind::Lexical,
+                });
+            }
         }
+        // files imported together share their time, and so their place: take turns
+        hits[before..].sort_by_key(|h| h.segment_id);
+        hits.truncate(most);
         if hits.len() >= most {
             break;
         }
@@ -652,6 +660,15 @@ mod tests {
         assert_eq!(all.len(), 18);
         let order: Vec<&str> = all.iter().step_by(6).map(|(id, _)| id.as_str()).collect();
         assert_eq!(order, ["new", "mid", "old"]);
+
+        // imported in the same second: neither pushes the other out
+        let mut twin = rec("twin", "twin");
+        twin.created_at = "2026-12-03T00:00:00Z".into();
+        db.insert_recording(&twin).unwrap();
+        db.replace_segments("twin", "m", None, &segments).unwrap();
+        let first = lexical(&db, "same word", None, 2).unwrap();
+        assert!(first.iter().all(|h| h.segment_id == 0));
+        assert_ne!(first[0].recording_id, first[1].recording_id);
     }
 
     #[test]

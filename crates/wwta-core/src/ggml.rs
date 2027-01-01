@@ -430,6 +430,22 @@ pub fn convert(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(ConvertProgress),
 ) -> Result<()> {
+    let tmp_path = out_path.with_extension("bin.part");
+    let done = write_model(src, &tmp_path, out_type, cancel, progress)
+        .and_then(|()| Ok(std::fs::rename(&tmp_path, out_path)?));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    done
+}
+
+fn write_model(
+    src: &SourceFiles,
+    tmp_path: &Path,
+    out_type: OutType,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(ConvertProgress),
+) -> Result<()> {
     let cfg: HfConfig =
         serde_json::from_slice(&std::fs::read(&src.config).context("reading config.json")?)
             .context("parsing config.json")?;
@@ -476,8 +492,7 @@ pub fn convert(
         })
         .sum();
 
-    let tmp_path = out_path.with_extension("bin.part");
-    let mut w = BufWriter::with_capacity(8 << 20, File::create(&tmp_path)?);
+    let mut w = BufWriter::with_capacity(8 << 20, File::create(tmp_path)?);
     let wi = |w: &mut BufWriter<File>, v: i32| w.write_all(&v.to_le_bytes());
 
     let ftype = match out_type {
@@ -566,11 +581,7 @@ pub fn convert(
         if quantize && !shape[n_dims - 1].is_multiple_of(QK8_0) {
             bail!("tensor {name} row size is not a multiple of {QK8_0}");
         }
-        if let Err(e) = write_tensor(&mut w, &mut parts, view.dtype(), view.data(), ttype, cancel) {
-            drop(w);
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(e);
-        }
+        write_tensor(&mut w, &mut parts, view.dtype(), view.data(), ttype, cancel)?;
         done_bytes += view.data().len() as u64;
         progress(ConvertProgress {
             done_bytes,
@@ -578,8 +589,9 @@ pub fn convert(
         });
     }
     w.flush()?;
-    drop(w);
-    std::fs::rename(&tmp_path, out_path)?;
+    if cancel.load(Ordering::Relaxed) {
+        bail!("cancelled");
+    }
     Ok(())
 }
 
