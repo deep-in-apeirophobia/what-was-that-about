@@ -5,6 +5,7 @@
 //! Persian paragraphs are right-aligned. The glyphs keep their source text, so the PDF's text
 //! can be selected, copied and searched.
 
+use std::cell::RefCell;
 use std::ops::Range;
 
 use krilla::color::rgb;
@@ -16,7 +17,7 @@ use krilla::page::PageSettings;
 use krilla::paint::{Fill, Stroke};
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use krilla::Document;
-use rustybuzz::{Direction, Face, UnicodeBuffer};
+use rustybuzz::{Direction, Face, GlyphBuffer, Script, ShapePlan, UnicodeBuffer};
 use unicode_bidi::{BidiInfo, Level};
 
 use super::{runs_rtl, Block, Doc, Run, Style};
@@ -41,6 +42,15 @@ const ACCENT: Color = (0x2f, 0x6f, 0xc4);
 struct Fonts {
     regular: (Font, Face<'static>),
     bold: (Font, Face<'static>),
+    /// What the shaper works out about a font, a direction and a script before it shapes. That
+    /// takes longer than shaping a word, and a document needs only a few.
+    plans: RefCell<Vec<Plan>>,
+}
+
+struct Plan {
+    /// Bold, right to left, script.
+    key: (bool, bool, Script),
+    plan: ShapePlan,
 }
 
 impl Fonts {
@@ -53,7 +63,33 @@ impl Fonts {
         Ok(Self {
             regular: load(REGULAR)?,
             bold: load(BOLD)?,
+            plans: RefCell::default(),
         })
+    }
+
+    /// Shape `text` in one direction. Advances come back in em units.
+    fn shape(&self, bold: bool, text: &str, rtl: bool) -> (Vec<KrillaGlyph>, f32) {
+        let face = &self.get(bold).1;
+        let mut buf = UnicodeBuffer::new();
+        buf.push_str(text);
+        buf.guess_segment_properties();
+        let direction = if rtl {
+            Direction::RightToLeft
+        } else {
+            Direction::LeftToRight
+        };
+        buf.set_direction(direction);
+        let script = buf.script();
+        let key = (bold, rtl, script);
+        let mut plans = self.plans.borrow_mut();
+        let known = plans.iter().position(|p| p.key == key);
+        let n = known.unwrap_or_else(|| {
+            let plan = ShapePlan::new(face, direction, Some(script), buf.language().as_ref(), &[]);
+            plans.push(Plan { key, plan });
+            plans.len() - 1
+        });
+        let out = rustybuzz::shape_with_plan(face, &plans[n].plan, buf);
+        placed(face, text, &out)
     }
 
     fn get(&self, bold: bool) -> &(Font, Face<'static>) {
@@ -127,6 +163,7 @@ const BODY: Look = Look {
 
 /// A shaped piece of one line, ready to draw.
 struct Piece {
+    /// What the glyphs stand for when copied (see `copy_text`).
     text: String,
     glyphs: Vec<KrillaGlyph>,
     bold: bool,
@@ -165,17 +202,8 @@ const CAPTION: Look = Look {
     color: MUTED,
 };
 
-/// Shape `text` in one direction. Advances come back in em units.
-fn shape(face: &Face, text: &str, rtl: bool) -> (Vec<KrillaGlyph>, f32) {
-    let mut buf = UnicodeBuffer::new();
-    buf.push_str(text);
-    buf.guess_segment_properties();
-    buf.set_direction(if rtl {
-        Direction::RightToLeft
-    } else {
-        Direction::LeftToRight
-    });
-    let out = rustybuzz::shape(face, &[], buf);
+/// The glyphs of shaped `text` for the PDF, and their width, in em units.
+fn placed(face: &Face, text: &str, out: &GlyphBuffer) -> (Vec<KrillaGlyph>, f32) {
     let upem = face.units_per_em() as f32;
     let (infos, pos) = (out.glyph_infos(), out.glyph_positions());
     // a cluster's text runs to the next cluster in logical order
@@ -201,6 +229,38 @@ fn shape(face: &Face, text: &str, rtl: bool) -> (Vec<KrillaGlyph>, f32) {
         ));
     }
     (glyphs, width)
+}
+
+/// An empty glyph of the bundled fonts (U+200A, hair space) that stands for the half-space.
+/// It needs a width of its own: PDFium (Chrome, Edge) drops characters without one.
+const HALF_SPACE_GLYPH: u32 = 1029;
+
+/// The text a right-to-left piece's glyphs stand for when it is copied or searched.
+///
+/// PDF readers (PDFium, poppler, MuPDF and pdf.js were tried) turn a right-to-left line around
+/// one character at a time. A glyph that stands for several letters, like the lam-alef of
+/// "سلام", has to give them in visual order, or it comes out as "سالم", another word.
+/// The shaper also draws the half-space as an invisible space; a glyph of its own keeps it a
+/// half-space in readers that ignore `ActualText`.
+fn copy_text(text: &str, glyphs: &mut [KrillaGlyph]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last: Option<(Range<usize>, Range<usize>)> = None;
+    for g in glyphs {
+        let range = match &last {
+            Some((from, to)) if *from == g.text_range => to.clone(),
+            _ => {
+                let start = out.len();
+                out.extend(text[g.text_range.clone()].chars().rev());
+                start..out.len()
+            }
+        };
+        if &out[range.clone()] == "\u{200c}" {
+            g.glyph_id = GlyphId::new(HALF_SPACE_GLYPH);
+        }
+        last = Some((g.text_range.clone(), range.clone()));
+        g.text_range = range;
+    }
+    out
 }
 
 struct Layout<'a> {
@@ -332,7 +392,7 @@ impl<'a> Layout<'a> {
             let page = self.pages.last_mut().expect("a page");
             if i == 0 {
                 if let Some(b) = bullet.filter(|b| !b.is_empty()) {
-                    let (glyphs, w) = shape(&self.fonts.regular.1, b, false);
+                    let (glyphs, w) = self.fonts.shape(false, b, false);
                     let bx = if rtl {
                         MARGIN_X + CONTENT_W - w * look.size
                     } else {
@@ -427,9 +487,9 @@ impl<'a> Layout<'a> {
                 })
                 .map(|(part, style)| {
                     let w = &text[part];
-                    let (_, face) = self.fonts.get(look.bold || style == Style::Bold);
+                    let bold = look.bold || style == Style::Bold;
                     // shaped in its own direction: Persian shaped left to right wouldn't join
-                    shape(face, w, super::is_rtl(w)).1 * look.size
+                    self.fonts.shape(bold, w, super::is_rtl(w)).1 * look.size
                 })
                 .sum()
         };
@@ -519,10 +579,14 @@ impl<'a> Layout<'a> {
             for (r, style) in parts {
                 let t = &text[r];
                 let bold = look.bold || style == Style::Bold;
-                let (_, face) = self.fonts.get(bold);
-                let (glyphs, w) = shape(face, t, rtl);
+                let (mut glyphs, w) = self.fonts.shape(bold, t, rtl);
+                let text = if rtl {
+                    copy_text(t, &mut glyphs)
+                } else {
+                    t.to_string()
+                };
                 out.push(Piece {
-                    text: t.to_string(),
+                    text,
                     glyphs,
                     bold,
                     color: if style == Style::Muted {
@@ -693,7 +757,7 @@ pub fn write(doc: &Doc) -> anyhow::Result<Vec<u8>> {
             }
         }
         let footer = format!("{} / {}", n + 1, total);
-        let (glyphs, w) = shape(&fonts.regular.1, &footer, false);
+        let (glyphs, w) = fonts.shape(false, &footer, false);
         let footer = Line {
             x: (PAGE_W - w * 8.5) / 2.0,
             y: PAGE_H - MARGIN_BOTTOM / 2.0,
@@ -767,6 +831,30 @@ mod tests {
         assert!(err.contains("Word or Markdown"), "{err}");
     }
 
+    #[test]
+    fn copied_persian_keeps_its_letters() {
+        let fonts = Fonts::load().unwrap();
+        for bold in [false, true] {
+            let (_, face) = fonts.get(bold);
+            let glyph = face.glyph_index('\u{200a}').unwrap();
+            assert_eq!(glyph.0 as u32, HALF_SPACE_GLYPH);
+            assert!(face.glyph_hor_advance(glyph).unwrap() > 0);
+
+            // Glyphs are in visual order, so a reader that turns their letters around one by
+            // one has to end up with the text as typed.
+            for text in ["سلام", "حالا", "می\u{200c}خواهیم", "لأن", "مدل‌های بزرگ"]
+            {
+                let (mut glyphs, _) = fonts.shape(bold, text, true);
+                let spoken = copy_text(text, &mut glyphs);
+                let visual: String = glyphs
+                    .iter()
+                    .map(|g| &spoken[g.text_range.clone()])
+                    .collect();
+                assert_eq!(visual.chars().rev().collect::<String>(), text);
+            }
+        }
+    }
+
     fn sample(paras: usize) -> Doc {
         let mut blocks = vec![
             Block::Heading {
@@ -789,6 +877,9 @@ mod tests {
                     Run::plain("یادداشت درباره‌ی تکلیف هفته‌ی بعد"),
                 ],
                 task: false,
+            },
+            Block::Para {
+                runs: vec![Run::plain("این کاملاً درست است: مُحَمَّد، جلسهٔ سوم، مؤلّف، الله، لأن")],
             },
             Block::Heading {
                 level: 2,

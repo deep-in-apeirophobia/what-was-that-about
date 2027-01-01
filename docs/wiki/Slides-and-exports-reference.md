@@ -401,7 +401,7 @@ dialog previews that same model for Word and PDF, so the preview matches the fil
 | `json` | `title`, `segments` (with word timings when timestamps are on), plus `analysis`, `notes` and `speakers` when included. A segment that an AI fix changed also carries the recognizer's text in `originalText`. |
 | `md` | Headings, bullets and paragraphs from the document model. With slides, images are copied to a folder next to the file named `<file name> slides` (`slide_dir_name`) and linked with percent-encoded paths. |
 | `docx` | A minimal WordprocessingML package written by hand in [`docx.rs`](../../crates/wwta-core/src/export/docx.rs). Right-to-left paragraphs get `w:bidi` and runs `w:rtl`. Fonts are Calibri and Tahoma. Slides are inline JPEGs in `word/media/`. |
-| `pdf` | A4 pages laid out by [`export/pdf.rs`](../../crates/wwta-core/src/export/pdf.rs) with the `krilla` PDF library and the bundled Vazirmatn font (`assets/fonts/`). Text is shaped with `rustybuzz` (so Persian letters join) and reordered with the Unicode bidi algorithm; text stays selectable. Fonts are subset. |
+| `pdf` | A4 pages laid out by [`export/pdf.rs`](../../crates/wwta-core/src/export/pdf.rs) with the `krilla` PDF library and the bundled Vazirmatn font (`assets/fonts/`). Text is shaped with `rustybuzz` (so Persian letters join) and reordered with the Unicode bidi algorithm; text stays selectable. Right-to-left glyphs that stand for several letters (lam-alef) carry them in visual order, because PDF readers turn such lines around letter by letter; otherwise "سلام" is copied as "سالم". Fonts are subset. |
 
 ### Where slides go in a document
 
