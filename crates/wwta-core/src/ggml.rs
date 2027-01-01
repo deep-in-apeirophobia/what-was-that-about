@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{bail, Context, Result};
 use half::f16;
+use half::slice::HalfFloatSliceExt;
 use safetensors::{Dtype, SafeTensors};
 use serde::Deserialize;
 
@@ -289,41 +290,130 @@ fn hf_tensor_order(enc_layers: i32, dec_layers: i32) -> Vec<String> {
     v
 }
 
-fn to_f32(dtype: Dtype, data: &[u8]) -> Result<Vec<f32>> {
+/// Bytes of one value of a source tensor.
+fn value_size(dtype: Dtype) -> Result<usize> {
     Ok(match dtype {
-        Dtype::F32 => data
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|c| f32::from_le_bytes(*c))
-            .collect(),
-        Dtype::F16 => data
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| f16::from_le_bytes(*c).to_f32())
-            .collect(),
-        Dtype::BF16 => data
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| half::bf16::from_le_bytes(*c).to_f32())
-            .collect(),
+        Dtype::F32 => 4,
+        Dtype::F16 | Dtype::BF16 => 2,
         other => bail!("unsupported tensor dtype {other:?}"),
     })
 }
 
-/// Q8_0 reference quantization (ggml `quantize_row_q8_0_ref`). `x.len()` must be a multiple of 32.
-pub fn quantize_q8_0(x: &[f32], out: &mut Vec<u8>) {
-    for block in x.as_chunks::<QK8_0>().0 {
+/// Little-endian source values as f32. `data` and `out` hold the same number of values.
+fn read_f32(dtype: Dtype, data: &[u8], out: &mut [f32]) {
+    match dtype {
+        Dtype::F32 => {
+            for (o, c) in out.iter_mut().zip(data.as_chunks::<4>().0) {
+                *o = f32::from_le_bytes(*c);
+            }
+        }
+        Dtype::F16 => {
+            for (o, c) in out.iter_mut().zip(data.as_chunks::<2>().0) {
+                *o = f16::from_le_bytes(*c).to_f32();
+            }
+        }
+        _ => {
+            for (o, c) in out.iter_mut().zip(data.as_chunks::<2>().0) {
+                *o = half::bf16::from_le_bytes(*c).to_f32();
+            }
+        }
+    }
+}
+
+/// Bytes of a quantized block: its scale (f16) and 32 values.
+const Q8_0_BLOCK: usize = 2 + QK8_0;
+
+/// Q8_0 reference quantization (ggml `quantize_row_q8_0_ref`). `x.len()` must be a multiple of 32
+/// and `out` have room for its blocks.
+fn quantize_q8_0(x: &[f32], out: &mut [u8]) {
+    let blocks = x.as_chunks::<QK8_0>().0;
+    for (block, out) in blocks.iter().zip(out.as_chunks_mut::<Q8_0_BLOCK>().0) {
         let amax = block.iter().fold(0f32, |m, v| m.max(v.abs()));
         let d = amax / 127.0;
         let id = if d != 0.0 { 1.0 / d } else { 0.0 };
-        out.extend_from_slice(&f16::from_f32(d).to_le_bytes());
-        for &v in block {
-            out.push((v * id).round() as i8 as u8);
+        let (scale, values) = out.split_at_mut(2);
+        scale.copy_from_slice(&f16::from_f32(d).to_le_bytes());
+        for (o, v) in values.iter_mut().zip(block) {
+            // `f32::round` (half away from zero), written so that it compiles to SIMD
+            let v = (v * id).clamp(-128.0, 127.0);
+            let whole = v as i32;
+            let part = v - whole as f32;
+            *o = (whole + i32::from(part >= 0.5) - i32::from(part <= -0.5)) as i8 as u8;
         }
     }
+}
+
+/// Values converted at a time by one thread; a multiple of the quantization block.
+const PART: usize = 1 << 18;
+
+/// One thread's share of a tensor, with its buffers (reused for the next share).
+#[derive(Default)]
+struct Part {
+    values: Vec<f32>,
+    halves: Vec<f16>,
+    out: Vec<u8>,
+}
+
+impl Part {
+    /// Convert source values to GGML type `ttype` in `self.out`. Everything goes through f16
+    /// first, exactly like the Python converter and quantizer.
+    fn convert(&mut self, dtype: Dtype, data: &[u8], ttype: i32) {
+        let n = data.len() / if dtype == Dtype::F32 { 4 } else { 2 };
+        self.values.resize(n, 0.0);
+        self.halves.resize(n, f16::ZERO);
+        read_f32(dtype, data, &mut self.values);
+        self.halves.convert_from_f32_slice(&self.values);
+        if ttype == GGML_TYPE_F16 {
+            self.out.resize(n * 2, 0);
+            for (o, v) in self.out.as_chunks_mut::<2>().0.iter_mut().zip(&self.halves) {
+                *o = v.to_le_bytes();
+            }
+            return;
+        }
+        self.halves.convert_to_f32_slice(&mut self.values);
+        if ttype == GGML_TYPE_F32 {
+            self.out.resize(n * 4, 0);
+            for (o, v) in self.out.as_chunks_mut::<4>().0.iter_mut().zip(&self.values) {
+                *o = v.to_le_bytes();
+            }
+        } else {
+            self.out.resize(n / QK8_0 * Q8_0_BLOCK, 0);
+            quantize_q8_0(&self.values, &mut self.out);
+        }
+    }
+}
+
+/// Convert a tensor on every core and write it in order. Memory use doesn't grow with the tensor.
+fn write_tensor(
+    w: &mut impl Write,
+    parts: &mut [Part],
+    dtype: Dtype,
+    data: &[u8],
+    ttype: i32,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let share = PART * value_size(dtype)?;
+    for batch in data.chunks(share * parts.len()) {
+        if cancel.load(Ordering::Relaxed) {
+            bail!("cancelled");
+        }
+        let used = batch.len().div_ceil(share);
+        std::thread::scope(|s| {
+            let mut work = parts.iter_mut().zip(batch.chunks(share));
+            // this thread takes the first share: most tensors are too small to need another
+            let mine = work.next();
+            for (part, data) in work {
+                s.spawn(move || part.convert(dtype, data, ttype));
+            }
+            if let Some((part, data)) = mine {
+                part.convert(dtype, data, ttype);
+            }
+        });
+        for part in &parts[..used] {
+            w.write_all(&part.out)?;
+        }
+    }
+    Ok(())
 }
 
 pub struct ConvertProgress {
@@ -436,13 +526,9 @@ pub fn convert(
     }
 
     let mut done_bytes = 0u64;
-    let mut qbuf = Vec::new();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut parts: Vec<Part> = (0..threads).map(|_| Part::default()).collect();
     for hf_name in &order {
-        if cancel.load(Ordering::Relaxed) {
-            drop(w);
-            let _ = std::fs::remove_file(&tmp_path);
-            bail!("cancelled");
-        }
         let Some(name) = map_name(hf_name) else {
             continue;
         };
@@ -452,8 +538,6 @@ pub fn convert(
             shape = vec![shape[0], 1];
         }
         let n_dims = shape.len();
-        let data = to_f32(view.dtype(), view.data())?;
-        // Round through f16 exactly like the Python converter + quantizer pipeline.
         let keep_f32 = n_dims < 2
             || matches!(
                 name.as_str(),
@@ -479,29 +563,13 @@ pub fn convert(
         }
         w.write_all(name.as_bytes())?;
 
-        match ttype {
-            GGML_TYPE_F32 => {
-                for v in &data {
-                    // numpy: f32 -> f16 -> f32
-                    w.write_all(&f16::from_f32(*v).to_f32().to_le_bytes())?;
-                }
-            }
-            GGML_TYPE_F16 => {
-                let mut buf = Vec::with_capacity(data.len() * 2);
-                for v in &data {
-                    buf.extend_from_slice(&f16::from_f32(*v).to_le_bytes());
-                }
-                w.write_all(&buf)?;
-            }
-            _ => {
-                if !shape[n_dims - 1].is_multiple_of(QK8_0) {
-                    bail!("tensor {name} row size is not a multiple of {QK8_0}");
-                }
-                let rounded: Vec<f32> = data.iter().map(|v| f16::from_f32(*v).to_f32()).collect();
-                qbuf.clear();
-                quantize_q8_0(&rounded, &mut qbuf);
-                w.write_all(&qbuf)?;
-            }
+        if quantize && !shape[n_dims - 1].is_multiple_of(QK8_0) {
+            bail!("tensor {name} row size is not a multiple of {QK8_0}");
+        }
+        if let Err(e) = write_tensor(&mut w, &mut parts, view.dtype(), view.data(), ttype, cancel) {
+            drop(w);
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e);
         }
         done_bytes += view.data().len() as u64;
         progress(ConvertProgress {
@@ -582,10 +650,64 @@ mod tests {
         let mut x = vec![0f32; 32];
         x[0] = 1.0;
         x[1] = -0.5;
-        let mut out = Vec::new();
+        let mut out = vec![0u8; Q8_0_BLOCK];
         quantize_q8_0(&x, &mut out);
-        assert_eq!(out.len(), 34);
         assert_eq!(out[2] as i8, 127);
         assert_eq!(out[3] as i8, -64); // -0.5*127 = -63.5 -> rounds away from zero
+    }
+
+    /// One value at a time, as the Python converter and ggml's reference quantizer do it.
+    fn reference(values: &[f32], ttype: i32) -> Vec<u8> {
+        let half = |v: &f32| f16::from_f32(*v);
+        match ttype {
+            GGML_TYPE_F16 => values.iter().flat_map(|v| half(v).to_le_bytes()).collect(),
+            GGML_TYPE_F32 => values
+                .iter()
+                .flat_map(|v| half(v).to_f32().to_le_bytes())
+                .collect(),
+            _ => values
+                .chunks(QK8_0)
+                .flat_map(|block| {
+                    let block: Vec<f32> = block.iter().map(|v| half(v).to_f32()).collect();
+                    let d = block.iter().fold(0f32, |m, v| m.max(v.abs())) / 127.0;
+                    let id = if d != 0.0 { 1.0 / d } else { 0.0 };
+                    let mut out = f16::from_f32(d).to_le_bytes().to_vec();
+                    out.extend(block.iter().map(|v| (v * id).round() as i8 as u8));
+                    out
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn tensors_convert_as_one_value_at_a_time() {
+        // every f16 there is (NaN, infinities, subnormals), ties, and more than one thread's share
+        let mut values: Vec<f32> = (0..=u16::MAX).map(|b| f16::from_bits(b).to_f32()).collect();
+        values.extend((0..PART * 2).map(|i| (i as f32 * 0.37).sin() * 0.1));
+        values.extend((0..64).map(|i| i as f32 * 0.5 - 15.5));
+        let f32s: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let cancel = AtomicBool::new(false);
+        for threads in [1, 3, 16] {
+            let mut parts: Vec<Part> = (0..threads).map(|_| Part::default()).collect();
+            for ttype in [GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_Q8_0] {
+                let mut out = Vec::new();
+                write_tensor(&mut out, &mut parts, Dtype::F32, &f32s, ttype, &cancel).unwrap();
+                assert!(
+                    out == reference(&values, ttype),
+                    "{threads} threads, type {ttype}"
+                );
+            }
+        }
+        cancel.store(true, Ordering::Relaxed);
+        let mut out = Vec::new();
+        let r = write_tensor(
+            &mut out,
+            &mut [Part::default()],
+            Dtype::F32,
+            &f32s,
+            0,
+            &cancel,
+        );
+        assert!(r.is_err() && out.is_empty());
     }
 }
