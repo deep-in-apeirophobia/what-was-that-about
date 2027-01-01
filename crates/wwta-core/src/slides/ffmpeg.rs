@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -198,6 +199,9 @@ fn drain_stderr(child: &mut Child) -> std::thread::JoinHandle<String> {
     })
 }
 
+/// How often a slide scan looks for a cancel.
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
 impl Ffmpeg {
     pub fn probe(&self, input: &Path) -> Result<MediaInfo> {
         let out = command(&self.path)
@@ -251,31 +255,47 @@ impl Ffmpeg {
             .spawn()
             .context("starting ffmpeg")?;
         let errors = drain_stderr(&mut child);
+        // The reader below can wait a long time for the next frame, so another thread watches
+        // for a cancel and ends ffmpeg, which ends the wait.
         let mut out = child
             .stdout
             .take()
             .ok_or_else(|| anyhow!("no ffmpeg output"))?;
         let mut buf = vec![0u8; w * h];
         let mut n = 0u64;
-        let result = loop {
-            if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                break Err(anyhow!("cancelled"));
-            }
-            match out.read_exact(&mut buf) {
-                Ok(()) => {
-                    on_frame(n as f64 * every, &buf);
-                    n += 1;
+        let result: std::io::Result<()> = std::thread::scope(|s| {
+            let (reading, done) = std::sync::mpsc::channel::<()>();
+            let child = &mut child;
+            s.spawn(move || {
+                while done.recv_timeout(CANCEL_POLL) == Err(RecvTimeoutError::Timeout) {
+                    if cancel.load(Ordering::Relaxed) {
+                        let _ = child.kill();
+                        return;
+                    }
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break Ok(()),
-                Err(e) => {
-                    let _ = child.kill();
-                    break Err(e.into());
+            });
+            let _reading = reading; // dropped when reading ends, however it ends
+            while !cancel.load(Ordering::Relaxed) {
+                match out.read_exact(&mut buf) {
+                    Ok(()) => {
+                        on_frame(n as f64 * every, &buf);
+                        n += 1;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                    Err(e) => return Err(e),
                 }
             }
-        };
+            Ok(())
+        });
+        let cancelled = cancel.load(Ordering::Relaxed);
+        if cancelled || result.is_err() {
+            let _ = child.kill();
+        }
         let status = child.wait()?;
         let tail = errors.join().unwrap_or_default();
+        if cancelled {
+            bail!("cancelled");
+        }
         result?;
         if !status.success() && n == 0 {
             bail!("ffmpeg failed: {}", tail.trim());
@@ -330,6 +350,39 @@ impl Ffmpeg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_ends_a_silent_ffmpeg() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ffmpeg");
+        std::fs::write(&path, "#!/bin/sh\nexec sleep 20\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ff = Ffmpeg {
+            path,
+            version: String::new(),
+        };
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let err = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(200));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            // another test starting a program can briefly keep the new file busy
+            loop {
+                let r = ff.sample_gray(Path::new("x"), 1.0, None, 4, 4, &cancel, |_, _| {});
+                match r {
+                    Err(e) if format!("{e:#}").contains("busy") => continue,
+                    r => break r.unwrap_err(),
+                }
+            }
+        });
+        assert_eq!(err.to_string(), "cancelled");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
 
     #[test]
     fn parses_stream_summary() {
