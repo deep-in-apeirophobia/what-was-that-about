@@ -994,6 +994,9 @@ pub fn http_client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .user_agent(concat!("what-was-that-about/", env!("CARGO_PKG_VERSION")))
         .redirect(redirect_policy())
+        // reqwest would send the previous URL along with a redirect, and links can carry tokens
+        // (Moodle's `?token=`) that the next server must not see
+        .referer(false)
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(60))
         .build()?)
@@ -1544,6 +1547,41 @@ pub fn model_file(models_root: &Path, id: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A link's token must not reach the server it redirects to.
+    #[tokio::test]
+    async fn redirects_do_not_carry_the_previous_link() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let to = format!("{base}/file.mp4");
+        let server = std::thread::spawn(move || {
+            let answers = [
+                format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\n"),
+                "HTTP/1.1 200 OK\r\n".to_string(),
+            ];
+            answers.map(|head| {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    s.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                write!(s, "{head}Content-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                String::from_utf8(request).unwrap().to_lowercase()
+            })
+        });
+        let url = format!("{base}/pluginfile.php?token=s3cret");
+        http_client().unwrap().get(url).send().await.unwrap();
+        let [first, second] = server.join().unwrap();
+        assert!(first.contains("s3cret"));
+        assert!(second.starts_with("get /file.mp4"));
+        assert!(
+            !second.contains("s3cret") && !second.contains("referer"),
+            "{second}"
+        );
+    }
 
     #[test]
     fn catalog_has_both_models() {
