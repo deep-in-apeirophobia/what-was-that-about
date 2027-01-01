@@ -14,19 +14,19 @@ pub fn paths(s: &str) -> String {
     let res = RES.get_or_init(|| {
         // The last segment of a path: up to its last extension (file names may hold spaces,
         // dots and apostrophes, "2026.12.20 Prof's intro.mp4"), or else words joined by
-        // single spaces ("Sam Smith", "Lecture (1).001") up to a `:`. Apostrophes are part of
+        // spaces ("Sam Smith", "Lecture (1).001") up to a `:`. Apostrophes are part of
         // names (O'Brien) everywhere. An extension holds a letter, so a date's ".20" isn't one.
         // Where the end is unclear this takes more of the sentence, never less of the path.
         let ext = r"\.[0-9]{0,4}[A-Za-z][A-Za-z0-9]{0,4}\b";
         let last_win = format!(
-            r#"(?:[^\\\r\n"<>|:]*{ext}|[^\s"<>|:\\]+(?: [^\s"<>|:\\]+)*|)"#
+            r#"(?:[^\\\r\n"<>|:]*{ext}|[^\s"<>|:\\]+(?: +[^\s"<>|:\\]+)*|)"#
         );
         // a `:` may be part of a POSIX name ("12:30.wav", "Lecture: Sam.wav")
         let c = r#"[^/\s"<>]"#;
         let last_posix =
-            format!(r#"(?:{c}+(?: {c}+)*{ext}|[^\s"<>/:]+(?: [^\s"<>/:]+)*|)"#);
-        // a folder name may hold single spaces, but " to /" between two paths doesn't make one
-        let dir = r#"[^/\s"<>]+(?: [^/\s"<>]+)*/"#;
+            format!(r#"(?:{c}+(?: +{c}+)*{ext}|[^\s"<>/:]+(?: +[^\s"<>/:]+)*|)"#);
+        // a folder name may hold spaces, several in a row too, but " to /" between two paths doesn't make one
+        let dir = r#"[^/\s"<>]+(?: +[^/\s"<>]+)*/"#;
         vec![
             // a link's query can carry a session or a signed-URL credential (first, before
             // the path rules can take the link's path apart)
@@ -210,6 +210,21 @@ mod tests {
                 "opening <path>: gone"
             );
         }
+        // several spaces in a row, in a folder and in the name
+        for p in [
+            "/home/Sam  Smith/lecture.wav",
+            "/home/sam/week   1/Sam  Smith.wav",
+            "/home/sam/Sam  Smith",
+            "/data/Sam  Smith/talk  1.mp4",
+            "D:/Sam  Smith/talk  1",
+            r"C:\Users\Sam  Smith\talk  1",
+        ] {
+            assert_eq!(paths(&format!("opening {p}: gone")), "opening <path>: gone");
+        }
+        assert_eq!(
+            paths("can't rename /tmp/a  b.part  to  /home/sam/a.wav: denied"),
+            "can't rename <path>  to  <path>: denied"
+        );
         // after an extension the rest of the message stays
         assert_eq!(
             paths("can't open /home/sam/a.wav (os error 2)"),

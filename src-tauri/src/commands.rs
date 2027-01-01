@@ -619,10 +619,13 @@ pub async fn import_files(app: AppHandle, paths: Vec<String>) -> CmdResult<Vec<R
                 .unwrap_or_else(|| "bin".into());
             let dst = dir.join(format!("source.{ext}"));
             let (s, d) = (src.clone(), dst.clone());
-            tokio::task::spawn_blocking(move || std::fs::copy(&s, &d))
+            let copied = tokio::task::spawn_blocking(move || std::fs::copy(&s, &d))
                 .await
-                .map_err(err)?
-                .map_err(|e| format!("copying {p}: {e}"))?;
+                .map_err(err)?;
+            if let Err(e) = copied {
+                state.paths.remove_recording_dir(&id);
+                return Err(format!("copying {p}: {e}"));
+            }
             dst
         } else {
             src.clone()
@@ -658,11 +661,10 @@ pub async fn import_files(app: AppHandle, paths: Vec<String>) -> CmdResult<Vec<R
             .map_err(anyhow_err)?;
         allow_asset(&app, &rec.audio_path);
         allow_asset(&app, &rec.source_path);
-        created.push(rec);
-    }
-    // Decode in the background (waveform + duration), then queue transcription.
-    for rec in &created {
+        // Decode in the background (waveform + duration), then queue transcription. Right away:
+        // a later file that fails ends this, and the ones before it are in the library.
         prepare_and_queue(&app, rec.id.clone(), "file");
+        created.push(rec);
     }
     Ok(created)
 }

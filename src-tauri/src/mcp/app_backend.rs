@@ -56,7 +56,52 @@ fn failed(e: String) -> McpFail {
     McpFail::Failed(e)
 }
 
+/// Where a note goes: from the first segment (default the start of the recording) to the last
+/// (default the first one). With neither it sits at the start.
+fn note_range(
+    from: Option<u32>,
+    to: Option<u32>,
+    segment: impl Fn(u32) -> BResult<Segment>,
+) -> BResult<(f64, f64)> {
+    if matches!((from, to), (Some(f), Some(t)) if t < f) {
+        return Err(McpFail::invalid("toSegment comes before fromSegment."));
+    }
+    let first = from.map(&segment).transpose()?;
+    let last = to.map(&segment).transpose()?;
+    let start = first.as_ref().map_or(0.0, |s| s.start);
+    let end = last.or(first).map_or(0.0, |s| s.end);
+    Ok((start, end))
+}
+
+/// The error for a file that couldn't be imported. It names the ones already in the library, so
+/// the agent doesn't import them again.
+fn partial_import(ids: &[&str], total: usize, error: &str) -> String {
+    if ids.is_empty() {
+        return error.to_string();
+    }
+    format!(
+        "Imported the first {} of {total} files (recording ids: {}). File {} failed and the rest \
+         weren't tried: {error}",
+        ids.len(),
+        ids.join(", "),
+        ids.len() + 1,
+    )
+}
+
 impl AppBackend {
+    /// Follow a new recording's import. Its download or decoding runs on its own and may have
+    /// ended before this, so its state now is applied too.
+    fn track_import(&self, id: &str) {
+        let transcribes = crate::worker::default_model(&self.state()).is_some();
+        self.jobs.import_started(id, transcribes);
+        let now = self.state().db.lock().unwrap().get_recording(id);
+        if let Ok(Some(now)) = now {
+            if let Ok(v) = serde_json::to_value(&now) {
+                self.jobs.recording_changed(&v);
+            }
+        }
+    }
+
     pub fn new(app: AppHandle, jobs: Arc<JobTracker>) -> Self {
         Self {
             app,
@@ -616,20 +661,24 @@ impl Backend for AppBackend {
                 return Err(McpFail::invalid(format!("No such file: {p}")));
             }
         }
-        let created = commands::import_files(self.app.clone(), paths)
-            .await
-            .map_err(failed)?;
-        let transcribes = crate::worker::default_model(&self.state()).is_some();
-        for r in &created {
-            self.jobs.import_started(&r.id, transcribes);
-            // decoding runs on its own thread and may have finished already
-            if let Ok(Some(now)) = self.state().db.lock().unwrap().get_recording(&r.id) {
-                if let Ok(v) = serde_json::to_value(&now) {
-                    self.jobs.recording_changed(&v);
+        // one at a time: a file that fails must not hide the ones imported before it
+        let total = paths.len();
+        let mut created: Vec<RecordingOut> = Vec::new();
+        for p in paths {
+            match commands::import_files(self.app.clone(), vec![p]).await {
+                Ok(recs) => {
+                    for r in &recs {
+                        self.track_import(&r.id);
+                        created.push(r.into());
+                    }
+                }
+                Err(e) => {
+                    let ids: Vec<&str> = created.iter().map(|r| r.id.as_str()).collect();
+                    return Err(failed(partial_import(&ids, total, &e)));
                 }
             }
         }
-        Ok(created.iter().map(RecordingOut::from).collect())
+        Ok(created)
     }
 
     async fn import_url(&self, url: String, title: Option<String>) -> BResult<RecordingOut> {
@@ -640,8 +689,7 @@ impl Backend for AppBackend {
         let rec = crate::remote_import::import_url(self.app.clone(), url, Some(opts))
             .await
             .map_err(failed)?;
-        let transcribes = crate::worker::default_model(&self.state()).is_some();
-        self.jobs.import_started(&rec.id, transcribes);
+        self.track_import(&rec.id);
         Ok(RecordingOut::from(&rec))
     }
 
@@ -727,20 +775,9 @@ impl Backend for AppBackend {
 
     async fn add_note(&self, n: NoteIn) -> BResult<Note> {
         self.rec(&n.recording_id)?;
-        let (start, end) = match n.from_segment {
-            None => (0.0, 0.0),
-            Some(from) => {
-                let a = self.segment(&n.recording_id, from)?;
-                let b = match n.to_segment {
-                    Some(to) if to < from => {
-                        return Err(McpFail::invalid("toSegment comes before fromSegment."))
-                    }
-                    Some(to) => self.segment(&n.recording_id, to)?,
-                    None => a.clone(),
-                };
-                (a.start, b.end)
-            }
-        };
+        let (start, end) = note_range(n.from_segment, n.to_segment, |i| {
+            self.segment(&n.recording_id, i)
+        })?;
         let note = commands::add_note(
             self.state(),
             n.recording_id.clone(),
@@ -1058,14 +1095,13 @@ impl Backend for AppBackend {
                 .await
                 .map_err(failed)?;
         let results: Vec<Row> = convert(results)?;
-        let transcribes = crate::worker::default_model(&self.state()).is_some();
         // one result per requested item, in order
         Ok(results
             .into_iter()
             .zip(item_ids)
             .map(|(r, asked)| {
                 if let Some(rec) = &r.recording {
-                    self.jobs.import_started(&rec.id, transcribes);
+                    self.track_import(&rec.id);
                 }
                 MoodleImportOut {
                     item_id: asked,
@@ -1090,6 +1126,35 @@ fn convert<T: serde::de::DeserializeOwned>(v: impl serde::Serialize) -> BResult<
 mod tests {
     use super::*;
     use wwta_core::types::Recording;
+
+    #[test]
+    fn a_note_covers_the_segments_asked_for() {
+        let seg = |i: u32| -> BResult<Segment> {
+            if i > 5 {
+                return Err(McpFail::invalid("no such segment"));
+            }
+            let t = f64::from(i) * 10.0;
+            Ok(serde_json::from_value(serde_json::json!({
+                "id": i, "start": t, "end": t + 10.0, "text": "", "words": []
+            }))
+            .unwrap())
+        };
+        let range = |from, to| note_range(from, to, seg).ok();
+        assert_eq!(range(None, None), Some((0.0, 0.0)));
+        assert_eq!(range(Some(1), None), Some((10.0, 20.0)));
+        assert_eq!(range(Some(1), Some(3)), Some((10.0, 40.0)));
+        assert_eq!(range(None, Some(2)), Some((0.0, 30.0)));
+        assert_eq!(range(Some(3), Some(1)), None);
+        assert_eq!(range(None, Some(9)), None);
+    }
+
+    #[test]
+    fn a_failed_import_names_what_was_imported() {
+        assert_eq!(partial_import(&[], 2, "copying: denied"), "copying: denied");
+        let e = partial_import(&["r1"], 3, "copying: denied");
+        assert!(e.contains("first 1 of 3") && e.contains("r1"), "{e}");
+        assert!(e.contains("File 2 failed") && e.ends_with("denied"), "{e}");
+    }
 
     #[test]
     fn moodle_item_ids_are_opaque_and_stable() {

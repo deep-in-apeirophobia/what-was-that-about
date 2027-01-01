@@ -487,7 +487,21 @@ async fn switches_turned_off_reach_a_connected_client() {
     )
     .unwrap();
     let (client, _) = client(dir.path()).await;
-    let out = dir.path().join("out.txt");
+    // outside the data folder, where an export is allowed
+    let target = tempfile::tempdir().unwrap();
+    let out = target.path().join("out.txt");
+    let export = || {
+        let mut p = CallToolRequestParams::new("export_transcript");
+        p.arguments = serde_json::json!({
+            "recordingId": "r0", "format": "txt", "path": out, "overwrite": true
+        })
+        .as_object()
+        .cloned();
+        client.call_tool(p)
+    };
+    let r = export().await.unwrap();
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert!(out.is_file());
     std::fs::write(&out, "keep").unwrap();
     // changes turned off in the app while the client stays connected (app closed)
     std::fs::write(
@@ -495,14 +509,12 @@ async fn switches_turned_off_reach_a_connected_client() {
         r#"{"mcp":{"enabled":true,"allowWrite":false}}"#,
     )
     .unwrap();
-    let mut p = CallToolRequestParams::new("export_transcript");
-    p.arguments = serde_json::json!({
-        "recordingId": "r0", "format": "txt", "path": out, "overwrite": true
-    })
-    .as_object()
-    .cloned();
-    let r = client.call_tool(p).await.unwrap();
+    let r = export().await.unwrap();
     assert_eq!(r.is_error, Some(true));
+    assert_eq!(
+        r.content[0].as_text().unwrap().text,
+        wwta_mcp::error::WRITE_OFF
+    );
     assert_eq!(std::fs::read_to_string(&out).unwrap(), "keep");
     client.cancel().await.unwrap();
 }

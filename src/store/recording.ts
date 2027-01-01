@@ -77,6 +77,9 @@ export interface NoteEditor {
   /** Restored text after a failed save. */
   body?: string;
   color?: NoteColor | null;
+  /** The note was deleted elsewhere (by an agent) while it was being edited. It stays in the
+   *  list until the editor closes, and saving adds it as a new note. */
+  deleted?: boolean;
 }
 
 export type NoteFields = Pick<Note, "start" | "end" | "body" | "color">;
@@ -168,13 +171,23 @@ let reloadSeq = 0;
 let pendingNoteSeq = 0;
 /** Note saves and deletes in flight. */
 let noteWrites = 0;
+/** Bumped when a note write starts and when it ends. */
+let noteWriteSeq = 0;
+/** A reload kept the notes shown because a write was in flight: read them again after it. */
+let notesStale = false;
 /** Run a note write, counted in `noteWrites`. */
 async function noteWrite<T>(write: () => Promise<T>): Promise<T> {
   noteWrites++;
+  noteWriteSeq++;
   try {
     return await write();
   } finally {
     noteWrites--;
+    noteWriteSeq++;
+    if (noteWrites === 0 && notesStale) {
+      notesStale = false;
+      void useRecording.getState().reload();
+    }
   }
 }
 
@@ -230,7 +243,6 @@ export const useRecording = create<RecordingState>((set, get) => ({
       tab: get().tab === "related" ? "ask" : get().tab,
     });
     await get().reload();
-    void get().loadWaveform();
   },
 
   close: () => set({ id: null, detail: null, waveform: null }),
@@ -244,12 +256,43 @@ export const useRecording = create<RecordingState>((set, get) => ({
     const id = get().id;
     if (!id) return;
     const seq = ++reloadSeq;
+    const writesBefore = noteWriteSeq;
     const current = () => get().id === id && seq === reloadSeq;
     try {
       const detail = await api.getRecording(id);
       if (!current()) return;
-      const notes = [...(detail.notes ?? [])].sort(compareNotes);
-      set((s) => ({ detail: { ...detail, notes }, speakerFilter: knownSpeakers(s.speakerFilter, detail.speakers), loading: false, error: null }));
+      let notes = [...(detail.notes ?? [])].sort(compareNotes);
+      const { detail: shown, noteEditor } = get();
+      // Read before or during a note write here, so its notes may be from before it: keep the
+      // ones shown, and read them again once no write is in flight.
+      const outdated = !!shown && (noteWrites > 0 || noteWriteSeq !== writesBefore);
+      let editor = noteEditor;
+      if (outdated) {
+        notes = shown.notes;
+      } else {
+        const edited = noteEditor && shown?.notes.find((n) => n.id === noteEditor.id);
+        if (edited && !notes.some((n) => n.id === edited.id)) {
+          notes = upsertNote(notes, edited);
+          if (!noteEditor.deleted) {
+            editor = { ...noteEditor, deleted: true };
+            toast.info("The note you're editing was deleted", "Save to keep your text as a new note.");
+          }
+        }
+      }
+      set((s) => ({
+        detail: { ...detail, notes },
+        noteEditor: editor,
+        speakerFilter: knownSpeakers(s.speakerFilter, detail.speakers),
+        loading: false,
+        error: null,
+      }));
+      // whichever reload fills the recording starts the waveform: a later one replaces the one
+      // that opened it
+      if (!get().waveform && !get().waveformError) void get().loadWaveform();
+      if (outdated) {
+        if (noteWrites > 0) notesStale = true;
+        else void get().reload();
+      }
     } catch (e) {
       if (!current()) return;
       set({ loading: false, error: errorMessage(e) });
@@ -401,7 +444,10 @@ export const useRecording = create<RecordingState>((set, get) => ({
 
   // ---- notes
 
-  startNote: (noteDraft) => set({ noteDraft, noteEditor: null }),
+  startNote: (noteDraft) => {
+    dropDeletedNote();
+    set({ noteDraft, noteEditor: null });
+  },
   cancelNote: () => set({ noteDraft: null }),
 
   saveDraft: async (body, color) => {
@@ -414,11 +460,21 @@ export const useRecording = create<RecordingState>((set, get) => ({
     }
   },
 
-  editNote: (noteEditor) => set({ noteEditor, noteDraft: null }),
+  editNote: (noteEditor) => {
+    dropDeletedNote();
+    set({ noteEditor, noteDraft: null });
+  },
 
   saveEdit: async (noteId, fields) => {
     const { noteEditor: editor, id } = get();
     if (!id) return;
+    if (editor?.id === noteId && editor.deleted) {
+      const { start, end, body, color } = fields;
+      // saved like a new note, which also brings the text back if that fails
+      get().startNote({ start, end, anchorSegmentId: null });
+      await get().saveDraft(body, color);
+      return;
+    }
     if (editor?.id === noteId) set({ noteEditor: null });
     const ok = await noteWrite(() => get().updateNote(noteId, fields));
     const still = get().detail?.notes.some((n) => n.id === noteId);
@@ -465,6 +521,10 @@ export const useRecording = create<RecordingState>((set, get) => ({
     const recordingId = get().id;
     const prev = get().detail?.notes.find((n) => n.id === noteId);
     if (!recordingId || !prev) return;
+    if (get().noteEditor?.deleted && get().noteEditor?.id === noteId) {
+      get().editNote(null);
+      return;
+    }
     mutateNotes(recordingId, (list) => list.filter((n) => n.id !== noteId));
     if (get().noteEditor?.id === noteId) set({ noteEditor: null });
     try {
@@ -490,6 +550,12 @@ function mutateNotes(recordingId: string, fn: (notes: Note[]) => Note[]): void {
   useRecording.setState({ detail: { ...detail, notes: fn(detail.notes) } });
 }
 
+/** Take the note kept only for its open editor (deleted elsewhere) out of the list. */
+function dropDeletedNote(): void {
+  const { id, noteEditor } = useRecording.getState();
+  if (id && noteEditor?.deleted) mutateNotes(id, (list) => list.filter((n) => n.id !== noteEditor.id));
+}
+
 /** Undo a delete: add the note again (it gets a new id). */
 async function restoreNote(note: Note): Promise<void> {
   const fields: NoteFields = { start: note.start, end: note.end, body: note.body, color: note.color };
@@ -501,12 +567,6 @@ async function restoreNote(note: Note): Promise<void> {
   const saved = await attempt("Couldn't restore the note", () =>
     api.addNote(note.recordingId, fields.start, fields.end, fields.body, fields.color),
   );
-  // Its details were still loading (and may have been read before the note was back). This
-  // reload supersedes the opening one, which then can't start the waveform: start it here.
-  if (saved && useRecording.getState().id === note.recordingId) {
-    const store = useRecording.getState();
-    await store.reload();
-    const now = useRecording.getState();
-    if (now.id === note.recordingId && now.detail && !now.waveform) void now.loadWaveform();
-  }
+  // its details were still loading, and may have been read before the note was back
+  if (saved && useRecording.getState().id === note.recordingId) await useRecording.getState().reload();
 }
