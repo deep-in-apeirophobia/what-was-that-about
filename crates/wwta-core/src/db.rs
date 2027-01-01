@@ -1232,6 +1232,22 @@ impl Db {
         )?)
     }
 
+    /// Replace only a note's text; its time and color stay as they are now.
+    pub fn update_note_body(&self, id: &str, body: &str) -> Result<Note> {
+        let n = self.conn.execute(
+            "UPDATE notes SET body = ?2, norm = ?3, updated_at = ?4 WHERE id = ?1",
+            params![id, body.trim(), normalize_for_search(body), now_iso()],
+        )?;
+        if n == 0 {
+            anyhow::bail!("note not found");
+        }
+        Ok(self.conn.query_row(
+            "SELECT * FROM notes WHERE id = ?1",
+            [id],
+            Self::note_from_row,
+        )?)
+    }
+
     pub fn delete_note(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM notes WHERE id = ?1", [id])?;
         Ok(())
@@ -2363,6 +2379,19 @@ pub(crate) mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].recording_title, "جلسه");
         assert_eq!(db.all_notes().unwrap().len(), 2);
+        db.update_note(&n.id, 6.0, 8.0, "x", Some("red")).unwrap();
+        let t = db.update_note_body(&n.id, " متن تازه ").unwrap();
+        assert_eq!(
+            (t.start, t.end, t.body.as_str(), t.color.as_deref()),
+            (6.0, 8.0, "متن تازه", Some("red"))
+        );
+        assert_eq!(
+            db.search_notes(&["%تازه%".to_string()], None)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(db.update_note_body("nope", "x").is_err());
         db.delete_note(&bad.id).unwrap();
         assert_eq!(db.notes("r1").unwrap().len(), 1);
         db.delete_recording("r1").unwrap();

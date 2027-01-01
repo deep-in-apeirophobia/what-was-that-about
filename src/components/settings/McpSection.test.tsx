@@ -131,6 +131,17 @@ describe("McpSection", () => {
     expect(useSettings.getState().settings!.mcp.token).toBe("new-token");
   });
 
+  it("keeps a permission change made while the token was being regenerated", async () => {
+    setup(MCP_ON, LISTENING);
+    let finish!: (s: Settings) => void;
+    mocked.mcpRegenerateToken.mockReturnValue(new Promise<Settings>((r) => (finish = r)));
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Make new token" })));
+    await act(async () => void useSettings.getState().patch({ mcp: { ...MCP_ON, allowWrite: false } }));
+    await act(async () => finish({ mcp: { ...MCP_ON, token: "new-token" } } as Settings));
+    expect(useSettings.getState().settings!.mcp).toMatchObject({ token: "new-token", allowWrite: false });
+  });
+
   it("rejects a port outside 1024–65535", () => {
     setup(MCP_ON, LISTENING);
     const input = screen.getByLabelText("Port") as HTMLInputElement;

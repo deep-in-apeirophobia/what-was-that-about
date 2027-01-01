@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
-import { PENDING_NOTE_PREFIX, compareNotes, notePreview, upsertNote } from "../lib/notes";
+import { PENDING_NOTE_PREFIX, compareNotes, layoutNotes, notePreview, upsertNote } from "../lib/notes";
 import { mergeSegments } from "../lib/segments";
 import { applySpeakerUpdate, type SpeakerFilter } from "../lib/speakers";
 import type {
@@ -470,8 +470,9 @@ export const useRecording = create<RecordingState>((set, get) => ({
     if (!id) return;
     if (editor?.id === noteId && editor.deleted) {
       const { start, end, body, color } = fields;
-      // saved like a new note, which also brings the text back if that fails
-      get().startNote({ start, end, anchorSegmentId: null });
+      // saved like a new note, which also brings the text back, where it was, if that fails
+      const anchorSegmentId = editor.where === "transcript" ? cardAnchor(noteId) : null;
+      get().startNote({ start, end, anchorSegmentId });
       await get().saveDraft(body, color);
       return;
     }
@@ -548,6 +549,15 @@ function mutateNotes(recordingId: string, fn: (notes: Note[]) => Note[]): void {
   const { id, detail } = useRecording.getState();
   if (id !== recordingId || !detail) return;
   useRecording.setState({ detail: { ...detail, notes: fn(detail.notes) } });
+}
+
+/** The transcript segment a note's card is shown at. */
+function cardAnchor(noteId: string): number | null {
+  const detail = useRecording.getState().detail;
+  const note = detail?.notes.find((n) => n.id === noteId);
+  if (!detail || !note) return null;
+  const { after, firstSegment } = layoutNotes(detail.segments, [note]);
+  return [...after.keys()][0] ?? firstSegment.get(noteId) ?? null;
 }
 
 /** Take the note kept only for its open editor (deleted elsewhere) out of the list. */

@@ -292,7 +292,10 @@ export function McpSection({
     setRegenerating(false);
     setConfirmRegen(false);
     if (saved) {
-      useSettings.setState({ settings: saved });
+      // only the token: other changes may still be waiting to be saved
+      useSettings.setState(({ settings: now }) => ({
+        settings: now ? { ...now, mcp: { ...now.mcp, token: saved.mcp.token } } : saved,
+      }));
       toast.success(
         "New token created",
         "Update the clients that connect over HTTP.",

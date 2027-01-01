@@ -360,26 +360,42 @@ impl AppBackend {
         })
     }
 
-    /// Runs an AI call; when the agent cancels, `stop` asks it to stop (and the call ends
-    /// soon after) or the call is dropped.
+    /// Runs an AI call; when the agent cancels, the job `request_id` is asked to stop (and the
+    /// call ends soon after), or without one the call is dropped.
     async fn cancellable<T>(
         &self,
         cancel: CancellationToken,
         request_id: Option<String>,
         f: impl std::future::Future<Output = Result<T, String>>,
     ) -> BResult<T> {
-        tokio::pin!(f);
-        tokio::select! {
-            r = &mut f => r.map_err(failed),
-            _ = cancel.cancelled() => {
-                let Some(rid) = request_id else {
-                    return Err(McpFail::Failed("Cancelled.".into()));
-                };
-                commands::cancel_llm(self.state(), rid);
-                match tokio::time::timeout(Duration::from_secs(30), f).await {
-                    Ok(r) => r.map_err(failed),
-                    Err(_) => Err(McpFail::Failed("Cancelled.".into())),
-                }
+        let stop = request_id.map(|rid| move || commands::cancel_llm(self.state(), rid));
+        run_cancellable(cancel, stop, f).await
+    }
+}
+
+/// Runs `f` until it ends or `cancel` fires. Then `stop` asks it to end and it gets a moment
+/// to do so; without `stop` it is dropped.
+async fn run_cancellable<T>(
+    cancel: CancellationToken,
+    stop: Option<impl FnOnce()>,
+    f: impl std::future::Future<Output = Result<T, String>>,
+) -> BResult<T> {
+    let cancelled = || Err(McpFail::Failed("Cancelled.".into()));
+    // `f` registers the job `stop` stops when it is first polled, so it must not start once
+    // cancelled: `stop` would find nothing and the job would run
+    if cancel.is_cancelled() {
+        return cancelled();
+    }
+    tokio::pin!(f);
+    tokio::select! {
+        biased; // `f` first, so it has registered its job before `stop`
+        r = &mut f => r.map_err(failed),
+        _ = cancel.cancelled() => {
+            let Some(stop) = stop else { return cancelled() };
+            stop();
+            match tokio::time::timeout(Duration::from_secs(30), f).await {
+                Ok(r) => r.map_err(failed),
+                Err(_) => cancelled(),
             }
         }
     }
@@ -790,16 +806,12 @@ impl Backend for AppBackend {
     }
 
     async fn update_note(&self, id: &str, text: &str) -> BResult<Note> {
-        let old = self.note(id)?;
-        let note = commands::update_note(
-            self.state(),
-            id.into(),
-            old.start,
-            old.end,
-            text.into(),
-            old.color,
-        )
-        .map_err(failed)?;
+        self.note(id)?;
+        if text.trim().is_empty() {
+            return Err(McpFail::invalid("a note can't be empty"));
+        }
+        // only the text: a color the user picks meanwhile stays
+        let note = self.with_db(|db| db.update_note_body(id, text).map_err(McpFail::anyhow))?;
         self.changed(&note.recording_id);
         Ok(note)
     }
@@ -1124,6 +1136,41 @@ fn convert<T: serde::de::DeserializeOwned>(v: impl serde::Serialize) -> BResult<
 mod tests {
     use super::*;
     use wwta_core::types::Recording;
+
+    #[test]
+    fn a_cancelled_ai_call_never_starts_and_a_running_one_is_stopped() {
+        use std::cell::Cell;
+        let (polled, stopped) = (Cell::new(false), Cell::new(false));
+        let call = || async {
+            polled.set(true);
+            while !stopped.get() {
+                tokio::task::yield_now().await;
+            }
+            Err::<(), _>("stopped".to_string())
+        };
+        let stop = || {
+            assert!(polled.get(), "stopped before the job was registered");
+            stopped.set(true);
+        };
+        let run = |ct: CancellationToken| {
+            let canceller = ct.clone();
+            async move {
+                let cancel_soon = async {
+                    tokio::task::yield_now().await;
+                    canceller.cancel();
+                };
+                tokio::join!(run_cancellable(ct, Some(stop), call()), cancel_soon).0
+            }
+        };
+
+        let early = CancellationToken::new();
+        early.cancel();
+        assert!(tauri::async_runtime::block_on(run(early)).is_err());
+        assert!(!polled.get() && !stopped.get());
+
+        assert!(tauri::async_runtime::block_on(run(CancellationToken::new())).is_err());
+        assert!(polled.get() && stopped.get());
+    }
 
     #[test]
     fn a_note_covers_the_segments_asked_for() {

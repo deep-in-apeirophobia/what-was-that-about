@@ -20,7 +20,7 @@ Copy the setup from the app rather than from this page: it has your access token
 | | HTTP | Command |
 |---|---|---|
 | How | The agent connects to the app on `127.0.0.1` | The agent starts the app's program in the background (`what-was-that-about --mcp`) and talks to it |
-| Needs the app open | Yes | No. With the app closed, agents can read the library but can't start or change anything |
+| Needs the app open | Yes | No. With the app closed, agents can read the library but can't change it or start jobs. They can still export a transcript to a file on your computer, replacing one if they ask to, unless **Agents may change things** is off |
 | Uses the access token | Yes | No. The program reads it from the app's settings itself |
 
 The picker uses HTTP for most agents. Claude Desktop only supports the command: its remote connectors run on Anthropic's servers and can't reach your computer. Both ways are off while **Let agents on this computer connect** is off. A command-based agent then gets the answer "MCP access is turned off in What Was That About → Settings."
@@ -102,7 +102,7 @@ Antigravity's file location and field names come from its documentation at the t
 
 ## Privacy
 
-The server only accepts connections from this computer (`127.0.0.1`), and HTTP requests need the access token. It sends nothing anywhere itself.
+The server only accepts connections from this computer (`127.0.0.1`), and HTTP requests need the access token. It contacts other services only when an agent uses a tool that needs them: listing a Moodle course contacts that site, importing a link or a Moodle recording contacts its server, installing a speech model downloads it, and the AI features send text to your AI provider.
 
 An agent you connect is another matter. What it reads from your library, transcripts included, goes to the company that runs the agent's AI model, under their terms. Connect only agents you trust with your recordings, and turn off **Agents may change things** if you only want them to read. [Privacy](Privacy.md) has the full list.
 

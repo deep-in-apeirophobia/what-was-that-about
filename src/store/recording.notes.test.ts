@@ -306,6 +306,22 @@ describe("reload", () => {
       expect(useRecording.getState().noteDraft).toMatchObject({ body: "mine" });
     });
 
+    it("keeps the text in the transcript when it was edited there", async () => {
+      const { detail: d, noteEditor } = useRecording.getState();
+      const segments = [
+        { id: 3, start: 0, end: 10 },
+        { id: 4, start: 10, end: 12 },
+        { id: 5, start: 12, end: 20 },
+      ] as unknown as RecordingDetail["segments"];
+      useRecording.setState({
+        detail: { ...d!, notes: d!.notes.map((n) => ({ ...n, start: 10, end: 12 })), segments },
+        noteEditor: { ...noteEditor!, where: "transcript" },
+      });
+      mocked.addNote.mockRejectedValue(new Error("disk full"));
+      await useRecording.getState().saveEdit("n1", { start: 10, end: 12, body: "mine", color: null });
+      expect(useRecording.getState().noteDraft).toMatchObject({ body: "mine", anchorSegmentId: 4 });
+    });
+
     it("lets the note go when the edit is cancelled", () => {
       useRecording.getState().editNote(null);
       expect(notes()).toEqual([]);
