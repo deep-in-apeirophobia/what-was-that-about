@@ -737,7 +737,11 @@ pub(crate) fn prepare_and_queue(app: &AppHandle, id: String, source: &'static st
         match outcome {
             Ok(Ok(worker::Prepared::Samples(_))) => {
                 track_import(&app2, &id, source, false);
-                if state.worker.is_active(&id) {
+                let transcribed = {
+                    let rec = state.db.lock().unwrap().recording(&id);
+                    rec.is_ok_and(|r| r.segment_count > 0)
+                };
+                if state.worker.is_active(&id) || transcribed {
                     // the user already started a transcription, maybe with another model
                 } else if default_model_ready(&state).is_some() {
                     let _ = queue_transcription(&app2, &id, None, None);
