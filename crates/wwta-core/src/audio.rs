@@ -57,6 +57,21 @@ fn bessel_i0(x: f64) -> f64 {
     sum
 }
 
+/// Sum of `a[i] * b[i]`, in eight running sums that the compiler turns into SIMD (a single
+/// running sum has to be added up in order, one sample at a time).
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    const LANES: usize = 8;
+    let ((a, a_rest), (b, b_rest)) = (a.as_chunks::<LANES>(), b.as_chunks::<LANES>());
+    let mut sums = [0f32; LANES];
+    for (a, b) in a.iter().zip(b) {
+        for ((s, x), y) in sums.iter_mut().zip(a).zip(b) {
+            *s += x * y;
+        }
+    }
+    let rest: f32 = a_rest.iter().zip(b_rest).map(|(x, y)| x * y).sum();
+    sums.iter().sum::<f32>() + rest
+}
+
 impl Resampler {
     pub fn new(in_rate: u32, out_rate: u32) -> Self {
         let step = in_rate as f64 / out_rate as f64;
@@ -115,29 +130,20 @@ impl Resampler {
             if i0 + self.half as u64 >= limit_in {
                 break;
             }
-            let mut frac = t - i0 as f64;
             let mut base = i0;
-            let mut phase = (frac * self.phases as f64).round() as usize;
+            let mut phase = ((t - i0 as f64) * self.phases as f64).round() as usize;
             if phase == self.phases {
                 phase = 0;
                 base += 1;
-                frac = 0.0;
             }
-            let _ = frac;
             let coeffs = &self.table[phase * taps..(phase + 1) * taps];
-            let start = base as i64 - self.half as i64 + 1;
-            let mut acc = 0f32;
-            for (k, c) in coeffs.iter().enumerate() {
-                let idx = start + k as i64;
-                if idx < 0 {
-                    continue;
-                }
-                let rel = (idx as u64).wrapping_sub(self.buf_off) as usize;
-                if let Some(v) = self.buf.get(rel) {
-                    acc += v * c;
-                }
-            }
-            out.push(acc);
+            // the input before the first sample and after the last one is silence
+            let start = base as i64 - self.half as i64 + 1 - self.buf_off as i64;
+            let skip = (-start).clamp(0, taps as i64) as usize;
+            let from = (start.max(0) as usize).min(self.buf.len());
+            let to = (from + taps - skip).min(self.buf.len());
+            let input = &self.buf[from..to];
+            out.push(dot(input, &coeffs[skip..skip + input.len()]));
             self.next_out += 1;
         }
         // discard input no longer needed
@@ -638,6 +644,42 @@ mod tests {
         assert_eq!(a.len(), b.len());
         for (p, q) in a.iter().zip(&b) {
             assert!((p - q).abs() < 1e-6);
+        }
+    }
+
+    /// The definition: every tap in turn, with silence around the input.
+    #[test]
+    fn resampler_matches_the_plain_sum() {
+        for rate in [8_000, 22_050, 44_100, 48_000, 96_000] {
+            let x: Vec<f32> = (0..rate / 10)
+                .map(|i| ((i * i) as f32 * 0.001).sin() * 0.7)
+                .collect();
+            let y = resample(&x, rate, 16_000);
+            let r = Resampler::new(rate, 16_000);
+            let taps = 2 * r.half;
+            assert_eq!(y.len(), 1600);
+            for (n, got) in y.iter().enumerate() {
+                let t = n as f64 * r.step;
+                let phase = ((t - t.floor()) * r.phases as f64).round() as usize;
+                let (base, phase) = (
+                    t.floor() as i64 + (phase / r.phases) as i64,
+                    phase % r.phases,
+                );
+                let want: f64 = (0..taps)
+                    .map(|k| {
+                        let i = base - r.half as i64 + 1 + k as i64;
+                        let v = usize::try_from(i)
+                            .ok()
+                            .and_then(|i| x.get(i))
+                            .unwrap_or(&0.0);
+                        *v as f64 * r.table[phase * taps + k] as f64
+                    })
+                    .sum();
+                assert!(
+                    (*got as f64 - want).abs() < 1e-6,
+                    "{rate} Hz, {n}: {got} {want}"
+                );
+            }
         }
     }
 
