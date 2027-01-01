@@ -310,9 +310,6 @@ pub fn prepare_audio(app: &AppHandle, id: &str, cancel: &AtomicBool) -> Result<P
         return Ok(Prepared::Samples(audio::read_wav_16k(&pcm)?));
     }
     let rec = state.db.lock().unwrap().recording(id)?;
-    progress(app, id, TranscriptionStage::Decoding, 0.0, None, vec![]);
-    let app2 = app.clone();
-    let id2 = id.to_string();
     // Containers (Adobe Connect archives, FLV) play from the decoded cache, so audio_path
     // points at the not-yet-written PCM file; decode from the original instead.
     let input =
@@ -321,6 +318,13 @@ pub fn prepare_audio(app: &AppHandle, id: &str, cancel: &AtomicBool) -> Result<P
         } else {
             rec.audio_path.clone()
         };
+    // Not "unsupported": a failed download must keep its own error, not ask for a browser decode.
+    if !Path::new(&input).exists() {
+        bail!("this recording's file is missing");
+    }
+    progress(app, id, TranscriptionStage::Decoding, 0.0, None, vec![]);
+    let app2 = app.clone();
+    let id2 = id.to_string();
     let decoded = audio::decode_to_16k_mono(Path::new(&input), cancel, &mut |p| {
         progress(&app2, &id2, TranscriptionStage::Decoding, p, None, vec![]);
     });

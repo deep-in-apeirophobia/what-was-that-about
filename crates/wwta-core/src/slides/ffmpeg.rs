@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -183,9 +183,10 @@ fn crop_filter(crop: Option<&Crop>) -> Option<String> {
     ))
 }
 
-/// Keep the last lines of a child's stderr for error messages.
-fn drain_stderr(child: &mut Child) -> std::thread::JoinHandle<String> {
+/// Keep the last lines of a child's stderr for error messages. They arrive once it is closed.
+fn drain_stderr(child: &mut Child) -> Receiver<String> {
     let err = child.stderr.take();
+    let (tx, rx) = channel();
     std::thread::spawn(move || {
         let mut tail: Vec<String> = Vec::new();
         if let Some(e) = err {
@@ -196,8 +197,9 @@ fn drain_stderr(child: &mut Child) -> std::thread::JoinHandle<String> {
                 }
             }
         }
-        tail.join("\n")
-    })
+        let _ = tx.send(tail.join("\n"));
+    });
+    rx
 }
 
 /// How often a slide scan looks for a cancel.
@@ -276,7 +278,7 @@ impl Ffmpeg {
         // cancelled. It isn't joined: when `path` is a launcher (Windows package managers
         // install those), ending it leaves ffmpeg itself running, with the pipe open. The
         // thread then stops at the next frame, which closes the pipe and ends ffmpeg.
-        let (tx, frames) = std::sync::mpsc::sync_channel::<std::io::Result<Vec<u8>>>(4);
+        let (tx, frames) = sync_channel::<std::io::Result<Vec<u8>>>(4);
         std::thread::spawn(move || loop {
             let mut buf = vec![0u8; w * h];
             let frame = match out.read_exact(&mut buf) {
@@ -314,7 +316,10 @@ impl Ffmpeg {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
-        let tail = errors.join().unwrap_or_default();
+        // a program that outlives a launcher can keep it open
+        let tail = errors
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap_or_default();
         if !status.success() && n == 0 {
             bail!("ffmpeg failed: {}", tail.trim());
         }
@@ -422,6 +427,16 @@ mod tests {
             assert_eq!(err.to_string(), "cancelled", "{script}");
             assert!(started.elapsed() < Duration::from_secs(5), "{script}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_left_behind_does_not_hold_the_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let ff = fake(dir.path(), "sleep 20 >/dev/null &\nexit 0");
+        let started = std::time::Instant::now();
+        sample(&ff, &AtomicBool::new(false), |_, _| {}).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[cfg(unix)]
