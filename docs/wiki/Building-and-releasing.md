@@ -63,7 +63,7 @@ flowchart TD
     push --> fe["Interface:<br/>types, tests, build"]
     push --> co["Core:<br/>format, lints, tests"]
     push --> cli["Command-line tool on 4 platforms,<br/>transcribes a real clip"]
-    meta --> app["App and installers<br/>on 4 platforms"]
+    meta --> app["App and installers<br/>on 4 platforms<br/>(3 for pull requests)"]
     fe --> pub{"main or dev?"}
     co --> pub
     cli --> pub
