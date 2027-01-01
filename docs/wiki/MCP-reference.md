@@ -42,7 +42,7 @@ flowchart LR
 - **HTTP** (Streamable HTTP) is served by the running app on `127.0.0.1:<port>/mcp`, with a bearer
   token.
 - **stdio** is started by the client: `what-was-that-about --mcp` (the app's executable, always
-  installed) or `wwta mcp [--data-dir <dir>]` (the CLI). It answers `initialize` itself, at once,
+  installed) or `wwta mcp [--data-dir <dir>]` (the CLI). It answers the handshake itself, at once,
   then routes each request on its own: when the discovery file names a live process whose port
   answers, the request goes to the app over HTTP, with the token from `settings.json` and the
   header `x-wwta-via: stdio`; otherwise the library is served read-only. If the app stops
@@ -50,6 +50,11 @@ flowchart LR
   lists still answer (so the client's startup doesn't fail) and every call returns "MCP access
   is turned off in What Was That About → Settings." It never writes anything but JSON-RPC to
   stdout and logs to stderr.
+
+- **Protocol versions.** Both transports accept clients that start with `initialize` (2024-11-05 to
+  2025-11-25) and clients on 2026-07-28, which has no handshake or sessions: each request
+  carries its version and client info in `_meta`, and `server/discover` says what the server
+  offers. rmcp picks by request, so there is nothing to configure.
 
 The settings snippets use the app's executable because the CLI is a separate download. The CLI
 entry exists so CI can test stdio on Windows, Linux and macOS without a GUI.
@@ -297,7 +302,7 @@ Cancelling `wait_for_job` only stops the wait. Cancelling an AI tool cancels the
 One event per tool call, `mcp request`, sent by the HTTP listener
 ([`http.rs`](../../src-tauri/src/mcp/http.rs)) when the call's response ends: `tool` (its name),
 `transport` (`stdio` when the request carries `x-wwta-via: stdio`, else `http`), `success`,
-`latency_ms`, and `client` (the name from the session's `initialize` `clientInfo`). A tool name
+`latency_ms`, and `client` (the name from the session's `initialize` `clientInfo`, or from the request's `_meta` on 2026-07-28). A tool name
 that isn't in the catalogue is recorded as `other`. Client names keep letters, digits and `-_. `
 (at most 64); one with a slash or backslash is recorded as `other`. Never arguments, results,
 ids, paths or query text. A stdio process serving the library itself (app closed) records nothing. `app opened` and

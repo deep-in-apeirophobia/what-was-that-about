@@ -211,6 +211,64 @@ async fn answers_with_json_rpc_only_and_at_once() {
     assert_eq!(status["result"]["structuredContent"]["recordings"], 2);
 }
 
+/// Protocol 2026-07-28 has no `initialize`: every request carries its version and client. It
+/// has to work the same served from the library and forwarded to the app.
+#[tokio::test]
+async fn serves_clients_without_a_handshake() {
+    let dir = tempfile::tempdir().unwrap();
+    let app_dir = tempfile::tempdir().unwrap();
+    library(dir.path(), 2);
+    library(app_dir.path(), 3);
+    settings(dir.path(), true);
+
+    let (server_in, mut to_server) = tokio::io::duplex(1 << 16);
+    let (from_server, server_out) = tokio::io::duplex(1 << 20);
+    let data_dir = dir.path().to_path_buf();
+    tokio::spawn(async move { stdio::serve(data_dir, (server_in, server_out)).await });
+    let mut lines = BufReader::new(from_server).lines();
+    let mut ask = async |id: u32, method: &str, params: serde_json::Value| {
+        let mut params = params;
+        params["_meta"] = serde_json::json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { "name": "modern", "version": "1" },
+            "io.modelcontextprotocol/clientCapabilities": {},
+        });
+        let line = serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": method, "params": params,
+        });
+        to_server
+            .write_all(format!("{line}\n").as_bytes())
+            .await
+            .unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
+            .await
+            .unwrap_or_else(|_| panic!("no answer to {method}"))
+            .unwrap()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(v["id"], id, "{answer}");
+        v
+    };
+    let found = ask(1, "server/discover", serde_json::json!({})).await;
+    assert!(found.to_string().contains("2026-07-28"), "{found}");
+    let tools = ask(2, "tools/list", serde_json::json!({})).await;
+    assert!(tools.to_string().contains("get_status"), "{tools}");
+    let status = serde_json::json!({ "name": "get_status", "arguments": {} });
+    let local = ask(3, "tools/call", status.clone()).await;
+    assert_eq!(
+        local["result"]["structuredContent"]["recordings"], 2,
+        "{local}"
+    );
+
+    let app = App::library(app_dir.path()).await;
+    endpoint(dir.path(), app.port, std::process::id());
+    let forwarded = ask(4, "tools/call", status).await;
+    assert_eq!(
+        forwarded["result"]["structuredContent"]["recordings"], 3,
+        "{forwarded}"
+    );
+}
+
 #[tokio::test]
 async fn forwards_to_a_live_app_and_falls_back_when_it_goes() {
     let dir = tempfile::tempdir().unwrap();

@@ -19,7 +19,7 @@ whisper-rs = { version = "0.16", default-features = false }
 sherpa-onnx = { version = "2.0", default-features = false, features = ["static"] }
 schemars = "1"
 # MCP SDK. No `reqwest` feature: it turns on reqwest/rustls (aws-lc), the workspace builds ring.
-rmcp = { version = "3.16", default-features = false }
+rmcp = { version = "3.17", default-features = false }
 
 [profile.release]
 codegen-units = 4

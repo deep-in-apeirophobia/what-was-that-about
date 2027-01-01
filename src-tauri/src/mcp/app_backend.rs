@@ -166,7 +166,7 @@ impl AppBackend {
                     .unwrap()
                     .as_ref()
                     .is_some_and(|(c, _)| c == id);
-                let queued = state.worker.queue.lock().unwrap().contains(&key.id);
+                let queued = state.worker.is_queued(&key.id);
                 match rec.status {
                     _ if current => job("running", None, 0.0),
                     _ if queued => job("queued", Some("queued"), 0.0),

@@ -36,7 +36,8 @@ pub struct Call {
     pub tool: String,
     /// "http", or "stdio" when a `--mcp` process forwarded it.
     pub transport: &'static str,
-    /// The client's name from its `initialize` (e.g. "claude-code").
+    /// The client's name (e.g. "claude-code"): from its `initialize`, or from the request's own
+    /// `_meta` since protocol 2026-07-28, which has no handshake and no sessions.
     pub client: Option<String>,
     pub success: bool,
     pub latency_ms: u64,
@@ -144,13 +145,13 @@ pub async fn serve<B: Backend>(
                             }
                             resp
                         }
-                        Some(Rpc::ToolCall { tool }) => {
+                        Some(Rpc::ToolCall { tool, client }) => {
                             let tool = if known.contains(&tool) {
                                 tool
                             } else {
                                 "other".to_string()
                             };
-                            let client = session.and_then(|s| clients.get(&s));
+                            let client = client.or_else(|| session.and_then(|s| clients.get(&s)));
                             let ok = resp.status() == StatusCode::OK;
                             let done = move |success: bool, latency: Duration| {
                                 (hooks.on_call)(Call {
@@ -196,9 +197,18 @@ fn transport(h: &hyper::HeaderMap) -> &'static str {
 /// What a JSON-RPC message is, as far as telemetry cares.
 #[derive(Debug, PartialEq)]
 enum Rpc {
-    Initialize { client: String },
-    ToolCall { tool: String },
+    Initialize {
+        client: String,
+    },
+    ToolCall {
+        tool: String,
+        /// Named in the request itself (protocol 2026-07-28 and later).
+        client: Option<String>,
+    },
 }
+
+/// Where a request without a session names its client.
+const CLIENT_INFO_META: &str = "io.modelcontextprotocol/clientInfo";
 
 impl Rpc {
     fn parse(body: &[u8]) -> Option<Self> {
@@ -209,6 +219,10 @@ impl Rpc {
             }),
             "tools/call" => Some(Self::ToolCall {
                 tool: clean(v["params"]["name"].as_str()?),
+                client: v["params"]["_meta"][CLIENT_INFO_META]["name"]
+                    .as_str()
+                    .map(clean)
+                    .filter(|c| !c.is_empty()),
             }),
             _ => None,
         }
@@ -432,7 +446,11 @@ mod tests {
     fn rpc_and_names() {
         assert_eq!(
             Rpc::parse(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_transcript","arguments":{"recordingId":"x"}}}"#),
-            Some(Rpc::ToolCall { tool: "get_transcript".into() })
+            Some(Rpc::ToolCall { tool: "get_transcript".into(), client: None })
+        );
+        assert_eq!(
+            Rpc::parse(br#"{"method":"tools/call","params":{"name":"search","_meta":{"io.modelcontextprotocol/clientInfo":{"name":"/home/sam/agent","version":"1"}}}}"#),
+            Some(Rpc::ToolCall { tool: "search".into(), client: Some("other".into()) })
         );
         assert_eq!(
             Rpc::parse(
@@ -574,10 +592,38 @@ mod tests {
         assert_eq!(code, 200, "{text}");
         let unknown = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"no_such_tool","arguments":{"secret":"x"}}}"#;
         send(port, &host, &sess, unknown).await;
+
+        // protocol 2026-07-28: no handshake and no session, each request says who it is from
+        let meta = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"modern","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}"#;
+        let modern = |method: &'static str| {
+            vec![
+                auth[0],
+                ("MCP-Protocol-Version", "2026-07-28"),
+                ("Mcp-Method", method),
+            ]
+        };
+        let discover =
+            format!(r#"{{"jsonrpc":"2.0","id":4,"method":"server/discover","params":{{{meta}}}}}"#);
+        let (code, text) = send(port, &host, &modern("server/discover"), &discover).await;
+        assert_eq!(code, 200, "{text}");
+        assert!(text.contains("2026-07-28"), "{text}");
+        let mut named = modern("tools/call");
+        named.push(("Mcp-Name", "get_status"));
+        let call = format!(
+            r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"get_status","arguments":{{}},{meta}}}}}"#
+        );
+        let (code, text) = send(port, &host, &named, &call).await;
+        assert_eq!(code, 200, "{text}");
+        assert!(text.contains("structuredContent"), "{text}");
+        assert!(
+            !text.to_lowercase().contains("mcp-session-id"),
+            "no session: {text}"
+        );
+
         // the bodies were dropped with the connections
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         let calls = calls.lock().unwrap().clone();
-        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!(calls.len(), 3, "{calls:?}");
         assert_eq!(calls[0].tool, "get_status");
         assert_eq!(calls[0].transport, "stdio");
         assert_eq!(calls[0].client.as_deref(), Some("test"));
@@ -585,6 +631,9 @@ mod tests {
         assert_eq!(calls[1].tool, "other", "unknown tool names aren't recorded");
         assert_eq!(calls[1].transport, "http");
         assert!(!calls[1].success, "{calls:?}");
+        assert_eq!(calls[2].tool, "get_status");
+        assert_eq!(calls[2].client.as_deref(), Some("modern"));
+        assert!(calls[2].success, "{calls:?}");
 
         // stopping frees the port
         ct.cancel();
