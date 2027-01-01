@@ -53,6 +53,7 @@ flowchart TB
     core --> whisper["whisper.cpp<br/>Whisper models, GPU or CPU"]
     core --> sqlite[("SQLite")]
     core -.-> openrouter["OpenRouter"]
+    core -.-> localagent["Or a local coding agent<br/>(Claude Code, Codex, …)"]
 ```
 
 | Part | Job | Read more |

@@ -15,6 +15,8 @@ metal = ["asr", "whisper-rs/metal"]
 test-util = []
 # JSON schemas for the wire types the MCP server returns (wwta-mcp).
 schemars = ["dep:schemars"]
+# The scripted ACP agent (acp::fake) for the CLI's fake-acp-agent subcommand (tests always have it).
+acp-fake = ["rmcp/client"]
 
 [dependencies]
 anyhow.workspace = true
@@ -58,6 +60,17 @@ whisper-rs = { workspace = true, optional = true, features = ["log_backend", "ra
 tinyasr = { version = "=0.1.0", optional = true }
 flate2 = { version = "1", optional = true }
 schemars = { workspace = true, optional = true }
+# Local coding agents as the AI backend (acp module): ACP client and the per-run MCP tool bridge.
+agent-client-protocol.workspace = true
+rmcp = { workspace = true, features = ["server"] }
+tokio-util.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile = "3"
+# Paused time for the agent client's timeout tests.
+tokio = { workspace = true, features = ["test-util"] }
+# The fake agent's MCP client half (acp::fake), in tests.
+rmcp = { workspace = true, features = ["client"] }

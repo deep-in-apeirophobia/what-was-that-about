@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { errorMessage } from "../lib/errors";
+import { errorMessage, isAgentSetupError } from "../lib/errors";
+import { goToSettings } from "./app";
 
 export type ToastKind = "success" | "error" | "info";
 
@@ -44,7 +45,8 @@ export const toast = {
       kind: "error",
       title,
       message: error === undefined ? undefined : errorMessage(error),
-      action,
+      // a local agent that isn't installed or signed in is fixed in Settings
+      action: action ?? (isAgentSetupError(error) ? { label: "Open Settings", onClick: () => goToSettings("ai-provider") } : undefined),
     }),
 };
 

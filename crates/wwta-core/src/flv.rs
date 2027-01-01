@@ -281,7 +281,7 @@ pub fn decode_tags_to_16k(tags: Vec<AudioTag>, cancel: &AtomicBool) -> Result<Op
                 run.clear();
             };
             let mut expected_ms = 0f64;
-            for t in tags_n {
+            for t in tags_n.into_iter().take_while(|_| going()) {
                 let blocks = t.data.len() / 64;
                 if let Some(last) = run.last() {
                     let gap = rel(t) as f64 - expected_ms;

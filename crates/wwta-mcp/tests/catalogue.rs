@@ -273,8 +273,11 @@ async fn tools_list_matches_the_design_and_the_snapshot() {
     }
     let expected = std::fs::read_to_string(path)
         .expect("tests/snapshots/tools.json (run with UPDATE_SNAPSHOTS=1 to create it)");
+    // as values: the order of object keys depends on whether a dependency turns on serde_json's
+    // `preserve_order`
+    let parse = |s: &str| serde_json::from_str::<Value>(s).unwrap();
     assert!(
-        expected == actual,
+        parse(&expected) == parse(&actual),
         "tools/list changed; if that's deliberate, rerun with UPDATE_SNAPSHOTS=1"
     );
     c.cancel().await.unwrap();

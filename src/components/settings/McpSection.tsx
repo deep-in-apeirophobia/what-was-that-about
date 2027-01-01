@@ -354,7 +354,7 @@ export function McpSection({
         label="Agents may use the AI features"
         description={
           mcp.allowWrite
-            ? "Analyze, fix transcripts, Ask and Docs, run with your OpenRouter key. They may cost money. Most agents don't need this: they read the transcript and work it out themselves."
+            ? "Analyze, fix transcripts, Ask and Docs, run with the AI provider you set up above. They may cost money. Most agents don't need this: they read the transcript and work it out themselves."
             : "Needs “Agents may change things”, because these features save what they make."
         }
       >

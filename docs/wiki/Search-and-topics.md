@@ -14,7 +14,7 @@ To search one transcript, press <kbd>Ctrl</kbd>+<kbd>F</kbd> inside the recordin
 
 Normal search finds the words you type. Semantic search also finds passages that say the same thing in other words. Searching for "cost" can find "how much will we pay each month".
 
-It needs an OpenRouter key and is set per recording. Choose **Enable semantic search** in the recording's **…** menu. The transcript text is sent to OpenRouter once to create the index, and each search sends the words you type. After you fix the transcript with AI or re-transcribe, enable it again.
+It needs an OpenRouter key, even if the other AI features use a [local agent](Using-a-local-agent.md), and is set per recording. Choose **Enable semantic search** in the recording's **…** menu. The transcript text is sent to OpenRouter once to create the index, and each search sends the words you type. After you fix the transcript with AI or re-transcribe, enable it again.
 
 ## Related moments
 

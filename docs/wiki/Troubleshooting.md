@@ -38,7 +38,27 @@
 
 ## AI features
 
-**"No OpenRouter API key".** Add one in Settings. Use **Test** to check it.
+**"No OpenRouter API key".** Add one in Settings. Use **Test** to check it. Or switch **AI provider** to **Local agent** and use a coding agent you have installed.
+
+## Local agents
+
+Press **Test** under **Settings → AI features** after each fix. [Using a local agent](Using-a-local-agent.md) has the details for each agent.
+
+**"agent not installed" or "isn't installed".** The app couldn't find the agent's program. Install it with the command the message shows (it has a copy button), then press **Check again**. For Claude Code and Codex you can instead turn on **Run with npx** if Node.js is installed. If you installed the agent but the app still can't find it, it may be in a folder the app doesn't search; pick **Custom** and enter its full path.
+
+**"This agent needs Node.js 22 or newer".** The Claude Code and Codex adapters are Node.js programs. Install Node.js 22 or newer from [nodejs.org](https://nodejs.org).
+
+**"agent needs sign-in" or "Sign in to … first".** The agent isn't logged in. Run the command the message shows in a terminal and log in, then press **Test** again. Some agents, such as Codex, show a **Sign in** button that does it from the app.
+
+**"The agent didn't respond" or "agent timed out".** It started but didn't answer in time: it has 30 seconds to start (2 minutes through npx) and 3 minutes without any sign of progress while answering. The first start through npx can take a minute or two while it downloads. Press **Test** again; if it keeps failing, the log file has the details.
+
+**"agent stopped unexpectedly".** The agent's process ended in the middle of a request. The next request starts it again. Changing the agent, its model or the AI provider while a request runs also ends it this way. If it keeps happening, check that the agent works on its own in a terminal.
+
+**"the agent declined to answer".** The agent's provider refused the request. Try again, or rephrase the question.
+
+**Answers are slow.** Agents start a session with a large built-in prompt for every request, so they are slower than OpenRouter. Fix transcript is the slowest, since it sends many small parts.
+
+**Semantic search is off with a local agent.** It needs embeddings, which only OpenRouter provides here. Add an **OpenRouter API key** in **Settings → AI features** as well (the field is below the agent's settings); the other AI features keep using the agent.
 
 **An answer is wrong.** Click its citations and listen. If the transcript itself is wrong there, fix the sentence and ask again. A model with more reasoning effort can also help.
 

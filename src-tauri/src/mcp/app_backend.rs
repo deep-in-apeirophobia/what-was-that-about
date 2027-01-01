@@ -412,9 +412,7 @@ impl Backend for AppBackend {
             app_version: env!("WWTA_APP_VERSION").into(),
             app_running: true,
             access: self.access().into(),
-            ai_available: s.mcp.allow_ai
-                && s.mcp.allow_write
-                && !s.openrouter_api_key.trim().is_empty(),
+            ai_available: s.mcp.allow_ai && s.mcp.allow_write && s.ai_ready(),
             recordings,
             jobs: self.jobs.active(),
             speech_models_installed: reads::installed_speech_models(&state.paths.models),

@@ -31,11 +31,11 @@ The picker uses HTTP for most agents. Claude Desktop only supports the command: 
 |---|---|---|
 | List and search recordings, read transcripts, summaries, chapters, topics, notes, tasks, docs, chats, speakers and slides; check on running jobs; export a transcript as text; with the app open, list the courses and recordings of Moodle sites you connected | Import files, links (a media file, BigBlueButton or Adobe Connect) or recordings from a connected Moodle course, transcribe, detect speakers, find slides, install a speech model, rename recordings and speakers, correct sentences, add and edit notes and tasks, export to a file | Analyze, fix the transcript, Ask, make and change Docs, name speakers, turn on semantic search |
 
-Agents can't delete recordings, change your settings, or read your OpenRouter key, the access token or your Moodle sign-in. They also can't connect a Moodle site or use the sign-in window, because both need you to sign in yourself: connect the site in the app first (**Moodle course…**), and agents can then use it.
+Agents can't delete recordings, change your settings, or read your OpenRouter key, your local agent's settings, the access token or your Moodle sign-in. They also can't connect a Moodle site or use the sign-in window, because both need you to sign in yourself: connect the site in the app first (**Moodle course…**), and agents can then use it.
 
-The AI switch runs the app's own AI features with your OpenRouter key, so those calls cost money and send transcript text to OpenRouter, as when you use them yourself. It needs **Agents may change things** too, because these features save what they make. Most agents don't need it: they can read the transcript and do the work themselves. Without it, an agent's searches stay on your computer (no meaning-based matches).
+The AI switch runs the app's own AI features with the AI provider in **Settings**, so those calls may cost money and send transcript text to OpenRouter or through your [local agent](Using-a-local-agent.md), as when you use them yourself. It needs **Agents may change things** too, because these features save what they make. Most agents don't need it: they can read the transcript and do the work themselves. Without it, an agent's searches stay on your computer (no meaning-based matches).
 
-Recordings an agent imports or transcribes follow your settings, like your own imports: if **Analyze automatically** is on, they are analyzed with your OpenRouter key too.
+Recordings an agent imports or transcribes follow your settings, like your own imports: if **Analyze automatically** is on, they are analyzed with your AI provider too.
 
 Long jobs, such as transcribing an hour of audio, run in the app as usual. The agent starts the job and then checks on it until it's done. You can watch it in the app too.
 
